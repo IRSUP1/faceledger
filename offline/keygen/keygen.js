@@ -109,7 +109,8 @@
       <div class="g3"><label>Starts<input name="from" type="date"></label>
       <label>Length<select name="len"><option value="30" selected>30 days</option><option value="7">7 days (trial)</option><option value="60">60 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option></select></label>
       <label>Ends (last day)<input name="until" type="date"></label></div>
-      <label>Notes<input name="notes" value="${esc(p.notes || '')}"></label>
+      <div class="g2"><label>Plan<select name="tier"><option value="2">Pro — everything</option><option value="1">Standard — + inventory & profit</option><option value="0">Basic — billing & customers</option></select></label>
+      <label>Notes<input name="notes" value="${esc(p.notes || '')}"></label></div>
       <div class="err" id="e"></div><div class="row"><button class="primary">Make key</button></div></form></div><div id="out"></div>`;
     const f = $('#f');
     const syncEnd = () => { if (f.from.value) f.until.value = K.dayToDate(K.dateToDay(f.from.value) + (+f.len.value) - 1); };
@@ -124,6 +125,7 @@
         info.innerHTML = `Known shop: <b>${esc(last.shop)}</b> · current key ends <b>${fmtDay(last.untilDay)}</b>`;
         if (!f.shop.value) f.shop.value = last.shop;
         if (!f.phone.value) f.phone.value = last.phone || '';
+        if (last.tier != null) f.tier.value = String(last.tier); // keep the shop on the same plan when renewing
         f.from.value = K.dayToDate(Math.max(todayDay(), last.untilDay + 1)); // renewal continues from the old end date
       } else { info.innerHTML = '<span class="okc">New shop</span>'; f.from.value = K.dayToDate(todayDay()); }
       syncEnd();
@@ -139,14 +141,16 @@
       const fromDay = K.dateToDay(f.from.value), untilDay = K.dateToDay(f.until.value);
       if (!(untilDay >= fromDay)) { $('#e').textContent = 'End date must be after the start date'; return; }
       if (untilDay < todayDay()) { $('#e').textContent = 'That key would already be expired'; return; }
-      const serial = crypto.getRandomValues(new Uint32Array(1))[0];
-      const key = K.makeKey(nacl, secretKey, { installId, fromDay, untilDay, serial });
+      const serial = crypto.getRandomValues(new Uint32Array(1))[0] & 0xffffff; // 24-bit: tier lives in the high byte
+      const tier = +f.tier.value || 0;
+      const key = K.makeKey(nacl, secretKey, { installId, fromDay, untilDay, serial, tier });
       const check = K.verifyKey(nacl, fromB64(load(VAULT).pk), key);
       if (!check.ok) { $('#e').textContent = 'Internal check failed - key not saved'; return; }
-      const rec = { serial, installId, shop: f.shop.value.trim(), phone: f.phone.value.trim(), notes: f.notes.value.trim(), price: f.price.value.trim(), fromDay, untilDay, issuedAt: Date.now(), key };
+      const rec = { serial, tier, installId, shop: f.shop.value.trim(), phone: f.phone.value.trim(), notes: f.notes.value.trim(), price: f.price.value.trim(), fromDay, untilDay, issuedAt: Date.now(), key };
       const reg = load(REG, []); reg.push(rec); store(REG, reg);
       const meta = load(META, {});
-      const msg = `FaceLedger key for ${rec.shop || 'your shop'} (valid until ${fmtDay(untilDay)}):\n${key}\n\nFaceLedger → Settings → About & sync → Enter new key.${meta.name ? '\n— ' + meta.name : ''}`;
+      const planName = ['Basic', 'Standard', 'Pro'][tier] || 'Basic';
+      const msg = `FaceLedger key for ${rec.shop || 'your shop'} (${planName} plan, valid until ${fmtDay(untilDay)}):\n${key}\n\nFaceLedger → Settings → About & sync → Enter new key.${meta.name ? '\n— ' + meta.name : ''}`;
       const wa = FLPhone.normalizeBD(rec.phone);
       $('#out').innerHTML = `<div class="card"><h2>Key for ${esc(rec.shop || installId)} — valid ${fmtDay(fromDay)} to ${fmtDay(untilDay)}</h2>
         <div class="keybox" id="key">${esc(key)}</div><br><div class="row"><button class="primary" id="cp">Copy key</button><button id="cpm">Copy message</button>
@@ -170,7 +174,9 @@
       $('#tb').innerHTML = shops.filter((s) => !q || (s.last.shop + s.installId + s.last.phone).toLowerCase().includes(q)).map((s) => {
         const left = s.last.untilDay - today;
         const chip = left < 0 ? `<span class="chip bad">expired ${-left}d ago</span>` : left <= 5 ? `<span class="chip warn">${left + 1}d left</span>` : `<span class="chip ok">${left + 1}d left</span>`;
-        return `<tr><td><b>${esc(s.last.shop || '—')}</b><br><small class="muted">${esc(s.last.phone || '')}</small></td><td><code>${esc(s.installId)}</code></td><td>${fmtDay(s.last.untilDay)}<br>${chip}</td><td>${s.keys.length}</td><td>${s.paid ? 'Tk ' + s.paid.toLocaleString() : ''}</td>
+        const tiers = ['Basic', 'Standard', 'Pro'];
+        const tierBadge = `<span class="chip">${tiers[s.last.tier || 0]}</span>`;
+        return `<tr><td><b>${esc(s.last.shop || '—')}</b><br><small class="muted">${esc(s.last.phone || '')}</small></td><td><code>${esc(s.installId)}</code></td><td>${fmtDay(s.last.untilDay)}<br>${chip} ${tierBadge}</td><td>${s.keys.length}</td><td>${s.paid ? 'Tk ' + s.paid.toLocaleString() : ''}</td>
           <td><button data-renew="${esc(s.installId)}">Renew</button> <button data-hist="${esc(s.installId)}">History</button></td></tr>
           <tr class="hidden" data-h="${esc(s.installId)}"><td colspan="6">${s.keys.map((k) => `<div><small>${fmtDay(k.fromDay)} → ${fmtDay(k.untilDay)} · issued ${new Date(k.issuedAt).toLocaleDateString('en-GB')} ${k.price ? '· Tk ' + esc(k.price) : ''} ${k.notes ? '· ' + esc(k.notes) : ''}</small><div class="keybox" style="font-size:12px;padding:6px 8px;margin:3px 0 8px">${esc(k.key)}</div></div>`).join('')}</td></tr>`;
       }).join('') || '<tr><td colspan="6" class="muted">No keys issued yet.</td></tr>';

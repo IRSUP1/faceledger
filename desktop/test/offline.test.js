@@ -426,3 +426,49 @@ test('analytics: footfall, best customers, slow payers', () => {
   be.svc.logout(); be.svc.login({ staffId: rina.id, pin: '5555' });
   assert.throws(() => be.svc.analytics({}), /allowed/);
 });
+
+test('feature tiers: key carries a plan, licence exposes it, basic hides premium', () => {
+  const id = K.newInstallId(rb);
+  const today = K.dayOf(Date.now());
+  // a Pro key
+  const proKey = K.makeKey(nacl, seller.secretKey, { installId: id, fromDay: today, untilDay: today + 29, serial: 7, tier: K.TIERS.pro });
+  const pv = K.verifyKey(nacl, seller.publicKey, proKey);
+  assert.equal(pv.ok, true);
+  assert.equal(pv.tier, 2);
+  assert.equal(pv.tierName, 'pro');
+  assert.equal(pv.features.analytics, true);
+  assert.equal(pv.features.inventory, true);
+  assert.equal(pv.serial, 7); // 24-bit serial preserved
+
+  // a Basic key hides premium features
+  const basicKey = K.makeKey(nacl, seller.secretKey, { installId: id, fromDay: today, untilDay: today + 29, serial: 8, tier: 0 });
+  const bv = K.verifyKey(nacl, seller.publicKey, basicKey);
+  assert.equal(bv.tierName, 'basic');
+  assert.ok(!bv.features.analytics);
+  assert.ok(!bv.features.inventory);
+
+  // backward compatibility: a key made the old way (no tier field) reads as basic, still valid
+  const oldKey = K.makeKey(nacl, seller.secretKey, { installId: id, fromDay: today, untilDay: today + 29, serial: 1234 });
+  const ov = K.verifyKey(nacl, seller.publicKey, oldKey);
+  assert.equal(ov.ok, true);
+  assert.equal(ov.tier, 0);
+
+  // licence status surfaces the applied key's tier
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb });
+  const myId = lic.installId();
+  const key = K.makeKey(nacl, seller.secretKey, { installId: myId, fromDay: today, untilDay: today + 29, serial: 9, tier: K.TIERS.standard });
+  lic.apply(key);
+  const st = lic.status();
+  assert.equal(st.tierName, 'standard');
+  assert.equal(st.features.inventory, true);
+  assert.ok(!st.features.analytics); // standard has no analytics
+
+  // a trial (no key) defaults to the top tier so trials are full-featured
+  const db2 = freshDb();
+  const lic2 = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 7 });
+  // ^ reuse db so firstRun exists, but no keys -> trial
+  const st2 = createOfflineLicence({ db: db2, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 7 }).status();
+  assert.equal(st2.trial, true);
+  assert.equal(st2.tierName, 'pro');
+});

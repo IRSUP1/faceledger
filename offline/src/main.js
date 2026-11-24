@@ -14,6 +14,7 @@ import { LocalDB } from '../../desktop/src/main/db.js';
 import { createBackend } from '../../desktop/src/main/backend.js';
 import { createOfflineLicence } from '../../desktop/src/main/offline-licence.js';
 import { createGuard, protect } from './guard.js';
+import VaultCrypto from '../../shared/vault-crypto.js';
 
 const SELLER = window.FL_SELLER || null; // filled in by the seller's Key Generator
 const VERSION = window.FL_VERSION || 'offline';
@@ -64,6 +65,7 @@ class SqlJsDriver {
 
 // ---------- persistence ----------
 let store = null, driver = null, localDb = null, seq = 0, saveTimer = null, saving = false, dirty = false, slot = 'A';
+let vaultKey = null, protMeta = null; // set when the owner turns on at-rest encryption
 let changesSinceAuto = 0;
 function markDirty() {
   dirty = true; changesSinceAuto++;
@@ -79,7 +81,9 @@ async function save() {
     const bytes = driver.export();
     slot = slot === 'A' ? 'B' : 'A';
     seq++;
-    await idbPut(store, slot, { bytes, seq, savedAt: Date.now(), version: VERSION });
+    const rec = vaultKey ? { enc: await VaultCrypto.encryptBytes(vaultKey, bytes), seq, savedAt: Date.now(), version: VERSION }
+      : { bytes, seq, savedAt: Date.now(), version: VERSION };
+    await idbPut(store, slot, rec);
     emit('saved', { at: Date.now(), size: bytes.length });
   } catch (e) {
     dirty = true;
@@ -114,9 +118,17 @@ const ready = (async () => {
   const wasm = Uint8Array.from(atob(window.FL_SQL_WASM), (c) => c.charCodeAt(0));
   SQL = await initSqlJs({ wasmBinary: wasm });
   store = await idb();
+  // if the owner turned on at-rest encryption, unlock before anything is read into memory
+  protMeta = ((await idbGet(store, 'prot').catch(() => null)) || null);
+  if (protMeta && protMeta.vault) vaultKey = await promptUnlock(protMeta.vault);
+  else protMeta = null;
   // newest good copy wins; a damaged slot falls back to the other one
-  const copies = [await idbGet(store, 'A').catch(() => null), await idbGet(store, 'B').catch(() => null)]
-    .map((c, i) => c && { ...c, slot: i ? 'B' : 'A' }).filter((c) => c && isSqlite(c.bytes)).sort((a, b) => b.seq - a.seq);
+  const raw = [await idbGet(store, 'A').catch(() => null), await idbGet(store, 'B').catch(() => null)]
+    .map((c, i) => c && { ...c, slot: i ? 'B' : 'A' }).filter(Boolean);
+  for (const c of raw) { // decrypt an encrypted slot before checking/loading it
+    if (c.enc && vaultKey) { try { c.bytes = await VaultCrypto.decryptBytes(vaultKey, c.enc); } catch (e) { c.bytes = null; } }
+  }
+  const copies = raw.filter((c) => c.bytes && isSqlite(c.bytes)).sort((a, b) => b.seq - a.seq);
   for (const c of copies) {
     try {
       driver = new SqlJsDriver(SQL, c.bytes, markDirty);
@@ -215,6 +227,34 @@ const autoBackup = {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && changesSinceAuto > 0 && backend) autoBackup.run({ reason: 'hidden' }); });
 ready.catch((e) => showFatal(e.message));
 
+// Lock screen shown at boot when at-rest encryption is on. Resolves with the data key once unlocked.
+function promptUnlock(vault) {
+  return new Promise((resolve) => {
+    const show = () => {
+      const o = document.createElement('div');
+      o.id = 'flLock';
+      o.style = 'position:fixed;inset:0;background:#1f272e;display:flex;align-items:center;justify-content:center;z-index:99999;font-family:system-ui,Arial;padding:16px';
+      o.innerHTML = `<form id="flLockForm" style="background:#fff;color:#1f272e;padding:26px;border-radius:12px;width:330px;max-width:92vw;box-shadow:0 10px 40px rgba(0,0,0,.4)">
+        <h2 style="margin:0 0 6px">FaceLedger</h2>
+        <p style="margin:0 0 14px;color:#5b6570;font-size:13.5px">Enter your passcode to unlock this device. You can also type your recovery code.</p>
+        <input id="flPass" type="password" autocomplete="current-password" style="width:100%;padding:10px;border:1px solid #cfd6dd;border-radius:8px;font-size:16px;box-sizing:border-box">
+        <div id="flPassErr" style="color:#b91c1c;font-size:13px;min-height:18px;margin:6px 0"></div>
+        <button style="width:100%;padding:11px;background:#1f272e;color:#fff;border:0;border-radius:8px;font-size:15px;font-weight:700;cursor:pointer">Unlock</button>
+      </form>`;
+      document.body.appendChild(o);
+      const f = o.querySelector('#flLockForm'), inp = o.querySelector('#flPass'), er = o.querySelector('#flPassErr');
+      setTimeout(() => inp.focus(), 60);
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        er.textContent = ''; const btn = f.querySelector('button'); btn.disabled = true;
+        try { const key = await VaultCrypto.unlock(vault, inp.value); o.remove(); resolve(key); }
+        catch (x) { er.textContent = 'Wrong passcode or recovery code'; btn.disabled = false; inp.select(); }
+      };
+    };
+    if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+  });
+}
+
 // ---------- things the browser does ----------
 function download(blob, name) {
   const a = document.createElement('a');
@@ -252,6 +292,36 @@ function platformHandlers() {
     'bridge.list': () => [],
     'backup.list': () => [],
     'backup.status': async () => ({ lastExport: localDb.kvGet('backup.lastExport', 0), customers: localDb.get('SELECT COUNT(*) n FROM customers WHERE deleted = 0').n, auto: await autoBackup.status() }),
+    'vault.status': () => ({ supported: VaultCrypto.supported, protected: !!protMeta }),
+    'vault.enable': async ({ passcode }) => {
+      backend.sess.require('settings.manage');
+      if (protMeta) throw err('This device is already protected.');
+      if (!VaultCrypto.supported) throw err('This browser cannot encrypt data.');
+      if (String(passcode || '').trim().length < 4) throw err('Choose a passcode of at least 4 characters.');
+      const { vault, recoveryCode, dataKey } = await VaultCrypto.createVault(passcode);
+      vaultKey = dataKey; protMeta = vault;
+      await idbPut(store, 'prot', { vault });
+      dirty = true; await flushAll(); dirty = true; await flushAll(); // rewrite both slots encrypted
+      return { recoveryCode };
+    },
+    'vault.disable': async ({ secret }) => {
+      backend.sess.require('settings.manage');
+      if (!protMeta) return { ok: true };
+      try { await VaultCrypto.unlock(protMeta.vault, secret); } catch (e) { throw err('Wrong passcode or recovery code.'); }
+      vaultKey = null; protMeta = null;
+      await idbPut(store, 'prot', null);
+      dirty = true; await flushAll(); dirty = true; await flushAll(); // rewrite both slots in the clear
+      return { ok: true };
+    },
+    'vault.changePasscode': async ({ current, next }) => {
+      backend.sess.require('settings.manage');
+      if (!protMeta) throw err('This device is not protected.');
+      if (String(next || '').trim().length < 4) throw err('Choose a passcode of at least 4 characters.');
+      try { await VaultCrypto.unlock(protMeta.vault, current); } catch (e) { throw err('Current passcode is wrong.'); }
+      protMeta = await VaultCrypto.changePasscode(protMeta.vault, vaultKey, next);
+      await idbPut(store, 'prot', { vault: protMeta });
+      return { ok: true };
+    },
     'backup.auto.choose': async () => { if (!backend.svc.needsOwnerSetup()) backend.sess.require('backup.manage'); return autoBackup.choose(); },
     'backup.auto.resume': () => autoBackup.run({ force: true, ask: true }),
     'backup.auto.run': () => { backend.sess.require('backup.manage'); return autoBackup.run({ force: true, ask: true }); },

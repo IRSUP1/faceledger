@@ -50,6 +50,7 @@ function updateShop(ctx, id, patch) {
   if (patch.maxDevices !== undefined) upd.max_devices = clampInt(patch.maxDevices, 1, 50);
   if (patch.smsQuota !== undefined) upd.sms_quota = clampInt(patch.smsQuota, 0, 1000000);
   if (patch.suspended !== undefined) upd.suspended = patch.suspended ? 1 : 0;
+  if (patch.remindersEnabled !== undefined) upd.reminders_enabled = patch.remindersEnabled ? 1 : 0;
   if (patch.validUntil !== undefined) upd.valid_until = +patch.validUntil;
   if (patch.extendMonths) upd.valid_until = addMonths(Math.max(Date.now(), shop.valid_until), +patch.extendMonths);
   if (patch.extendDays) upd.valid_until = Math.max(Date.now(), upd.valid_until || shop.valid_until) + +patch.extendDays * DAY;

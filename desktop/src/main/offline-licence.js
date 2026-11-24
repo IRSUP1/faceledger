@@ -13,7 +13,7 @@ const K = require('../shared/offline-key');
 const GRACE_DAYS = 3;
 const CLOCK_SLACK = 36 * 3600 * 1000;
 
-function createOfflineLicence({ db, nacl, publicKey, trialDays = 0, randomBytes, now = () => Date.now(), clockStore = null }) {
+function createOfflineLicence({ db, nacl, publicKey, trialDays = 0, trialTier = 2, randomBytes, now = () => Date.now(), clockStore = null }) {
   // clockStore: optional second place to remember the latest time seen ({get(): number, set(n)}), so wiping one is not enough
   const pk = publicKey ? (publicKey instanceof Uint8Array ? publicKey : Uint8Array.from(atobSafe(publicKey))) : null;
 
@@ -50,13 +50,13 @@ function createOfflineLicence({ db, nacl, publicKey, trialDays = 0, randomBytes,
     if (!pk) return { state: 'none', reason: 'not_personalised' };
     const t = now();
     const valid = validKeys();
-    let until = 0, from = null;
-    for (const v of valid) { const end = K.dayEnd(v.untilDay); if (end > until) { until = end; from = v.fromDay; } }
+    let until = 0, from = null, tier = 0;
+    for (const v of valid) { const end = K.dayEnd(v.untilDay); if (end > until) { until = end; from = v.fromDay; } if ((v.tier || 0) > tier) tier = v.tier || 0; }
     let trial = false;
-    if (!valid.length && trialDays > 0) { until = db.kvGet('offline.firstRun') + trialDays * K.DAY; trial = true; }
+    if (!valid.length && trialDays > 0) { until = db.kvGet('offline.firstRun') + trialDays * K.DAY; trial = true; tier = trialTier; }
     if (!until) return { state: 'none', reason: 'no_key', installId: installId() };
     const clock = clockProblem(t);
-    const base = { installId: installId(), validUntil: until, trial, validFrom: from != null ? K.dayStart(from) : null };
+    const base = { installId: installId(), validUntil: until, trial, tier, tierName: K.tierName(tier), features: K.featuresFor(tier), validFrom: from != null ? K.dayStart(from) : null };
     if (clock) return { ...base, state: 'readonly', reason: 'clock', clockSince: clock.since };
     if (t <= until) return { ...base, state: 'active', daysLeft: Math.ceil((until - t) / K.DAY) };
     if (t <= until + GRACE_DAYS * K.DAY) return { ...base, state: 'grace', reason: 'expired', daysLeft: Math.ceil((until + GRACE_DAYS * K.DAY - t) / K.DAY) };

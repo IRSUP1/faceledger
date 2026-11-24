@@ -87,6 +87,16 @@ const MIGRATIONS = [
     used INTEGER NOT NULL DEFAULT 0
   );
   `,
+  // 3: scheduled due-reminder SMS (opt-in per shop) + a per-customer cooldown log
+  `
+  ALTER TABLE shops ADD COLUMN reminders_enabled INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE reminder_log (
+    shop_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX reminder_log_cust ON reminder_log(shop_id, customer_id, at);
+  `,
 ];
 
 function open(dataDir, file = 'faceledger.db') {

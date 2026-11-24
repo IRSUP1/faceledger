@@ -25,6 +25,7 @@ function main() {
   server.requestTimeout = 120000;
   ctx.signaling = require('./signaling').attachSignaling(server, ctx);
   const worker = startWorker(ctx, log);
+  const reminders = require('./reminders').startReminderScheduler(ctx, log);
 
   // Daily online backup of the database next to it (keeps 14 days).
   const backup = require('./backup');

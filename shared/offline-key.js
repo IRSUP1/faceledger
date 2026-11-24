@@ -67,22 +67,40 @@
   const dayToDate = (day) => new Date(EPOCH + day * DAY).toISOString().slice(0, 10); // YYYY-MM-DD
   const dateToDay = (iso) => Math.round((Date.parse(iso + 'T00:00:00Z') - EPOCH) / DAY);
 
+  // ---- feature tiers ----
+  // The key carries a plan tier. byte[10] of the payload, which used to be the top byte of a
+  // 32-bit serial, now holds the tier; the serial is the low 24 bits. Keys issued before tiers
+  // existed had small serials, so byte[10] was 0 — which reads back as tier 0 (basic). Compatible.
+  const TIERS = { basic: 0, standard: 1, pro: 2 };
+  const TIER_NAME = ['basic', 'standard', 'pro'];
+  // What each tier unlocks. Higher tiers include everything below them.
+  const FEATURES = {
+    basic: { billing: true, customers: true, faces: true },
+    standard: { billing: true, customers: true, faces: true, inventory: true, profit: true },
+    pro: { billing: true, customers: true, faces: true, inventory: true, profit: true, analytics: true, multiCam: true },
+  };
+  function tierName(tier) { return TIER_NAME[tier] || 'basic'; }
+  function featuresFor(tier) { return FEATURES[tierName(tier)] || FEATURES.basic; }
+
   // ---- keys ----
-  function pack({ installId, fromDay, untilDay, serial }) {
+  function pack({ installId, fromDay, untilDay, serial, tier = 0 }) {
     const raw = parseInstallId(installId);
     if (!raw) throw new Error('Install ID is not valid');
     if (!(untilDay >= fromDay) || fromDay < 0 || untilDay > 65535) throw new Error('Dates are not valid');
+    if (serial < 0 || serial > 0xffffff) throw new Error('Serial out of range');
     const p = new Uint8Array(14);
     p[0] = VERSION; p.set(raw, 1);
     p[6] = fromDay >> 8; p[7] = fromDay & 255; p[8] = untilDay >> 8; p[9] = untilDay & 255;
-    p[10] = (serial >>> 24) & 255; p[11] = (serial >>> 16) & 255; p[12] = (serial >>> 8) & 255; p[13] = serial & 255;
+    p[10] = (tier || 0) & 255; p[11] = (serial >>> 16) & 255; p[12] = (serial >>> 8) & 255; p[13] = serial & 255;
     return p;
   }
   function unpack(p) {
+    const tier = p[10];
     return {
       version: p[0], installId: formatInstallId(p.subarray(1, 6)),
       fromDay: (p[6] << 8) | p[7], untilDay: (p[8] << 8) | p[9],
-      serial: ((p[10] << 24) | (p[11] << 16) | (p[12] << 8) | p[13]) >>> 0,
+      tier, tierName: tierName(tier), features: featuresFor(tier),
+      serial: ((p[11] << 16) | (p[12] << 8) | p[13]) >>> 0,
     };
   }
   /** Make a key. secretKey = 64-byte tweetnacl secret key. */
@@ -106,5 +124,5 @@
     return { ok: true, ...unpack(payload) };
   }
 
-  return { b32encode, b32decode, newInstallId, parseInstallId, formatInstallId, dayOf, dayStart, dayEnd, dayToDate, dateToDay, makeKey, verifyKey, EPOCH, DAY };
+  return { b32encode, b32decode, newInstallId, parseInstallId, formatInstallId, dayOf, dayStart, dayEnd, dayToDate, dateToDay, makeKey, verifyKey, TIERS, TIER_NAME, FEATURES, tierName, featuresFor, EPOCH, DAY };
 });

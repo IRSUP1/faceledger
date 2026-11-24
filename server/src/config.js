@@ -27,6 +27,12 @@ function load(env = process.env) {
     licence: {
       graceDays: parseInt(env.LICENCE_GRACE_DAYS || '7', 10),
     },
+    reminders: {
+      enabled: env.REMINDERS_ENABLED === '1' || env.REMINDERS_ENABLED === 'true',
+      hour: parseInt(env.REMINDERS_HOUR || '10', 10), // Bangladesh local hour to send
+      minDue: parseInt(env.REMINDERS_MIN_DUE || '1', 10), // paisa
+      cooldownDays: parseInt(env.REMINDERS_COOLDOWN_DAYS || '7', 10),
+    },
   };
   if (cfg.production && (!cfg.adminToken || cfg.adminToken.length < 24)) {
     throw new Error('ADMIN_TOKEN must be set to a random string of at least 24 characters in production');

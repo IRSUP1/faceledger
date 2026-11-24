@@ -52,6 +52,9 @@
     }
   }
   const can = (p) => !!(S.app && S.app.permissions && S.app.permissions[p]);
+  // Feature gating by licence tier. Only the offline edition is tiered; other editions get everything.
+  // Before the licence loads (features unknown) nothing is hidden, so the UI never flickers items away.
+  const hasFeature = (f) => { const ft = S.app && S.app.licence && S.app.licence.features; return !OFFLINE || !ft ? true : !!ft[f]; };
   const avatar = (c, cls = 'av') => {
     const ph = c && getPhoto(c);
     return ph ? `<img class="${cls}" src="${esc(ph)}" alt="">` : `<span class="${cls}">${esc(initials(c && c.name))}</span>`;
@@ -1308,7 +1311,7 @@
     let rep, stock, anal;
     try { rep = await call('svc.report', { from, to }); } catch (e) { return; }
     try { stock = await call('svc.stockReport'); } catch (e) { stock = null; }
-    try { anal = await call('svc.analytics', { from, to }); } catch (e) { anal = null; }
+    try { anal = hasFeature('analytics') ? await call('svc.analytics', { from, to }) : null; } catch (e) { anal = null; }
     S.rep.data = rep;
     const T = rep.totals;
     const maxItem = Math.max(1, ...rep.items.map((i) => i.amount));
@@ -1322,7 +1325,7 @@
         <div class="stat bad"><b>${fmt(T.credit)}</b><span>${t('rep_credit')}</span></div>
         <div class="stat good"><b>${fmt(T.payments)}</b><span>${t('rep_payments')}</span></div>
         <div class="stat bad"><b>${fmt(rep.outstanding)}</b><span>${t('rep_outstanding')}</span></div>
-        ${T.cogs > 0 ? `<div class="stat good"><b>${fmt(T.profit)}</b><span>${t('rep_profit')}${T.billed ? ` · ${Math.round((T.profit / T.billed) * 100)}%` : ''}</span></div>` : ''}
+        ${T.cogs > 0 && hasFeature('profit') ? `<div class="stat good"><b>${fmt(T.profit)}</b><span>${t('rep_profit')}${T.billed ? ` · ${Math.round((T.profit / T.billed) * 100)}%` : ''}</span></div>` : ''}
         <div class="stat"><b>${fmtNum(rep.visitors)}</b><span>${t('rep_visitors')} · ${t('rep_new')}: ${fmtNum(rep.newCustomers)}</span></div>
       </div>
       ${T.voidedCount ? `<p class="muted"><small>${t('rep_voided', { n: T.voidedCount })}</small></p>` : ''}
@@ -1330,7 +1333,7 @@
         <section class="panel"><div class="panel-h"><h3>${t('rep_daily')}</h3></div><div class="scroll"><table><thead><tr><th>${t('day')}</th><th class="num">${t('rep_billed')}</th><th class="num">${t('rep_collected')}</th><th class="num">${t('rep_credit')}</th></tr></thead>
           <tbody>${rep.days.map((d) => `<tr><td>${fmtDate(new Date(d.day + 'T00:00:00').getTime(), { day: 'numeric', month: 'short', weekday: 'short' })}</td><td class="num">${fmt(d.billed, false)}</td><td class="num">${fmt(d.collected, false)}</td><td class="num">${fmt(d.credit, false)}</td></tr>`).join('')}</tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('rep_items')}</h3></div><div class="scroll"><table><tbody>${rep.items.map((i) => `<tr><td>${esc(i.name)}<div class="bar"><i style="width:${(i.amount / maxItem) * 100}%"></i></div></td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td></tr>`).join('')}</tbody></table></div></section>
-        ${T.cogs > 0 ? `<section class="panel"><div class="panel-h"><h3>${t('rep_profit_by_product')}</h3></div><div class="scroll"><table><thead><tr><th>${t('product')}</th><th class="num">${t('rep_sold')}</th><th class="num">${t('rep_revenue')}</th><th class="num">${t('rep_profit')}</th></tr></thead><tbody>${[...rep.items].filter((i) => i.cost > 0).sort((a, b) => b.profit - a.profit).slice(0, 20).map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td><td class="num ${i.profit < 0 ? 'minus' : 'plus'}">${fmt(i.profit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
+        ${T.cogs > 0 && hasFeature('profit') ? `<section class="panel"><div class="panel-h"><h3>${t('rep_profit_by_product')}</h3></div><div class="scroll"><table><thead><tr><th>${t('product')}</th><th class="num">${t('rep_sold')}</th><th class="num">${t('rep_revenue')}</th><th class="num">${t('rep_profit')}</th></tr></thead><tbody>${[...rep.items].filter((i) => i.cost > 0).sort((a, b) => b.profit - a.profit).slice(0, 20).map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td><td class="num ${i.profit < 0 ? 'minus' : 'plus'}">${fmt(i.profit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('rep_debtors')}</h3>${can('sms.send') ? `<input id="minDue" inputmode="decimal" style="width:110px" placeholder="${t('min_due')}"><button id="smsAll">${t('rep_sms_all')}</button>` : ''}<button id="dCsv">CSV</button></div>
           <div class="scroll"><table><tbody>${rep.debtors.map((d) => `<tr data-open="${esc(d.id)}" style="cursor:pointer"><td>${esc(d.name)}<br><small class="muted">${esc(d.phone || '')}</small></td><td><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></td><td class="num plus">${fmt(d.due)}</td></tr>`).join('')}</tbody></table></div></section>
         ${stock && (stock.lowStock.length || stock.expiringSoon.length) ? `<section class="panel"><div class="panel-h"><h3>${t('stock_alerts')}</h3><small class="muted">${t('stock_value')}: ${fmt(stock.stockValue, false)}</small></div><div class="scroll"><table><tbody>
@@ -1364,7 +1367,7 @@
           ${T.discounts ? `<tr><td class="muted">${t('rep_discounts')}</td><td class="num muted">${fmt(T.discounts, false)}</td></tr>` : ''}
           ${T.returns ? `<tr><td class="muted">${t('rep_returns')}</td><td class="num muted">${fmt(T.returns, false)}</td></tr>` : ''}
           ${T.roundoff ? `<tr><td class="muted">${t('rep_roundoff')}</td><td class="num muted">${(T.roundoff > 0 ? '+' : '') + fmt(T.roundoff, false)}</td></tr>` : ''}
-          ${T.cogs > 0 ? `<tr><td class="muted">${t('rep_cogs')}</td><td class="num muted">${fmt(T.cogs, false)}</td></tr><tr><td><b>${t('rep_profit')}</b></td><td class="num plus"><b>${fmt(T.profit, false)}</b></td></tr>` : ''}
+          ${T.cogs > 0 && hasFeature('profit') ? `<tr><td class="muted">${t('rep_cogs')}</td><td class="num muted">${fmt(T.cogs, false)}</td></tr><tr><td><b>${t('rep_profit')}</b></td><td class="num plus"><b>${fmt(T.profit, false)}</b></td></tr>` : ''}
         </tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('rep_expenses')}</h3></div><div class="scroll">${rep.expenses.length ? `<table><tbody>${rep.expenses.map((x) => `<tr><td>${esc(x.category || '—')}<br><small class="muted">${esc([x.note, x.staff].filter(Boolean).join(' · '))}</small></td><td><small class="muted">${fmtDate(x.at)}</small></td><td class="num">${fmt(x.amount, false)}</td>${can('entry.void') ? `<td><button class="x" data-delexp="${esc(x.id)}" title="${t('cancel_entry')}">✕</button></td>` : ''}</tr>`).join('')}</tbody></table>` : `<div class="empty"><span class="ico">🧾</span>${t('no_expenses')}</div>`}</div></section>
       </div>`;
@@ -1407,7 +1410,7 @@
 
   // ---------- settings ----------
   function settingsTabs() {
-    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['products', 'set_products', can('product.manage')], ['suppliers', 'set_suppliers', can('product.manage')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')], ['privacy', 'set_privacy', true],
+    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['products', 'set_products', can('product.manage') && hasFeature('inventory')], ['suppliers', 'set_suppliers', can('product.manage') && hasFeature('inventory')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')], ['privacy', 'set_privacy', true],
       ['staff', 'set_staff', can('staff.manage')], ['sms', 'set_sms', can('settings.manage')], ['printer', 'set_printer', can('cameras.manage')], ['backup', 'set_backup', can('backup.manage')], ['activity', 'set_activity', can('settings.manage')]];
     return tabs.filter((x) => x[2]);
   }
@@ -1441,6 +1444,7 @@
     body.innerHTML = `<h2>${t('set_about')}</h2><div class="kv">
       <div>${t('about_shop')}</div><div><b>${esc((a.shop || {}).name || '')}</b> · ${esc((a.shop || {}).code || '')}</div>
       <div>${t('about_valid')}</div><div>${L.validUntil ? fmtDate(L.validUntil, { day: 'numeric', month: 'long', year: 'numeric' }) : '—'} ${L.daysLeft != null ? '(' + t('lic_days', { n: L.daysLeft }) + ')' : ''}</div>
+      ${OFFLINE && L.tierName ? `<div>${t('about_plan')}</div><div><b>${t('plan_' + L.tierName)}</b>${L.trial ? ' · ' + t('trial') : ''}</div>` : ''}
       <div>${t('sync_now')}</div><div>${$('#syncPill') ? esc($('#syncPill').textContent) : ''} ${s.error ? `<br><small class="err">${esc(s.error)}</small>` : ''}</div>
       <div>${t('pending')}</div><div>${fmtNum(s.pending || 0)}</div>
       ${a.smsUsage ? `<div>SMS</div><div>${t('sms_usage', { used: a.smsUsage.used, quota: a.smsUsage.quota })}</div>` : ''}
@@ -1765,12 +1769,77 @@
         <small class="muted" style="margin-top:-6px">${t('retention_hint')}</small>
         ${canManage ? `<div><button id="purgeNow">${t('purge_now')}</button></div>` : ''}
       </div>
+      ${OFFLINE ? '<div id="vaultBox"></div>' : ''}
       <p class="muted" style="margin-top:18px"><small>${t('privacy_law_note')}</small></p>`;
+    if (OFFLINE) renderVault();
     $('#hideAmt').onchange = async (e) => { await saveLocal({ hideAmounts: e.target.checked }); };
     const ret = $('#ret');
     if (ret && canManage) ret.onchange = async () => { S.settings = await call('svc.saveSettings', { key: 'privacy', value: { faceRetentionMonths: ret.value } }); toast(t('saved')); };
     const pn = $('#purgeNow');
     if (pn) pn.onclick = async () => { const r = await call('privacy.purgeNow'); toast(r.purged ? t('purged_toast', { n: r.purged }) : t('purged_none')); reloadCustomers(); reloadDetail(); };
+  }
+
+  async function renderVault() {
+    const box = $('#vaultBox'); if (!box) return;
+    let st; try { st = await fl.call('vault.status'); } catch (e) { return; }
+    const owner = can('settings.manage');
+    box.innerHTML = `<h3 style="margin-top:22px">${t('device_protection')}</h3>
+      <p class="muted" style="margin-top:-4px">${t('vault_hint')}</p>
+      ${!st.supported ? `<p class="muted">${t('vault_unsupported')}</p>`
+        : st.protected ? `<p class="minus">✓ ${t('vault_on')}</p>${owner ? `<div class="actions"><button id="vChange">${t('vault_change')}</button><button class="danger" id="vOff">${t('vault_off')}</button></div>` : ''}`
+        : `<div class="actions">${owner ? `<button class="primary" id="vOn">${t('vault_turn_on')}</button>` : `<span class="muted">${t('owner_only')}</span>`}</div>`}`;
+    const on = $('#vOn'); if (on) on.onclick = vaultEnableDialog;
+    const ch = $('#vChange'); if (ch) ch.onclick = vaultChangeDialog;
+    const off = $('#vOff'); if (off) off.onclick = vaultDisableDialog;
+  }
+  function vaultEnableDialog() {
+    openDialog({
+      html: `<h2>${t('vault_turn_on')}</h2><p class="muted">${t('vault_set_hint')}</p>
+        <label>${t('set_passcode')}<input type="password" name="p1" autocomplete="new-password"></label>
+        <label>${t('confirm_passcode')}<input type="password" name="p2" autocomplete="new-password"></label>${foot(t('vault_turn_on'))}`,
+      async onSubmit(f) {
+        if (f.p1.value.trim().length < 4) fail(t('passcode_short'));
+        if (f.p1.value !== f.p2.value) fail(t('passcodes_differ'));
+        const r = await call('vault.enable', { passcode: f.p1.value }, { quiet: true });
+        showRecoveryCode(r.recoveryCode);
+        renderVault();
+      },
+    });
+  }
+  function showRecoveryCode(code) {
+    openDialog({
+      html: `<h2>${t('recovery_code')}</h2><p>${t('recovery_code_hint')}</p>
+        <div class="keybox" style="font-size:20px;letter-spacing:2px;text-align:center;user-select:all">${esc(code)}</div>
+        <div class="actions" style="margin-top:10px"><button type="button" id="cpRec">${t('copy')}</button></div>
+        <label class="check"><input type="checkbox" name="saved"> ${t('recovery_saved')}</label>${foot(t('done'))}`,
+      onOpen() { $('#cpRec').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(code); toast(t('copied')); }; },
+      onSubmit(f) { if (!f.saved.checked) fail(t('recovery_confirm')); },
+    });
+  }
+  function vaultChangeDialog() {
+    openDialog({
+      html: `<h2>${t('vault_change')}</h2>
+        <label>${t('current_passcode')}<input type="password" name="cur" autocomplete="current-password"></label>
+        <label>${t('new_passcode')}<input type="password" name="n1" autocomplete="new-password"></label>
+        <label>${t('confirm_passcode')}<input type="password" name="n2" autocomplete="new-password"></label>${foot(t('save'))}`,
+      async onSubmit(f) {
+        if (f.n1.value.trim().length < 4) fail(t('passcode_short'));
+        if (f.n1.value !== f.n2.value) fail(t('passcodes_differ'));
+        await call('vault.changePasscode', { current: f.cur.value, next: f.n1.value }, { quiet: true });
+        toast(t('saved'));
+      },
+    });
+  }
+  function vaultDisableDialog() {
+    openDialog({
+      html: `<h2>${t('vault_off')}</h2><p class="muted">${t('vault_off_hint')}</p>
+        <label>${t('unlock_secret')}<input type="password" name="secret" autocomplete="current-password"></label>${foot(t('vault_off'))}`,
+      async onSubmit(f) {
+        await call('vault.disable', { secret: f.secret.value }, { quiet: true });
+        toast(t('vault_off_done'));
+        renderVault();
+      },
+    });
   }
 
   async function setStaff(body) {

@@ -136,6 +136,9 @@ function createApp(ctx) {
   admin.get('/shops/:id/sms', (req, res) => {
     res.json(db.prepare('SELECT to_phone, parts, status, response, created_at FROM sms_log WHERE shop_id = ? ORDER BY id DESC LIMIT 200').all(req.params.id));
   });
+  admin.post('/reminders/run', (req, res, next) => {
+    try { const queued = require('./reminders').runReminders(ctx, req.body || {}); audit(req, 'run_reminders', null, { queued }); res.json({ queued }); } catch (e) { next(e); }
+  });
   admin.get('/stats', (req, res) => {
     const now = Date.now();
     res.json({
