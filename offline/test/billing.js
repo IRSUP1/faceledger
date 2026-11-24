@@ -270,6 +270,14 @@ const dueText = async (p, scope) => (await p.textContent(`${scope} .due-box stro
   ok('customer CSV export runs');
   await p.screenshot({ path: path.join(OUT, 'b05-statement.png') });
 
+  // --- Batch 6: analytics panels in reports ---
+  await p.click('#nav [data-tab=reports]');
+  await p.waitForFunction(() => { const r = document.querySelector('#v-reports'); return r && /Best customers/.test(r.textContent) && /Slow payers/.test(r.textContent); }, null, { timeout: 8000 });
+  ok('best-customers and slow-payers panels shown');
+  if (!/Footfall/.test(await p.textContent('#v-reports'))) throw new Error('footfall panel missing');
+  ok('footfall panel shown');
+  await p.screenshot({ path: path.join(OUT, 'b06-analytics.png') });
+
   const bad = errs.filter((e) => !/WebGL|swiftshader|GPU|favicon/i.test(e));
   if (bad.length) { console.log('  ! errors:', bad.slice(0, 6)); process.exit(1); }
   await b.close();

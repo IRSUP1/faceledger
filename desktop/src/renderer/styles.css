@@ -211,6 +211,11 @@ table.ledger tr.voided td{opacity:.5;text-decoration:line-through}
 .st-preview{margin:10px 0;min-height:60px}
 .st-sum{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 0;border-bottom:1px solid var(--line,#eef1f4);margin-bottom:8px;font-size:14px}
 .st-sum span.owes b{color:var(--due)}.st-preview table{width:100%}.st-preview td{padding:5px 2px;border-bottom:1px solid var(--line,#f1f3f5);font-size:13.5px}.st-preview .num{text-align:right}
+.ffwrap{padding:4px 12px 12px}.ffttl{font-size:12px;color:var(--muted);margin:8px 0 4px}
+.ffchart{display:flex;align-items:flex-end;gap:2px;height:84px}
+.ffb{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}
+.ffb i{width:70%;min-height:2px;background:var(--accent,#2490ef);border-radius:3px 3px 0 0;display:block}
+.ffb span{font-size:10px;color:var(--muted);margin-top:3px;white-space:nowrap}
 .items .ih{font-size:11.5px;color:var(--muted);font-weight:700;text-transform:uppercase}
 .sumrow{display:flex;justify-content:space-between;font-size:16px}
 .sumrow b{font-variant-numeric:tabular-nums}

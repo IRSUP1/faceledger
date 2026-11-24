@@ -265,6 +265,27 @@ class Service {
     return { customer: { id: c.id, name: c.name, phone: c.phone }, from, to, opening, closing, billed, paid, rows: inRange };
   }
 
+  // Footfall (by hour of day and day of week), best customers and slowest payers over a window.
+  analytics({ from, to } = {}) {
+    this.session.require('reports.view');
+    const now = Date.now();
+    to = to || now;
+    from = from || (to - 90 * 86400e3);
+    const visits = this.db.all('SELECT at FROM visits WHERE deleted = 0 AND at >= ? AND at < ?', from, to);
+    const footfallHour = Array(24).fill(0), footfallDay = Array(7).fill(0);
+    for (const v of visits) { const d = new Date(v.at); footfallHour[d.getHours()]++; footfallDay[d.getDay()]++; }
+    const customers = this.listCustomers();
+    const nameOf = Object.fromEntries(customers.map((c) => [c.id, c.name]));
+    const visitMap = Object.fromEntries(this.db.all('SELECT customer_id, COUNT(*) n FROM visits WHERE deleted = 0 AND at >= ? AND at < ? GROUP BY customer_id', from, to).map((r) => [r.customer_id, r.n]));
+    const best = this.db.all("SELECT customer_id, SUM(total) spend, COUNT(*) sales FROM entries WHERE deleted = 0 AND type = 'sale' AND created_at >= ? AND created_at < ? GROUP BY customer_id", from, to)
+      .filter((r) => nameOf[r.customer_id]).map((r) => ({ id: r.customer_id, name: nameOf[r.customer_id], spend: r.spend, sales: r.sales, visits: visitMap[r.customer_id] || 0 }))
+      .sort((a, b) => b.spend - a.spend).slice(0, 15);
+    const lastPay = Object.fromEntries(this.db.all("SELECT customer_id, MAX(created_at) p FROM entries WHERE deleted = 0 AND type = 'payment' GROUP BY customer_id").map((r) => [r.customer_id, r.p]));
+    const slow = customers.filter((c) => c.due > 0).map((c) => { const ref = lastPay[c.id] || c.last_tx || c.last_visit || now; return { id: c.id, name: c.name, due: c.due, days: Math.max(0, Math.floor((now - ref) / 86400e3)), lastPayment: lastPay[c.id] || null }; })
+      .sort((a, b) => b.days - a.days || b.due - a.due).slice(0, 15);
+    return { from, to, footfallHour, footfallDay, totalVisits: visits.length, best, slow };
+  }
+
   // A plain-data export of the shop's books (no biometrics), for the owner to keep or move elsewhere.
   exportData() {
     this.session.require('reports.view');

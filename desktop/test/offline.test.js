@@ -390,3 +390,39 @@ test('statement & export: opening/closing balances and data export', () => {
   assert.ok(ex.entries.every((e) => e.type !== 'void'), 'voids excluded');
   assert.ok(ex.entries.length >= 2);
 });
+
+test('analytics: footfall, best customers, slow payers', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const a = be.svc.createCustomer({ name: 'Big Spender' }).id;
+  const b = be.svc.createCustomer({ name: 'Small' }).id;
+  be.svc.createSale({ customerId: a, items: [{ name: 'X', qty: 1, price: 500000 }], paid: 500000 });
+  be.svc.createSale({ customerId: b, items: [{ name: 'Y', qty: 1, price: 100000 }], paid: 0 }); // b owes 100000
+
+  // two visits at known local hours
+  const at1 = new Date(); at1.setHours(9, 0, 0, 0);
+  const at2 = new Date(); at2.setHours(9, 30, 0, 0);
+  const addVisit = (id, cid, at) => db.db.prepare('INSERT INTO visits (id, created_at, updated_at, deleted, dirty, customer_id, at) VALUES (?,?,?,0,0,?,?)').run(id, at, at, cid, at);
+  addVisit('v1', a, at1.getTime());
+  addVisit('v2', b, at2.getTime());
+
+  const an = be.svc.analytics({ from: Date.now() - 86400e3, to: Date.now() + 86400e3 });
+  assert.ok(an.totalVisits >= 2); // createCustomer also logs an initial visit
+  assert.ok(an.footfallHour[9] >= 2); // both manual visits at 9am
+  assert.equal(an.footfallHour.reduce((s, x) => s + x, 0), an.totalVisits);
+  assert.equal(an.best[0].name, 'Big Spender'); // highest spend first
+  assert.equal(an.best[0].spend, 500000);
+  // slow payer: only B owes
+  assert.equal(an.slow.length, 1);
+  assert.equal(an.slow[0].name, 'Small');
+  assert.equal(an.slow[0].due, 100000);
+  assert.ok(an.slow[0].days >= 0);
+
+  // a cashier cannot see analytics
+  be.svc.saveStaff({ name: 'Rina', role: 'cashier', pin: '5555' });
+  const rina = be.svc.staffForLogin().find((s) => s.name === 'Rina');
+  be.svc.logout(); be.svc.login({ staffId: rina.id, pin: '5555' });
+  assert.throws(() => be.svc.analytics({}), /allowed/);
+});

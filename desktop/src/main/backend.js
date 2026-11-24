@@ -158,7 +158,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     'deleteCustomer', 'recordVisit', 'createSale', 'createReturn', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
     'listProducts', 'findByBarcode', 'saveProduct', 'archiveProduct', 'deleteProduct',
     'stockLevels', 'adjustStock', 'stockReport', 'listSuppliers', 'getSupplier', 'saveSupplier', 'deleteSupplier', 'createPurchase', 'paySupplier', 'voidPurchase',
-    'customerStatement', 'exportData',
+    'customerStatement', 'exportData', 'analytics',
     'addExpense', 'deleteExpense', 'listExpenses', 'smsPreview', 'sendSms', 'smsBulkTargets', 'report', 'auditLog'];
   for (const m of svcCalls) handlers['svc.' + m] = (a) => svc[m](a || {});
 

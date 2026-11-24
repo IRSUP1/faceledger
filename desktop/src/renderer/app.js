@@ -1305,9 +1305,10 @@
     if (!S.rep.from) { const [a, b] = rangeFor('today'); S.rep.from = a; S.rep.to = b; }
     const [from, to] = rangeFor(S.rep.preset);
     S.rep.from = from; S.rep.to = to;
-    let rep, stock;
+    let rep, stock, anal;
     try { rep = await call('svc.report', { from, to }); } catch (e) { return; }
     try { stock = await call('svc.stockReport'); } catch (e) { stock = null; }
+    try { anal = await call('svc.analytics', { from, to }); } catch (e) { anal = null; }
     S.rep.data = rep;
     const T = rep.totals;
     const maxItem = Math.max(1, ...rep.items.map((i) => i.amount));
@@ -1336,6 +1337,18 @@
           ${stock.lowStock.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip owes">${t('low')}</span></td><td class="num">${fmtNum(p.stock)}${p.unit ? ' ' + esc(p.unit) : ''}</td></tr>`).join('')}
           ${stock.expiringSoon.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip warn">${t('expiring')}</span></td><td class="num"><small class="muted">${fmtDate(p.expiry, { day: 'numeric', month: 'short' })}</small></td></tr>`).join('')}
         </tbody></table></div></section>` : ''}
+        ${anal && anal.totalVisits ? (() => {
+          const maxH = Math.max(1, ...anal.footfallHour), maxD = Math.max(1, ...anal.footfallDay);
+          const days = [t('dow_sun'), t('dow_mon'), t('dow_tue'), t('dow_wed'), t('dow_thu'), t('dow_fri'), t('dow_sat')];
+          const hourBars = anal.footfallHour.map((v, h) => `<div class="ffb" title="${h}:00 — ${v}"><i style="height:${Math.round((v / maxH) * 100)}%"></i><span>${h % 6 === 0 ? h : ''}</span></div>`).join('');
+          const dayBars = anal.footfallDay.map((v, i) => `<div class="ffb" title="${days[i]} — ${v}"><i style="height:${Math.round((v / maxD) * 100)}%"></i><span>${days[i]}</span></div>`).join('');
+          return `<section class="panel"><div class="panel-h"><h3>${t('footfall')}</h3><small class="muted">${t('total_visits')}: ${fmtNum(anal.totalVisits)}</small></div>
+            <div class="ffwrap"><div class="ffttl">${t('by_hour')}</div><div class="ffchart">${hourBars}</div><div class="ffttl">${t('by_day')}</div><div class="ffchart">${dayBars}</div></div></section>`;
+        })() : ''}
+        ${anal && anal.best.length ? `<section class="panel"><div class="panel-h"><h3>${t('best_customers')}</h3></div><div class="scroll"><table><thead><tr><th>${t('customer')}</th><th class="num">${t('rep_visits')}</th><th class="num">${t('rep_spend')}</th></tr></thead><tbody>
+          ${anal.best.map((c) => `<tr data-open="${esc(c.id)}" style="cursor:pointer"><td>${esc(c.name)}</td><td class="num">${fmtNum(c.visits)}</td><td class="num">${fmt(c.spend, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
+        ${anal && anal.slow.length ? `<section class="panel"><div class="panel-h"><h3>${t('slow_payers')}</h3></div><div class="scroll"><table><thead><tr><th>${t('customer')}</th><th class="num">${t('days_since_pay')}</th><th class="num">${t('amount_due')}</th></tr></thead><tbody>
+          ${anal.slow.map((c) => `<tr data-open="${esc(c.id)}" style="cursor:pointer"><td>${esc(c.name)}</td><td class="num ${c.days >= 60 ? 'minus' : ''}">${fmtNum(c.days)}</td><td class="num plus">${fmt(c.due, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('due_aging')}</h3></div><div class="scroll"><table><tbody>
           ${[['aging_0', 'd0', 'n0'], ['aging_30', 'd30', 'n30'], ['aging_60', 'd60', 'n60'], ['aging_90', 'd90', 'n90']].map(([lbl, dk, nk]) => `<tr><td>${t(lbl)} <small class="muted">(${fmtNum(rep.dueAging[nk])})</small></td><td class="num ${dk === 'd90' && rep.dueAging[dk] ? 'plus' : ''}">${fmt(rep.dueAging[dk], false)}</td></tr>`).join('')}
         </tbody></table></div></section>

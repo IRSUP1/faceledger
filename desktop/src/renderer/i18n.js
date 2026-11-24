@@ -140,6 +140,8 @@
     export_data: 'Export data', export_hint: 'Download your books to keep or move elsewhere. Faces are not exported.', export_json: 'All data (JSON)', export_customers_csv: 'Customers (CSV)', export_tx_csv: 'Transactions (CSV)',
     rec_greet: 'Speak a greeting when a customer is recognised', rec_greet_due: 'Also say the due amount',
     all_tags: 'All tags',
+    footfall: 'Footfall', total_visits: 'Total visits', by_hour: 'By hour of day', by_day: 'By day of week', best_customers: 'Best customers', slow_payers: 'Slow payers', rep_visits: 'Visits', rep_spend: 'Spent', days_since_pay: 'Days since paid',
+    dow_sun: 'Sun', dow_mon: 'Mon', dow_tue: 'Tue', dow_wed: 'Wed', dow_thu: 'Thu', dow_fri: 'Fri', dow_sat: 'Sat',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -275,6 +277,8 @@
     export_data: 'ডেটা রপ্তানি', export_hint: 'আপনার হিসাব ডাউনলোড করে রাখুন বা অন্যত্র নিন। মুখের ছবি রপ্তানি হয় না।', export_json: 'সব ডেটা (JSON)', export_customers_csv: 'ক্রেতা (CSV)', export_tx_csv: 'লেনদেন (CSV)',
     rec_greet: 'ক্রেতা শনাক্ত হলে অভ্যর্থনা বলুন', rec_greet_due: 'বকেয়ার পরিমাণও বলুন',
     all_tags: 'সব ট্যাগ',
+    footfall: 'যাতায়াত', total_visits: 'মোট ভিজিট', by_hour: 'ঘণ্টা অনুযায়ী', by_day: 'বার অনুযায়ী', best_customers: 'সেরা ক্রেতা', slow_payers: 'দেরিতে পরিশোধকারী', rep_visits: 'ভিজিট', rep_spend: 'খরচ', days_since_pay: 'শেষ পরিশোধের পর দিন',
+    dow_sun: 'রবি', dow_mon: 'সোম', dow_tue: 'মঙ্গল', dow_wed: 'বুধ', dow_thu: 'বৃহঃ', dow_fri: 'শুক্র', dow_sat: 'শনি',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 
