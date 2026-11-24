@@ -1,0 +1,11 @@
+{
+  "appId": "com.faceledger.app",
+  "appName": "FaceLedger",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "android": {
+    "backgroundColor": "#1c1a17",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

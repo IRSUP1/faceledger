@@ -1,0 +1,72 @@
+name: Build Android APK
+
+# Builds the FaceLedger Android app: a Capacitor wrapper around the OFFLINE edition
+# (single self-contained .htm with the 30-day key model). GitHub's runners have the
+# Android SDK and open network, which the dev sandbox does not.
+#
+# For a PRODUCTION build that accepts the keys you sell, set a repository secret
+# FL_SELLER_PUBKEY to your Key Generator vault's public key (base64). Without it the
+# app is built in demo/trial-only mode.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'offline/**'
+      - 'desktop/src/renderer/**'
+      - 'desktop/src/main/**'
+      - 'shared/**'
+      - 'mobile/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+    inputs:
+      trial_days:
+        description: 'Free trial length (days)'
+        default: '30'
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      FL_SELLER_PUBKEY: ${{ secrets.FL_SELLER_PUBKEY }}
+      FL_SELLER_NAME: ${{ vars.FL_SELLER_NAME }}
+      FL_SELLER_PHONE: ${{ vars.FL_SELLER_PHONE }}
+      FL_TRIAL_DAYS: ${{ github.event.inputs.trial_days || '30' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      # Dependencies for building and personalising the offline template
+      - name: Install build deps
+        run: |
+          npm --prefix offline ci || npm --prefix offline install
+          npm --prefix mobile ci || npm --prefix mobile install
+
+      # Build + personalise the offline .htm into mobile/www, then sync the native project
+      - name: Prepare web root & sync
+        run: |
+          cd mobile
+          node scripts/prep-www.js
+          npx cap sync android
+
+      - name: Assemble debug APK
+        run: |
+          cd mobile/android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: faceledger-debug-apk
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

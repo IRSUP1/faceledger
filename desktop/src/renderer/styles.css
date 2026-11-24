@@ -458,3 +458,10 @@ td{border-bottom:1px solid var(--line2)}
 [data-theme="dark"] .chip.vip{background:#2c2440;color:#c6a9f0}
 [data-theme="dark"] .keybox{background:var(--soft);color:var(--ink)}
 [data-theme="dark"] .toast{background:#e6eaee;color:#0e1319}
+
+/* ---------- mobile safe areas (notch / status bar / gesture bar) ---------- */
+@supports (padding: max(0px)) {
+  .topbar { padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
+  .view { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  dialog, dialog.wide { padding-bottom: env(safe-area-inset-bottom); }
+}

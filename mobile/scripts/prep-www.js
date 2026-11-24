@@ -1,0 +1,57 @@
+/*
+ * Prepare mobile/www for the APK.
+ *
+ * The Android app wraps the OFFLINE edition (single self-contained .htm: screens, rules, SQLite
+ * engine and face models, persisted in IndexedDB) — the same build shops run today, which carries
+ * the 30-day key model, feature tiers and at-rest encryption. We build that template and personalise
+ * it with the seller's public key, exactly as the Key Generator does, then drop it in as index.html.
+ *
+ * Environment:
+ *   FL_SELLER_PUBKEY  base64 ed25519 public key from your Key Generator vault (REQUIRED for a
+ *                     production build — it is what verifies the keys you sell). Omit for a demo
+ *                     build that runs on the trial only.
+ *   FL_SELLER_NAME / FL_SELLER_PHONE   shown to shops as who to contact for a new key.
+ *   FL_TRIAL_DAYS     free trial length before a key is required (default 30).
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const ROOT = path.join(__dirname, '..', '..');
+const nacl = require(path.join(ROOT, 'offline', 'node_modules', 'tweetnacl'));
+
+const TEMPLATE = path.join(ROOT, 'offline', 'dist', 'FaceLedger-template.htm');
+const WWW = path.join(__dirname, '..', 'www');
+
+// 1. build the offline template
+console.log('building the offline template…');
+execFileSync(process.execPath, [path.join(ROOT, 'offline', 'build.js')], { stdio: 'inherit' });
+
+// 2. personalise it (same transform the Key Generator applies)
+const guardSrc = fs.readFileSync(path.join(ROOT, 'offline', 'src', 'guard.js'), 'utf8');
+const SLOT = /const SLOT = '([^']+)'/.exec(guardSrc)[1];
+const MASK = JSON.parse(/const MASK = (\[[^\]]+\])/.exec(guardSrc)[1].replace(/0x([0-9a-f]+)/gi, (m, h) => String(parseInt(h, 16))));
+
+const trialDays = Math.max(0, parseInt(process.env.FL_TRIAL_DAYS || '30', 10));
+const name = process.env.FL_SELLER_NAME || 'FaceLedger';
+const phone = process.env.FL_SELLER_PHONE || '';
+let publicKey, mode;
+if (process.env.FL_SELLER_PUBKEY) {
+  publicKey = Buffer.from(process.env.FL_SELLER_PUBKEY, 'base64');
+  if (publicKey.length !== 32) throw new Error('FL_SELLER_PUBKEY must be a base64-encoded 32-byte ed25519 public key');
+  mode = 'production (seller public key embedded)';
+} else {
+  publicKey = Buffer.from(nacl.sign.keyPair().publicKey);
+  mode = 'DEMO (ephemeral key — trial only; set FL_SELLER_PUBKEY for a build that accepts your keys)';
+}
+
+const html = fs.readFileSync(TEMPLATE, 'utf8');
+const seller = JSON.stringify({ publicKey: publicKey.toString('base64'), name, phone, trialDays });
+const slot = Array.from(publicKey, (b, i) => (b ^ MASK[i]).toString(16).padStart(2, '0')).join('') + Math.min(255, trialDays).toString(16).padStart(2, '0');
+const out = html.replace('window.FL_SELLER = null; /*__FL_SELLER__*/', () => `window.FL_SELLER = ${seller}; /*__FL_SELLER__*/`).replace(SLOT, () => slot);
+if (out === html || out.includes(SLOT)) throw new Error('personalise: markers not found in template');
+
+fs.rmSync(WWW, { recursive: true, force: true });
+fs.mkdirSync(WWW, { recursive: true });
+fs.writeFileSync(path.join(WWW, 'index.html'), out);
+console.log(`www/index.html ready — ${mode}; trial ${trialDays} days; contact "${name} ${phone}".`);

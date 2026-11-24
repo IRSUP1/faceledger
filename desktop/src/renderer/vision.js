@@ -43,7 +43,9 @@
     async start() {
       if (this.cam.kind !== 'webcam') return; // frames arrive via onFrame
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...(this.cam.deviceId ? { deviceId: { exact: this.cam.deviceId } } : {}), width: { ideal: 1280 }, height: { ideal: 720 } } });
+        // with a chosen camera use it; otherwise hint a facing direction so phones pick a sensible lens
+        const video = this.cam.deviceId ? { deviceId: { exact: this.cam.deviceId } } : { facingMode: { ideal: this.cam.facing || 'environment' } };
+        this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...video, width: { ideal: 1280 }, height: { ideal: 720 } } });
         if (this.stopped) { this.stream.getTracks().forEach((tr) => tr.stop()); return; }
         this.display.srcObject = this.stream;
         await this.display.play();
@@ -180,6 +182,8 @@
 
     async loop() {
       if (!this.running) return;
+      // when the app is in the background (phone screen off, another app on top) stop detecting to save battery
+      if (typeof document !== 'undefined' && document.hidden) { setTimeout(() => this.loop(), 1000); return; }
       const s = this.o.settings();
       const started = performance.now();
       try {
