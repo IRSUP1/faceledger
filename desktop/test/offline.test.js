@@ -222,3 +222,57 @@ test('billing core: discount, returns/refunds, expenses, daily cash close', () =
   assert.throws(() => be.svc.createReturn({ customerId: id, amount: 100 }), /allowed/);
   assert.throws(() => be.svc.deleteExpense({ id: 'x' }), /allowed/);
 });
+
+test('products & profit: catalogue, cost snapshot, round-off, profit report', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const cust = be.svc.createCustomer({ name: 'Karim' }).id;
+
+  // catalogue: a product with cost + barcode + unit
+  const rice = be.svc.saveProduct({ name: 'Rice', price: 6000, cost: 5000, unit: 'kg', barcode: '8900001', category: 'Grocery' }).id;
+  be.svc.saveProduct({ name: 'Soap', price: 3000, cost: 2000, unit: 'pcs', barcode: '8900002' });
+  assert.equal(be.svc.listProducts().length, 2);
+  assert.equal(be.svc.findByBarcode({ code: '8900001' }).name, 'Rice');
+  assert.equal(be.svc.findByBarcode({ code: 'nope' }), null);
+  // duplicate barcode is refused
+  assert.throws(() => be.svc.saveProduct({ name: 'Other', barcode: '8900001' }), /barcode/i);
+  // editing keeps the managed cost unless changed
+  be.svc.saveProduct({ id: rice, name: 'Rice', price: 6500 });
+  const r2 = be.svc.listProducts().find((p) => p.id === rice);
+  assert.equal(r2.price, 6500); assert.equal(r2.cost, 5000); assert.equal(r2.unit, 'kg');
+
+  // round-off: round each bill's total to nearest ৳1 (100 paisa)
+  be.svc.saveSettings({ key: 'counter', value: { roundTo: '100' } });
+  // sale: 2kg rice @ 6500 = 13000, 1 soap @ 3000 = 3000, gross 16000, discount 50 => net 15950 -> rounds to 16000
+  const sale = be.svc.createSale({ customerId: cust, items: [{ name: 'Rice', qty: 2, price: 6500 }, { name: 'Soap', qty: 1, price: 3000 }], paid: 0, discount: 50 });
+  assert.equal(sale.total, 16000);
+  assert.equal(sale.roundoff, 50); // 16000 - 15950
+  assert.equal(be.svc.getCustomer({ id: cust }).due, 16000);
+
+  // the sale froze cost per line (rice 5000/kg, soap 2000) even though we only passed name/qty/price
+  const ent = be.svc.getEntry({ id: sale.id }).entry;
+  const riceLine = ent.items.find((i) => i.name === 'Rice');
+  assert.equal(riceLine.cost, 5000); assert.equal(riceLine.unit, 'kg');
+
+  const rep = be.svc.report({ from: Date.now() - 3600e3, to: Date.now() + 1000 });
+  // COGS = 2*5000 + 1*2000 = 12000; billed 16000 => profit 4000
+  assert.equal(rep.totals.cogs, 12000);
+  assert.equal(rep.totals.profit, 4000);
+  assert.equal(rep.totals.roundoff, 50);
+  const riceRep = rep.items.find((i) => i.name === 'Rice');
+  assert.equal(riceRep.profit, 2*6500 - 2*5000); // 3000
+
+  // archive hides from the default list but keeps it for history
+  be.svc.archiveProduct({ id: rice, active: 0 });
+  assert.equal(be.svc.listProducts().find((p) => p.id === rice), undefined);
+  assert.equal(be.svc.listProducts({ includeArchived: true }).find((p) => p.id === rice).active, 0);
+
+  // a cashier can sell but cannot edit the catalogue (cost is sensitive)
+  be.svc.saveStaff({ name: 'Rina', role: 'cashier', pin: '5555' });
+  const rina = be.svc.staffForLogin().find((s) => s.name === 'Rina');
+  be.svc.logout(); be.svc.login({ staffId: rina.id, pin: '5555' });
+  assert.throws(() => be.svc.saveProduct({ name: 'Sneaky', cost: 1 }), /allowed/);
+  assert.doesNotThrow(() => be.svc.listProducts());
+});

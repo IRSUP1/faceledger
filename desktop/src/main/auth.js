@@ -13,6 +13,7 @@ const PERMS = {
   'sms.send': 'cashier',
   'receipt.print': 'cashier',
   'customer.edit': 'manager',
+  'product.manage': 'manager',
   'entry.void': 'manager',
   'due.adjust': 'manager',
   'reports.view': 'manager',

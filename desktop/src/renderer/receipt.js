@@ -38,9 +38,12 @@
     body += '<hr>';
     if (e.type === 'sale') {
       body += `<table><tr><th>${esc(t('item'))}</th><th class="num">${esc(t('qty'))}</th><th class="num">${esc(t('total'))}</th></tr>`;
-      for (const it of e.items) body += `<tr><td>${esc(it.name)}<br><small>@ ${esc(fmt(it.price, false))}</small></td><td class="num">${esc(fmtNum(it.qty))}</td><td class="num">${esc(fmt(Math.round(it.qty * it.price), false))}</td></tr>`;
+      for (const it of e.items) body += `<tr><td>${esc(it.name)}${it.unit ? ` <small>(${esc(it.unit)})</small>` : ''}<br><small>@ ${esc(fmt(it.price, false))}</small></td><td class="num">${esc(fmtNum(it.qty))}</td><td class="num">${esc(fmt(Math.round(it.qty * it.price), false))}</td></tr>`;
+      const gross = e.total - (e.roundoff || 0) + (e.discount || 0);
       body += `</table><hr><table>
-        ${e.discount > 0 ? `<tr><td>${esc(t('items_total'))}</td><td class="num">${esc(fmt(e.total + e.discount))}</td></tr><tr><td>${esc(t('discount'))}</td><td class="num">− ${esc(fmt(e.discount))}</td></tr>` : ''}
+        ${(e.discount > 0 || e.roundoff) ? `<tr><td>${esc(t('items_total'))}</td><td class="num">${esc(fmt(gross))}</td></tr>` : ''}
+        ${e.discount > 0 ? `<tr><td>${esc(t('discount'))}</td><td class="num">− ${esc(fmt(e.discount))}</td></tr>` : ''}
+        ${e.roundoff ? `<tr><td>${esc(t('round_off'))}</td><td class="num">${e.roundoff > 0 ? '+ ' : '− '}${esc(fmt(Math.abs(e.roundoff)))}</td></tr>` : ''}
         <tr><td class="b">${esc(t('total'))}</td><td class="num big">${esc(fmt(e.total))}</td></tr>
         <tr><td>${esc(t('col_paid'))}</td><td class="num">${esc(fmt(e.paid))}</td></tr>
         <tr><td>${esc(t('added_to_due'))}</td><td class="num">${esc(fmt(e.total - e.paid))}</td></tr></table>`;

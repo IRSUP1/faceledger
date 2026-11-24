@@ -126,6 +126,57 @@ const dueText = async (p, scope) => (await p.textContent(`${scope} .due-box stro
   ok('due-aging panel shown in reports');
   await p.screenshot({ path: path.join(OUT, 'b02-aging.png') });
 
+  // --- Batch 3: product catalogue, quick-sell, barcode, round-off, profit ---
+  await p.click('#nav [data-tab=settings]');
+  await p.click('[data-st=products]');
+  await p.waitForSelector('#addProd');
+  await p.click('#addProd');
+  await p.fill('dialog input[name=name]', 'Cola');
+  await p.fill('dialog input[name=cost]', '20');
+  await p.fill('dialog input[name=price]', '29.95');
+  await p.fill('dialog input[name=unit]', 'pcs');
+  await p.fill('dialog input[name=category]', 'Drinks');
+  await p.fill('dialog input[name=barcode]', '111222');
+  await p.click('dialog button.primary');
+  await p.waitForFunction(() => /Cola/.test(document.querySelector('#sbody')?.textContent || ''), null, { timeout: 8000 });
+  ok('product added to the catalogue with cost + barcode');
+
+  // turn on round-off to the nearest ৳1
+  await p.click('[data-st=recognition]');
+  await p.waitForSelector('#recForm select[name=roundto]');
+  await p.selectOption('#recForm select[name=roundto]', '100');
+  await p.click('#recForm button.primary');
+  await p.waitForTimeout(400);
+
+  // sell Cola via the quick-sell grid, then add a second via barcode scan
+  await p.click('#nav [data-tab=customers]');
+  await p.click('#custList .row:has-text("Karim")');
+  await p.click('#detail-customers [data-act=sale]');
+  await p.click('dialog #qsToggle');
+  await p.click('dialog .qsp:has-text("Cola")');
+  await p.waitForFunction(() => { const r = document.querySelector('#rows .it'); return r && r.querySelector('.nm').value === 'Cola'; }, null, { timeout: 4000 });
+  ok('quick-sell grid added Cola with its price and unit');
+  // round-off row shows (29.95 -> 30.00)
+  await p.waitForFunction(() => getComputedStyle(document.querySelector('#roundRow')).display !== 'none', null, { timeout: 4000 });
+  await p.waitForFunction(() => document.querySelector('#sTotal')?.textContent.includes('30'), null, { timeout: 4000 });
+  ok('round-off applied: 29.95 rounded to 30.00');
+  // barcode scan adds a second unit
+  await p.fill('dialog #scan', '111222');
+  await p.press('dialog #scan', 'Enter');
+  await p.waitForFunction(() => document.querySelector('#rows .it .qt')?.value === '2', null, { timeout: 4000 });
+  ok('barcode scan incremented Cola to qty 2');
+  await p.screenshot({ path: path.join(OUT, 'b03-quicksell.png') });
+  await p.fill('dialog input[name=paid]', '60');
+  await p.click('dialog button.primary');
+  await p.waitForSelector('#detail-customers .due-box');
+
+  // profit shows in reports (Cola: price 29.95 cost 20 => margin tracked)
+  await p.click('#nav [data-tab=reports]');
+  await p.waitForFunction(() => /Profit/.test(document.querySelector('#v-reports')?.textContent || ''), null, { timeout: 8000 });
+  if (!/Profit by product/.test(await p.textContent('#v-reports'))) throw new Error('profit-by-product panel missing');
+  ok('profit stat and profit-by-product panel shown');
+  await p.screenshot({ path: path.join(OUT, 'b03-profit.png') });
+
   const bad = errs.filter((e) => !/WebGL|swiftshader|GPU|favicon/i.test(e));
   if (bad.length) { console.log('  ! errors:', bad.slice(0, 6)); process.exit(1); }
   await b.close();

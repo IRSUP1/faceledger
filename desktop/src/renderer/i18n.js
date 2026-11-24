@@ -126,6 +126,11 @@
     high_due_alert: '⚠ High due — take care before giving more credit', high_due_setting: 'Warn when a customer owes at least', high_due_off: 'Off',
     credit_limit: 'Credit limit (0 = no limit)', credit_warn: 'This sale takes the due to {due}, above the {limit} credit limit.', tags_label: 'Tags', tags_ph: 'vip, bad-debt', tag_vip: 'VIP', tag_bad: 'bad debt',
     due_aging: 'Due aging', aging_0: '0–30 days', aging_30: '31–60 days', aging_60: '61–90 days', aging_90: '90+ days', last_paid: 'last paid {ago}', never_paid: 'never paid',
+    scan_or_search: 'Scan barcode or search', pick_product: 'Products', round_off: 'Round off', no_products_yet: 'No products yet', no_match_scan: 'No product found for that code',
+    set_products: 'Products', add_product: 'Add product', edit_product: 'Edit product', products_hint: 'Set a cost price to track profit, and add a barcode to scan at the counter.', uncategorised: 'Uncategorised',
+    product: 'Product', cost: 'Cost', price: 'Price', margin: 'Margin', archived: 'Archived', edit: 'Edit', delete: 'Delete', deleted: 'Deleted', product_name: 'Product name', unit: 'Unit', category: 'Category', barcode: 'Barcode', barcode_hint: 'scan or type', active_in_quicksell: 'Show in quick-sell', delete_product_confirm: 'Delete \'{name}\'? Past sales keep their record.', name_required: 'Name is required',
+    round_off_setting: 'Round bills to', round_off_none: 'No rounding', round_nearest: 'Nearest {n}',
+    rep_profit: 'Profit', rep_profit_by_product: 'Profit by product', rep_sold: 'Sold', rep_revenue: 'Revenue', rep_roundoff: 'Round-off', rep_cogs: 'Cost of goods',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -247,6 +252,11 @@
     high_due_alert: '⚠ বড় বকেয়া — আরও বাকি দেওয়ার আগে সতর্ক হোন', high_due_setting: 'ক্রেতার বকেয়া এত হলে সতর্ক করুন', high_due_off: 'বন্ধ',
     credit_limit: 'বাকির সীমা (০ = সীমা নেই)', credit_warn: 'এই বিক্রিতে বকেয়া {due} হবে, যা {limit} সীমার বেশি।', tags_label: 'ট্যাগ', tags_ph: 'vip, bad-debt', tag_vip: 'ভিআইপি', tag_bad: 'খারাপ বকেয়া',
     due_aging: 'বকেয়ার বয়স', aging_0: '০–৩০ দিন', aging_30: '৩১–৬০ দিন', aging_60: '৬১–৯০ দিন', aging_90: '৯০+ দিন', last_paid: 'শেষ জমা {ago}', never_paid: 'কখনও জমা দেননি',
+    scan_or_search: 'বারকোড স্ক্যান বা খুঁজুন', pick_product: 'পণ্য', round_off: 'রাউন্ড অফ', no_products_yet: 'এখনো কোনো পণ্য নেই', no_match_scan: 'এই কোডে কোনো পণ্য পাওয়া যায়নি',
+    set_products: 'পণ্য', add_product: 'পণ্য যোগ করুন', edit_product: 'পণ্য সম্পাদনা', products_hint: 'লাভ হিসাব রাখতে ক্রয়মূল্য দিন, আর কাউন্টারে স্ক্যানের জন্য বারকোড যোগ করুন।', uncategorised: 'শ্রেণিবিহীন',
+    product: 'পণ্য', cost: 'ক্রয়মূল্য', price: 'বিক্রয়মূল্য', margin: 'মার্জিন', archived: 'সংরক্ষিত', edit: 'সম্পাদনা', delete: 'মুছুন', deleted: 'মোছা হয়েছে', product_name: 'পণ্যের নাম', unit: 'একক', category: 'শ্রেণি', barcode: 'বারকোড', barcode_hint: 'স্ক্যান বা টাইপ', active_in_quicksell: 'দ্রুত-বিক্রিতে দেখান', delete_product_confirm: '\'{name}\' মুছবেন? আগের বিক্রির রেকর্ড থেকে যাবে।', name_required: 'নাম দিতে হবে',
+    round_off_setting: 'বিল রাউন্ড করুন', round_off_none: 'রাউন্ড করবেন না', round_nearest: 'নিকটতম {n}',
+    rep_profit: 'লাভ', rep_profit_by_product: 'পণ্যভিত্তিক লাভ', rep_sold: 'বিক্রি', rep_revenue: 'আয়', rep_roundoff: 'রাউন্ড-অফ', rep_cogs: 'পণ্যের খরচ',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

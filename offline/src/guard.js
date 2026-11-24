@@ -54,7 +54,7 @@ export function createGuard({ db, seller }) {
 /** Wrap the backend so blocked actions fail quietly when the guard says no. */
 export function protect(backend, guard) {
   const original = backend.invoke;
-  const blockedWrites = new Set(['svc.createSale', 'svc.createCustomer', 'svc.addFace']);
+  const blockedWrites = new Set(['svc.createSale', 'svc.createCustomer', 'svc.addFace', 'svc.saveProduct']);
   backend.invoke = async function (name, args) {
     if (name === 'svc.faces' && !guard.ok()) return { ok: true, data: [] }; // recognition finds nobody
     if (blockedWrites.has(name) && !guard.ok()) {

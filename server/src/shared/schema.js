@@ -38,11 +38,12 @@
       columns: {
         customer_id: { type: 'text', max: 64, required: true },
         type: { type: 'text', max: 10, required: true, enum: ['sale', 'payment', 'adjust', 'void', 'return'] },
-        items: { type: 'json', max: 20000 }, // [{name, qty, price(paisa)}]
+        items: { type: 'json', max: 30000 }, // [{name, qty, price(paisa), cost(paisa, snapshot), unit, product_id}]
         total: { type: 'int' },
         paid: { type: 'int' },
         amount: { type: 'int' },
         discount: { type: 'int' }, // sale: money taken off the bill
+        roundoff: { type: 'int' }, // sale: small +/- so the total lands on a round figure
         refunded: { type: 'int' }, // return: cash handed back to the customer
         ref_id: { type: 'text', max: 64 },
         note: { type: 'text', max: 300 },
@@ -64,7 +65,12 @@
       appendOnly: false,
       columns: {
         name: { type: 'text', max: 120, required: true },
-        price: { type: 'int' },
+        price: { type: 'int' }, // selling price (paisa)
+        cost: { type: 'int' }, // purchase/cost price (paisa), for profit
+        unit: { type: 'text', max: 16 }, // pcs, kg, litre, …
+        barcode: { type: 'text', max: 40 }, // scanned/typed code, unique per shop when set
+        category: { type: 'text', max: 40 },
+        active: { type: 'int' }, // 1 = shown in quick-sell, 0 = archived
       },
     },
     expenses: {
@@ -184,11 +190,14 @@
           if (!it || typeof it.name !== 'string' || !it.name.trim() || it.name.length > 120) return 'item name invalid';
           if (typeof it.qty !== 'number' || !(it.qty > 0) || it.qty > 1000000) return 'item qty invalid';
           if (!isMoney(it.price)) return 'item price invalid';
+          if (it.cost !== undefined && it.cost !== null && !isMoney(it.cost)) return 'item cost invalid';
           sum += Math.round(it.qty * it.price);
         }
         const discount = e.discount || 0;
         if (!isMoney(discount) || discount > sum) return 'discount invalid';
-        if (!isMoney(e.total) || e.total !== sum - discount) return 'sale total does not match items';
+        const roundoff = e.roundoff || 0;
+        if (!isMoney(roundoff, true) || Math.abs(roundoff) >= 100000) return 'roundoff invalid';
+        if (!isMoney(e.total) || e.total !== sum - discount + roundoff) return 'sale total does not match items';
         if (!isMoney(e.paid) || e.paid > e.total) return 'paid invalid';
         return null;
       }
