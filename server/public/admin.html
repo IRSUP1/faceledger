@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FaceLedger Admin</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<header>
+  <div class="brand">Face<span>Ledger</span> <small>Provider admin</small></div>
+  <div class="spacer"></div>
+  <button id="logoutBtn" hidden>Sign out</button>
+</header>
+
+<section id="login" class="card narrow">
+  <h2>Sign in</h2>
+  <p class="muted">Enter the ADMIN_TOKEN configured on this server.</p>
+  <form id="loginForm"><input type="password" id="tokenIn" placeholder="Admin token" autocomplete="current-password" required><button class="primary">Sign in</button></form>
+  <p class="err" id="loginErr"></p>
+</section>
+
+<main id="app" hidden>
+  <div class="stats" id="stats"></div>
+  <section class="card">
+    <div class="row-h"><h2>Shops</h2><input type="search" id="q" placeholder="Search shops…"><button class="primary" id="newShopBtn">+ New shop</button></div>
+    <div class="table-wrap"><table id="shops"><thead><tr><th>Shop</th><th>Code</th><th>Owner / phone</th><th>Plan</th><th>Valid until</th><th>PCs</th><th>Customers</th><th>SMS this month</th><th>Last sync</th><th></th></tr></thead><tbody></tbody></table></div>
+  </section>
+  <details class="card"><summary>Licence public key (paste into desktop/config.json before building the app)</summary><pre id="pubkey"></pre></details>
+  <details class="card" id="auditBox"><summary>Admin activity log</summary><div class="table-wrap"><table id="audit"><tbody></tbody></table></div></details>
+</main>
+
+<dialog id="dlg"><div id="dlgBody"></div></dialog>
+<script src="admin.js"></script>
+</body>
+</html>

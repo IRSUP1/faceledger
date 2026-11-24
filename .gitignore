@@ -1,0 +1,9 @@
+node_modules/
+desktop/dist/
+desktop/src/renderer/vendor/
+desktop/test/smoke/out/
+server/data/
+.env
+*.db
+*.db-wal
+*.db-shm

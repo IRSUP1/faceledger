@@ -1,0 +1,18 @@
+{
+  "name": "faceledger-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FaceLedger central server: shop licences, cloud sync/backup and SMS due reminders",
+  "main": "src/index.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "keys": "node --disable-warning=ExperimentalWarning src/index.js --print-public-key"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0"
+  }
+}

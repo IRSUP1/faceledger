@@ -1,0 +1,420 @@
+'use strict';
+/*
+ * All business rules for the shop live here (main process), not in the UI.
+ * Every write is validated with the shared schema, permission-checked against
+ * the logged-in staff member, written to the audit log, and marked for sync.
+ */
+const crypto = require('node:crypto');
+const { validateRow, validateEntry, summarize } = require('../shared/schema');
+const { normalizeBD, fillTemplate, smsParts } = require('../shared/phone');
+const money = require('../shared/money');
+const { pruneDescriptors } = require('../shared/matcher');
+const { hashPin, validPin, err } = require('./auth');
+
+const uid = () => crypto.randomUUID();
+const productId = (name) => 'p_' + crypto.createHash('sha1').update(name.trim().toLowerCase()).digest('hex').slice(0, 24);
+const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
+
+const DEFAULT_SETTINGS = {
+  shop: { name: '', address: '', phone: '', receiptFooter: 'ধন্যবাদ / Thank you!' },
+  sms: {
+    template_bn: 'প্রিয় {name}, {shop} এ আপনার বকেয়া {due}। অনুগ্রহ করে পরিশোধ করুন। ধন্যবাদ।',
+    template_en: 'Dear {name}, your due at {shop} is {due}. Please pay at your convenience. Thank you.',
+    lang: 'bn',
+  },
+};
+
+class Service {
+  /**
+   * @param {LocalDB} db
+   * @param {{session, deviceId:()=>string, licenceState:()=>string, onChange:(tables:string[])=>void, log}} ctx
+   */
+  constructor(db, ctx) {
+    this.db = db;
+    this.ctx = ctx;
+  }
+
+  // ---------- helpers ----------
+  get session() { return this.ctx.session; }
+  changed(...tables) { try { this.ctx.onChange && this.ctx.onChange(tables); } catch (e) {} }
+  save(table, row) {
+    const v = validateRow(table, { created_at: Date.now(), updated_at: Date.now(), deleted: 0, ...row });
+    if (!v.ok) throw err('Invalid data: ' + v.error, 'invalid');
+    return this.db.saveLocal(table, v.row);
+  }
+  audit(action, targetId, detail) {
+    const staff = this.session.staff;
+    this.save('audit', { id: uid(), staff_id: staff ? staff.id : '', action, target_id: targetId || '', detail: detail ? JSON.stringify(detail).slice(0, 1000) : '', device_id: this.ctx.deviceId() });
+  }
+  requireWritable(kind) {
+    const st = this.ctx.licenceState();
+    if (st === 'readonly' && ['sale', 'register', 'sms', 'face'].includes(kind))
+      throw err('Your FaceLedger subscription has expired. You can still view accounts and take payments. Please renew to continue sales.', 'licence');
+    if (st === 'none') throw err('This PC is not activated', 'licence');
+  }
+  customerOrThrow(id) {
+    const c = this.db.getRow('customers', id);
+    if (!c || c.deleted) throw err('Customer not found', 'not_found');
+    return c;
+  }
+
+  // ---------- staff & login ----------
+  staffForLogin() {
+    return this.db.all('SELECT id, name, role FROM staff WHERE deleted = 0 AND active = 1 ORDER BY role = \'owner\' DESC, name');
+  }
+  needsOwnerSetup() { return !this.db.get("SELECT 1 FROM staff WHERE deleted = 0 AND active = 1 AND role = 'owner'"); }
+  setupOwner({ name, pin }) {
+    if (!this.needsOwnerSetup()) throw err('Owner already exists', 'exists');
+    if (!str(name, 80)) throw err('Name is required', 'invalid');
+    if (!validPin(pin)) throw err('PIN must be 4 to 8 digits', 'invalid');
+    const row = this.save('staff', { id: uid(), name: str(name, 80), role: 'owner', pin_hash: hashPin(pin), active: 1 });
+    this.session.tryLogin(row, pin);
+    this.audit('staff.owner_setup', row.id);
+    this.changed('staff');
+    return this.session.staff;
+  }
+  login({ staffId, pin }) {
+    const s = this.db.getRow('staff', staffId);
+    if (!s) throw err('Unknown staff member', 'not_found');
+    const me = this.session.tryLogin(s, pin);
+    this.audit('login', me.id);
+    return me;
+  }
+  logout() { if (this.session.staff) this.audit('logout', this.session.staff.id); this.session.logout(); }
+  /** Re-check PIN of the current user (unlock after idle). */
+  unlock({ pin }) {
+    const cur = this.session.staff;
+    if (!cur) throw err('Please log in', 'not_logged_in');
+    return this.login({ staffId: cur.id, pin });
+  }
+
+  listStaff() {
+    this.session.require('staff.manage');
+    return this.db.all('SELECT id, name, role, active, created_at FROM staff WHERE deleted = 0 ORDER BY name');
+  }
+  saveStaff({ id, name, role, pin, active }) {
+    this.session.require('staff.manage');
+    const existing = id ? this.db.getRow('staff', id) : null;
+    if (id && !existing) throw err('Staff not found', 'not_found');
+    if (!existing && !validPin(pin)) throw err('PIN must be 4 to 8 digits', 'invalid');
+    if (pin && !validPin(pin)) throw err('PIN must be 4 to 8 digits', 'invalid');
+    const row = {
+      ...(existing || { id: uid(), active: 1 }),
+      name: str(name, 80) || (existing && existing.name),
+      role: ['owner', 'manager', 'cashier'].includes(role) ? role : (existing ? existing.role : 'cashier'),
+      active: active === undefined ? (existing ? existing.active : 1) : (active ? 1 : 0),
+    };
+    if (pin) row.pin_hash = hashPin(pin);
+    if (existing && existing.role === 'owner' && (row.role !== 'owner' || !row.active)) {
+      const owners = this.db.get("SELECT COUNT(*) n FROM staff WHERE deleted = 0 AND active = 1 AND role = 'owner' AND id != ?", existing.id).n;
+      if (!owners) throw err('The shop must keep at least one active owner', 'invalid');
+    }
+    const saved = this.save('staff', row);
+    this.audit(existing ? 'staff.update' : 'staff.create', saved.id, { name: saved.name, role: saved.role, active: saved.active, pinChanged: !!pin });
+    this.changed('staff');
+    return { id: saved.id };
+  }
+
+  // ---------- customers ----------
+  listCustomers() {
+    this.session.require('customer.view');
+    return this.db.all(`
+      WITH voided AS (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL),
+      dues AS (
+        SELECT customer_id,
+          SUM(CASE type WHEN 'sale' THEN total - paid WHEN 'payment' THEN -amount WHEN 'adjust' THEN amount ELSE 0 END) AS due,
+          MAX(created_at) AS last_tx
+        FROM entries WHERE deleted = 0 AND type != 'void' AND id NOT IN (SELECT ref_id FROM voided)
+        GROUP BY customer_id),
+      vis AS (SELECT customer_id, COUNT(*) AS n, MAX(at) AS last FROM visits WHERE deleted = 0 GROUP BY customer_id)
+      SELECT c.id, c.name, c.phone, c.notes, c.sms_opt_out, c.updated_at, c.created_at,
+        CASE WHEN c.descriptors IS NULL OR c.descriptors IN ('null', '[]') THEN 0 ELSE json_array_length(c.descriptors) END AS faces,
+        CASE WHEN c.photo IS NULL OR c.photo = '' THEN 0 ELSE 1 END AS has_photo,
+        COALESCE(d.due, 0) AS due, d.last_tx, COALESCE(v.n, 0) AS visits, v.last AS last_visit
+      FROM customers c LEFT JOIN dues d ON d.customer_id = c.id LEFT JOIN vis v ON v.customer_id = c.id
+      WHERE c.deleted = 0`);
+  }
+  photos({ ids }) {
+    this.session.require('customer.view');
+    const out = {};
+    for (const id of (ids || []).slice(0, 500)) {
+      const r = this.db.get('SELECT photo, updated_at FROM customers WHERE id = ?', id);
+      if (r) out[id] = { photo: r.photo || '', v: r.updated_at };
+    }
+    return out;
+  }
+  getCustomer({ id }) {
+    this.session.require('customer.view');
+    const c = this.customerOrThrow(id);
+    const entries = this.db.all('SELECT * FROM entries WHERE customer_id = ? AND deleted = 0 ORDER BY created_at DESC', id).map((e) => this.db.decode('entries', e));
+    const sum = summarize(entries);
+    const staffNames = Object.fromEntries(this.db.all('SELECT id, name FROM staff').map((s) => [s.id, s.name]));
+    const items = new Map();
+    for (const e of entries) if (e.type === 'sale' && !sum.voided.has(e.id)) for (const it of e.items || []) {
+      const k = it.name.trim();
+      const cur = items.get(k) || { name: k, qty: 0, amount: 0, times: 0, last: 0, price: it.price };
+      cur.qty += it.qty; cur.amount += Math.round(it.qty * it.price); cur.times++;
+      if (e.created_at > cur.last) { cur.last = e.created_at; cur.price = it.price; }
+      items.set(k, cur);
+    }
+    const visits = this.db.get('SELECT COUNT(*) n, MAX(at) last FROM visits WHERE customer_id = ? AND deleted = 0', id);
+    const sms = this.db.all('SELECT id, status, error, created_at, sent_at, message FROM sms WHERE customer_id = ? AND deleted = 0 ORDER BY created_at DESC LIMIT 20', id);
+    return {
+      customer: { ...c, descriptors: undefined, faces: (c.descriptors || []).length },
+      due: sum.due, billed: sum.billed, collected: sum.collected,
+      entries: entries.map((e) => ({ ...e, voided: sum.voided.has(e.id), staff: staffNames[e.staff_id] || '' })),
+      topItems: [...items.values()].sort((a, b) => b.times - a.times || b.amount - a.amount).slice(0, 12),
+      visits: visits.n, lastVisit: visits.last, sms,
+    };
+  }
+  faces() {
+    // Descriptors for the recogniser. Needs a logged-in user.
+    this.session.require('customer.view');
+    return this.db.all("SELECT id, descriptors FROM customers WHERE deleted = 0 AND descriptors IS NOT NULL AND descriptors NOT IN ('null', '[]')")
+      .map((r) => ({ id: r.id, descriptors: JSON.parse(r.descriptors) }));
+  }
+  createCustomer({ name, phone, notes, openingDue, descriptors, photo, consent }) {
+    const staff = this.session.require('customer.create');
+    this.requireWritable('register');
+    if (!str(name, 120)) throw err('Name is required', 'invalid');
+    const hasFace = Array.isArray(descriptors) && descriptors.length;
+    if (hasFace && !consent) throw err('Customer consent is required to save a face', 'consent');
+    const opening = openingDue ? Number(openingDue) : 0;
+    if (opening && !money.isValidPaisa(opening)) throw err('Opening due is invalid', 'invalid');
+    const id = uid();
+    this.db.tx(() => {
+      this.save('customers', {
+        id, name: str(name, 120), phone: str(phone, 30), notes: str(notes, 500),
+        descriptors: hasFace ? pruneDescriptors(descriptors, 12) : null,
+        photo: hasFace && photo ? String(photo) : '', consent_at: hasFace ? Date.now() : null, sms_opt_out: 0,
+      });
+      if (opening > 0) this.save('entries', { id: uid(), customer_id: id, type: 'adjust', amount: opening, note: 'Opening due', staff_id: staff.id, device_id: this.ctx.deviceId() });
+      this.save('visits', { id: uid(), customer_id: id, at: Date.now(), camera: '', device_id: this.ctx.deviceId() });
+      this.audit('customer.create', id, { name, openingDue: opening, face: !!hasFace });
+    });
+    this.changed('customers', 'entries', 'visits');
+    return { id };
+  }
+  updateCustomer({ id, name, phone, notes, smsOptOut }) {
+    this.session.require('customer.edit');
+    const c = this.customerOrThrow(id);
+    const row = { ...c, name: name !== undefined ? str(name, 120) : c.name, phone: phone !== undefined ? str(phone, 30) : c.phone, notes: notes !== undefined ? str(notes, 500) : c.notes, sms_opt_out: smsOptOut !== undefined ? (smsOptOut ? 1 : 0) : c.sms_opt_out };
+    if (!row.name) throw err('Name is required', 'invalid');
+    this.save('customers', row);
+    this.audit('customer.update', id, { name: row.name, phone: row.phone });
+    this.changed('customers');
+    return { id };
+  }
+  addFace({ id, descriptors, photo, setPhoto, consent }) {
+    this.session.require('customer.face');
+    this.requireWritable('face');
+    const c = this.customerOrThrow(id);
+    if (!Array.isArray(descriptors) || !descriptors.length) throw err('No face samples captured', 'invalid');
+    if (!consent && !c.consent_at) throw err('Customer consent is required to save a face', 'consent');
+    const all = pruneDescriptors([...(c.descriptors || []), ...descriptors], 12);
+    this.save('customers', { ...c, descriptors: all, photo: (setPhoto || !c.photo) && photo ? photo : c.photo, consent_at: c.consent_at || Date.now() });
+    this.audit('customer.face_add', id, { samples: descriptors.length });
+    this.changed('customers');
+    return { faces: all.length };
+  }
+  removeFace({ id }) {
+    this.session.require('face.remove');
+    const c = this.customerOrThrow(id);
+    this.save('customers', { ...c, descriptors: null, photo: '', consent_at: null });
+    this.audit('customer.face_remove', id);
+    this.changed('customers');
+    return { ok: true };
+  }
+  deleteCustomer({ id }) {
+    this.session.require('customer.delete');
+    const c = this.customerOrThrow(id);
+    // keep the ledger for accounting, but erase biometric data immediately
+    this.save('customers', { ...c, deleted: 1, descriptors: null, photo: '', consent_at: null });
+    this.audit('customer.delete', id, { name: c.name, due: summarize(this.entriesOf(id)).due });
+    this.changed('customers');
+    return { ok: true };
+  }
+  entriesOf(id) { return this.db.all('SELECT * FROM entries WHERE customer_id = ? AND deleted = 0', id).map((e) => this.db.decode('entries', e)); }
+
+  /** Called by the recogniser. Returns whether this counts as a new visit. */
+  recordVisit({ id, camera, gapMinutes }) {
+    this.session.require('customer.view');
+    this.customerOrThrow(id);
+    const gap = Math.max(1, Math.min(24 * 60, Number(gapMinutes) || 10)) * 60000;
+    const last = this.db.get('SELECT MAX(at) at FROM visits WHERE customer_id = ? AND deleted = 0', id).at || 0;
+    const now = Date.now();
+    if (now - last < gap) return { newVisit: false };
+    this.save('visits', { id: uid(), customer_id: id, at: now, camera: str(camera, 80), device_id: this.ctx.deviceId() });
+    this.changed('visits');
+    return { newVisit: true };
+  }
+
+  // ---------- ledger ----------
+  createSale({ customerId, items, paid, note, method }) {
+    const staff = this.session.require('sale.create');
+    this.requireWritable('sale');
+    this.customerOrThrow(customerId);
+    const clean = (items || []).map((it) => ({ name: str(it.name, 120), qty: Number(it.qty), price: Number(it.price) })).filter((it) => it.name);
+    const total = money.sumItems(clean);
+    const entry = { id: uid(), customer_id: customerId, type: 'sale', items: clean, total, paid: Number(paid) || 0, note: str(note, 300), method: str(method, 30), staff_id: staff.id, device_id: this.ctx.deviceId() };
+    const e = validateEntry(entry);
+    if (e) throw err(e, 'invalid');
+    this.db.tx(() => {
+      this.save('entries', entry);
+      for (const it of clean) this.save('products', { id: productId(it.name), name: it.name, price: it.price });
+      this.audit('sale.create', entry.id, { customerId, total, paid: entry.paid });
+    });
+    this.changed('entries', 'products');
+    return { id: entry.id, total, due: total - entry.paid };
+  }
+  createPayment({ customerId, amount, note, method }) {
+    const staff = this.session.require('payment.create');
+    this.customerOrThrow(customerId);
+    const entry = { id: uid(), customer_id: customerId, type: 'payment', amount: Number(amount), note: str(note, 300), method: str(method, 30), staff_id: staff.id, device_id: this.ctx.deviceId() };
+    const e = validateEntry(entry);
+    if (e) throw err(e, 'invalid');
+    this.db.tx(() => { this.save('entries', entry); this.audit('payment.create', entry.id, { customerId, amount: entry.amount }); });
+    this.changed('entries');
+    return { id: entry.id };
+  }
+  adjustDue({ customerId, amount, note }) {
+    const staff = this.session.require('due.adjust');
+    this.customerOrThrow(customerId);
+    if (!str(note, 300)) throw err('Please give a reason for the adjustment', 'invalid');
+    const entry = { id: uid(), customer_id: customerId, type: 'adjust', amount: Number(amount), note: str(note, 300), staff_id: staff.id, device_id: this.ctx.deviceId() };
+    const e = validateEntry(entry);
+    if (e) throw err(e, 'invalid');
+    this.db.tx(() => { this.save('entries', entry); this.audit('due.adjust', entry.id, { customerId, amount: entry.amount, note }); });
+    this.changed('entries');
+    return { id: entry.id };
+  }
+  voidEntry({ entryId, reason }) {
+    const staff = this.session.require('entry.void');
+    const target = this.db.getRow('entries', entryId);
+    if (!target || target.deleted) throw err('Entry not found', 'not_found');
+    if (target.type === 'void') throw err('This entry cannot be cancelled', 'invalid');
+    if (this.db.get("SELECT 1 FROM entries WHERE type = 'void' AND ref_id = ? AND deleted = 0", entryId)) throw err('Already cancelled', 'invalid');
+    if (!str(reason, 300)) throw err('Please give a reason', 'invalid');
+    const entry = { id: uid(), customer_id: target.customer_id, type: 'void', ref_id: entryId, note: str(reason, 300), staff_id: staff.id, device_id: this.ctx.deviceId() };
+    this.db.tx(() => { this.save('entries', entry); this.audit('entry.void', entryId, { reason, type: target.type }); });
+    this.changed('entries');
+    return { id: entry.id };
+  }
+  getEntry({ id }) {
+    this.session.require('receipt.print');
+    const e = this.db.getRow('entries', id);
+    if (!e) throw err('Entry not found', 'not_found');
+    const c = this.db.getRow('customers', e.customer_id);
+    const staff = e.staff_id ? this.db.getRow('staff', e.staff_id) : null;
+    const after = summarize(this.entriesOf(e.customer_id).filter((x) => x.created_at <= e.created_at || x.type === 'void')).due;
+    return { entry: e, customer: c ? { id: c.id, name: c.name, phone: c.phone } : null, staff: staff ? staff.name : '', dueAfter: after, dueNow: summarize(this.entriesOf(e.customer_id)).due, voided: !!this.db.get("SELECT 1 FROM entries WHERE type='void' AND ref_id = ? AND deleted = 0", id) };
+  }
+  products() {
+    this.session.require('customer.view');
+    return this.db.all('SELECT name, price FROM products WHERE deleted = 0 ORDER BY name');
+  }
+
+  // ---------- settings (shared by all PCs of the shop) ----------
+  getSettings() {
+    const out = {};
+    for (const k of Object.keys(DEFAULT_SETTINGS)) {
+      const r = this.db.getRow('settings', k);
+      out[k] = { ...DEFAULT_SETTINGS[k], ...((r && r.value) || {}) };
+    }
+    if (!out.shop.name) { const shop = this.db.kvGet('shop'); if (shop && shop.name) out.shop.name = shop.name; } // name given at activation
+    return out;
+  }
+  saveSettings({ key, value }) {
+    this.session.require('settings.manage');
+    if (!DEFAULT_SETTINGS[key]) throw err('Unknown setting', 'invalid');
+    const clean = {};
+    for (const k of Object.keys(DEFAULT_SETTINGS[key])) if (value && value[k] !== undefined) clean[k] = str(value[k], 1000);
+    const cur = this.db.getRow('settings', key);
+    this.save('settings', { id: key, created_at: cur ? cur.created_at : Date.now(), value: { ...((cur && cur.value) || {}), ...clean } });
+    this.audit('settings.update', key);
+    this.changed('settings');
+    return this.getSettings();
+  }
+
+  // ---------- SMS ----------
+  smsPreview({ customerId, lang }) {
+    this.session.require('sms.send');
+    const c = this.customerOrThrow(customerId);
+    const s = this.getSettings();
+    const l = lang || s.sms.lang || 'bn';
+    const due = summarize(this.entriesOf(customerId)).due;
+    const text = fillTemplate(l === 'bn' ? s.sms.template_bn : s.sms.template_en, { name: c.name, shop: s.shop.name || (l === 'bn' ? 'আমাদের দোকান' : 'our shop'), due: money.format(due, { lang: l, symbol: 'Tk' }), phone: s.shop.phone });
+    return { text, phone: c.phone, valid: !!normalizeBD(c.phone), optOut: !!c.sms_opt_out, due, ...smsParts(text) };
+  }
+  sendSms({ customerId, message }) {
+    const staff = this.session.require('sms.send');
+    this.requireWritable('sms');
+    const c = this.customerOrThrow(customerId);
+    if (c.sms_opt_out) throw err('This customer asked not to receive SMS', 'opt_out');
+    if (!normalizeBD(c.phone)) throw err('Customer has no valid mobile number', 'invalid');
+    const text = str(message, 700);
+    if (!text) throw err('Message is empty', 'invalid');
+    const recent = this.db.get('SELECT created_at FROM sms WHERE customer_id = ? AND deleted = 0 ORDER BY created_at DESC LIMIT 1', customerId);
+    const row = this.save('sms', { id: uid(), customer_id: customerId, phone: c.phone, message: text, status: 'queued', staff_id: staff.id });
+    this.audit('sms.queue', row.id, { customerId });
+    this.changed('sms');
+    return { id: row.id, warnRecent: !!(recent && Date.now() - recent.created_at < 24 * 3600e3) };
+  }
+  smsBulkTargets({ minDue }) {
+    this.session.require('reports.view');
+    return this.listCustomers().filter((c) => c.due >= (Number(minDue) || 1) && !c.sms_opt_out && normalizeBD(c.phone)).map((c) => ({ id: c.id, name: c.name, due: c.due }));
+  }
+
+  // ---------- reports ----------
+  report({ from, to }) {
+    this.session.require('reports.view');
+    from = Number(from); to = Number(to);
+    if (!(to > from)) throw err('Invalid date range', 'invalid');
+    const voided = new Set(this.db.all("SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0").map((r) => r.ref_id));
+    const rows = this.db.all("SELECT * FROM entries WHERE deleted = 0 AND type != 'void' AND created_at >= ? AND created_at < ? ORDER BY created_at", from, to).map((e) => this.db.decode('entries', e));
+    const staffNames = Object.fromEntries(this.db.all('SELECT id, name FROM staff').map((s) => [s.id, s.name]));
+    const custNames = Object.fromEntries(this.db.all('SELECT id, name FROM customers').map((s) => [s.id, s.name]));
+    const t = { sales: 0, billed: 0, cashFromSales: 0, credit: 0, payments: 0, paymentCount: 0, adjustments: 0, voidedCount: 0 };
+    const items = new Map(), byStaff = new Map(), byDay = new Map();
+    const dayKey = (ts) => new Date(ts + 6 * 3600e3).toISOString().slice(0, 10); // Bangladesh date
+    for (const e of rows) {
+      if (voided.has(e.id)) { t.voidedCount++; continue; }
+      const st = byStaff.get(e.staff_id) || { name: staffNames[e.staff_id] || '—', sales: 0, billed: 0, collected: 0 };
+      const d = byDay.get(dayKey(e.created_at)) || { day: dayKey(e.created_at), billed: 0, collected: 0, credit: 0 };
+      if (e.type === 'sale') {
+        t.sales++; t.billed += e.total; t.cashFromSales += e.paid; t.credit += e.total - e.paid;
+        st.sales++; st.billed += e.total; st.collected += e.paid;
+        d.billed += e.total; d.collected += e.paid; d.credit += e.total - e.paid;
+        for (const it of e.items || []) {
+          const k = it.name.trim();
+          const cur = items.get(k) || { name: k, qty: 0, amount: 0 };
+          cur.qty += it.qty; cur.amount += Math.round(it.qty * it.price);
+          items.set(k, cur);
+        }
+      } else if (e.type === 'payment') {
+        t.payments += e.amount; t.paymentCount++; st.collected += e.amount; d.collected += e.amount;
+      } else if (e.type === 'adjust') t.adjustments += e.amount;
+      byStaff.set(e.staff_id, st); byDay.set(d.day, d);
+    }
+    const customers = this.listCustomers();
+    const visitors = this.db.get('SELECT COUNT(DISTINCT customer_id) n, COUNT(*) v FROM visits WHERE deleted = 0 AND at >= ? AND at < ?', from, to);
+    return {
+      from, to, totals: { ...t, collected: t.cashFromSales + t.payments, netDueChange: t.credit - t.payments + t.adjustments },
+      outstanding: customers.reduce((s, c) => s + Math.max(0, c.due), 0),
+      debtors: customers.filter((c) => c.due > 0).sort((a, b) => b.due - a.due).slice(0, 50).map((c) => ({ id: c.id, name: c.name, phone: c.phone, due: c.due, lastVisit: c.last_visit, lastTx: c.last_tx })),
+      newCustomers: customers.filter((c) => c.created_at >= from && c.created_at < to).length,
+      visitors: visitors.n, visits: visitors.v,
+      items: [...items.values()].sort((a, b) => b.amount - a.amount).slice(0, 30),
+      staff: [...byStaff.values()].sort((a, b) => b.billed - a.billed),
+      days: [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)),
+      transactions: rows.map((e) => ({ id: e.id, at: e.created_at, type: e.type, customer: custNames[e.customer_id] || '', total: e.total, paid: e.paid, amount: e.amount, staff: staffNames[e.staff_id] || '', voided: voided.has(e.id), note: e.note })),
+    };
+  }
+  auditLog({ limit }) {
+    this.session.require('settings.manage');
+    const names = Object.fromEntries(this.db.all('SELECT id, name FROM staff').map((s) => [s.id, s.name]));
+    return this.db.all('SELECT * FROM audit ORDER BY created_at DESC LIMIT ?', Math.min(1000, Number(limit) || 200)).map((a) => ({ ...a, staff: names[a.staff_id] || '' }));
+  }
+}
+
+module.exports = { Service, DEFAULT_SETTINGS, productId };

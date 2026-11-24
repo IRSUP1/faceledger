@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' file: data: blob:; worker-src 'self' blob:">
+<title>FaceLedger</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="root"></div>
+<div id="toasts"></div>
+<dialog id="dlg"><form id="dlgForm" method="dialog"></form></dialog>
+<datalist id="productList"></datalist>
+<script src="../shared/money.js"></script>
+<script src="../shared/matcher.js"></script>
+<script src="../shared/phone.js"></script>
+<script src="vendor/face-api.js"></script>
+<script src="i18n.js"></script>
+<script src="vision.js"></script>
+<script src="receipt.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

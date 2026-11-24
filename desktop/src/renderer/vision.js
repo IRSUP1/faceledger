@@ -1,0 +1,229 @@
+/*
+ * Cameras + face recognition in the page.
+ * - USB/built-in cameras via getUserMedia
+ * - CCTV/IP cameras: JPEG frames decoded by ffmpeg in the main process
+ * Detection runs round-robin over cameras; results are smoothed per camera with
+ * a TemporalVoter so a single bad frame never shows the wrong customer.
+ */
+(function (root) {
+  'use strict';
+  const { FaceIndex, TemporalVoter, enrollmentQuality, distance } = root.FLMatcher;
+
+  class CameraView {
+    constructor(cam, host) {
+      this.cam = cam;
+      this.el = document.createElement('div');
+      this.el.className = 'cam';
+      this.el.innerHTML = `<div class="cam-status"></div><div class="cam-name"></div><canvas class="overlay"></canvas>`;
+      this.el.querySelector('.cam-name').textContent = cam.name;
+      this.statusEl = this.el.querySelector('.cam-status');
+      this.overlay = this.el.querySelector('.overlay');
+      this.octx = this.overlay.getContext('2d');
+      if (cam.kind === 'webcam') {
+        this.display = document.createElement('video');
+        this.display.muted = true; this.display.playsInline = true;
+      } else {
+        this.display = document.createElement('canvas');
+        this.dctx = this.display.getContext('2d', { willReadFrequently: true });
+      }
+      this.display.className = 'display';
+      this.el.prepend(this.display);
+      host.appendChild(this.el);
+      this.voter = new TemporalVoter({ window: 5, need: 3 });
+      this.ready = false; this.stopped = false; this.fresh = false;
+      this.unknownSince = 0; this.lastFaceAt = 0; this.unknownReported = false;
+      this.setStatus('connecting');
+    }
+    setStatus(s, detail) {
+      this.status = s;
+      const T = root.I18N.t;
+      this.statusEl.textContent = s === 'live' ? '' : s === 'connecting' ? T('cam_connecting') : T('cam_error') + (detail ? ' · ' + detail : '');
+      this.statusEl.classList.toggle('show', s !== 'live');
+    }
+    async start() {
+      if (this.cam.kind !== 'webcam') return; // frames arrive via onFrame
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...(this.cam.deviceId ? { deviceId: { exact: this.cam.deviceId } } : {}), width: { ideal: 1280 }, height: { ideal: 720 } } });
+        if (this.stopped) { this.stream.getTracks().forEach((tr) => tr.stop()); return; }
+        this.display.srcObject = this.stream;
+        await this.display.play();
+        this.ready = true; this.setStatus('live');
+        this.stream.getVideoTracks()[0].addEventListener('ended', () => this.retry('ended'));
+      } catch (e) {
+        this.retry(e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'not found' : e.message);
+      }
+    }
+    retry(why) {
+      this.ready = false;
+      this.setStatus('error', why);
+      if (this.stream) this.stream.getTracks().forEach((tr) => tr.stop());
+      if (!this.stopped) this.retryTimer = setTimeout(() => this.start(), 5000);
+    }
+    async onFrame(bytes) {
+      try {
+        const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+        if (this.display.width !== bmp.width || this.display.height !== bmp.height) { this.display.width = bmp.width; this.display.height = bmp.height; }
+        this.dctx.drawImage(bmp, 0, 0);
+        bmp.close();
+        this.ready = true; this.fresh = true;
+        if (this.status !== 'live') this.setStatus('live');
+      } catch (e) { /* corrupt frame - skip */ }
+    }
+    get width() { return this.cam.kind === 'webcam' ? this.display.videoWidth : this.display.width; }
+    get height() { return this.cam.kind === 'webcam' ? this.display.videoHeight : this.display.height; }
+    canDetect() { return this.ready && this.width > 0 && (this.cam.kind === 'webcam' ? this.display.readyState >= 2 : this.fresh); }
+    crop(box) {
+      const side = Math.min(Math.max(box.width, box.height) * 1.7, this.width, this.height);
+      const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+      const sx = Math.min(Math.max(0, cx - side / 2), this.width - side), sy = Math.min(Math.max(0, cy - side / 2), this.height - side);
+      const c = document.createElement('canvas'); c.width = c.height = 160;
+      c.getContext('2d').drawImage(this.display, sx, sy, side, side, 0, 0, 160, 160);
+      return c.toDataURL('image/jpeg', 0.8);
+    }
+    draw(faces) {
+      const w = this.width, h = this.height;
+      if (this.overlay.width !== w || this.overlay.height !== h) { this.overlay.width = w; this.overlay.height = h; }
+      const ctx = this.octx;
+      ctx.clearRect(0, 0, w, h);
+      const lw = Math.max(2, w / 360), fs = Math.max(14, Math.round(w / 50));
+      ctx.font = `600 ${fs}px "Noto Sans Bengali", system-ui, sans-serif`;
+      for (const f of faces) {
+        const { x, y, width, height } = f.box;
+        ctx.lineWidth = lw; ctx.strokeStyle = f.color; ctx.strokeRect(x, y, width, height);
+        if (!f.label) continue;
+        const tw = ctx.measureText(f.label).width + fs * 0.8, th = fs * 1.55;
+        const ly = y - th - 4 < 0 ? y + height + 4 : y - th - 4;
+        ctx.fillStyle = f.color; ctx.fillRect(x - lw / 2, ly, tw, th);
+        ctx.fillStyle = '#111'; ctx.fillText(f.label, x + fs * 0.4, ly + fs * 1.1);
+      }
+    }
+    clearOverlay() { this.octx.clearRect(0, 0, this.overlay.width, this.overlay.height); }
+    destroy() {
+      this.stopped = true;
+      clearTimeout(this.retryTimer);
+      if (this.stream) this.stream.getTracks().forEach((tr) => tr.stop());
+      this.el.remove();
+    }
+  }
+
+  class Vision {
+    constructor(opts) {
+      this.o = opts; // {onRecognized(id, cam), onUnknown(info), onFaceCount(n), labelFor(id), settings()}
+      this.views = new Map();
+      this.index = new FaceIndex();
+      this.ready = false; this.running = false; this.rr = 0; this.enroll = null;
+      root.fl.on('cam-frame', (id, bytes) => {
+        const v = this.views.get(id);
+        const done = () => root.fl.ackFrame(id);
+        if (v) v.onFrame(bytes).finally(done); else done();
+      });
+      root.fl.on('cam-status', (id, st, detail) => { const v = this.views.get(id); if (v) v.setStatus(st === 'live' ? (v.ready ? 'live' : 'connecting') : st, detail); });
+    }
+    async init() {
+      const tf = faceapi.tf;
+      try { await tf.setBackend('webgl'); } catch (e) { /* falls back to cpu */ }
+      await tf.ready();
+      const url = './vendor/models';
+      await Promise.all([
+        faceapi.nets.tinyFaceDetector.loadFromUri(url),
+        faceapi.nets.ssdMobilenetv1.loadFromUri(url),
+        faceapi.nets.faceLandmark68Net.loadFromUri(url),
+        faceapi.nets.faceRecognitionNet.loadFromUri(url),
+      ]);
+      this.ready = true;
+      this.backend = tf.getBackend();
+    }
+    setIndex(faces) { this.index = FaceIndex.from(faces); }
+    setCameras(cams, host) {
+      const wanted = cams.filter((c) => c.enabled);
+      const key = (c) => [c.id, c.kind, c.deviceId, c.url, c.name].join('|');
+      for (const [id, v] of this.views) if (!wanted.find((c) => c.id === id && key(c) === key(v.cam))) { v.destroy(); this.views.delete(id); }
+      for (const c of wanted) if (!this.views.has(c.id)) { const v = new CameraView(c, host); this.views.set(c.id, v); v.start(); }
+      // keep DOM order as configured
+      for (const c of wanted) host.appendChild(this.views.get(c.id).el);
+      host.dataset.n = String(Math.min(4, wanted.length));
+    }
+    start() { if (this.running) return; this.running = true; this.loop(); }
+    stop() { this.running = false; for (const v of this.views.values()) v.clearOverlay(); }
+
+    async loop() {
+      if (!this.running) return;
+      const s = this.o.settings();
+      const started = performance.now();
+      try {
+        const views = [...this.views.values()].filter((v) => v.canDetect());
+        if (this.ready && views.length) {
+          const v = views[this.rr++ % views.length];
+          await this.detect(v, s);
+        }
+      } catch (e) { console.error('[vision]', e); }
+      const wait = Math.max(30, (s.intervalMs || 250) / Math.max(1, this.views.size) - (performance.now() - started));
+      setTimeout(() => this.loop(), wait);
+    }
+
+    async detect(v, s) {
+      v.fresh = false;
+      const opts = s.mode === 'accurate' ? new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }) : new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
+      const dets = await faceapi.detectAllFaces(v.display, opts).withFaceLandmarks().withFaceDescriptors();
+      const minFace = s.minFace || 60;
+      const faces = dets.map((d) => {
+        const box = d.detection.box;
+        const f = { box: { x: box.x, y: box.y, width: box.width, height: box.height }, score: d.detection.score, descriptor: d.descriptor, landmarks: d.landmarks.positions, id: null, color: '#9aa0a6', label: '' };
+        if (box.width < minFace) return f; // too far to trust
+        const m = this.index.match(d.descriptor, { threshold: s.threshold || 0.5, margin: s.margin || 0.04 });
+        f.id = m.id; f.ambiguous = m.ambiguous; f.distance = m.distance;
+        if (m.id) {
+          const info = this.o.labelFor(m.id) || { name: '?', due: 0 };
+          f.color = info.due > 0 ? '#ff5a4e' : '#2fd38a';
+          f.label = info.label || info.name;
+        } else { f.color = '#f5a524'; f.label = '?'; }
+        return f;
+      });
+      v.draw(faces);
+      this.o.onFaceCount && this.o.onFaceCount(v.cam.id, faces.length);
+      const primary = faces.filter((f) => f.box.width >= minFace).sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
+
+      if (this.enroll) { this.enrollStep(v, primary); return; }
+
+      const voted = v.voter.push(primary ? (primary.id || 'unknown') : null);
+      const now = Date.now();
+      if (primary) v.lastFaceAt = now;
+      if (voted && voted !== 'unknown') {
+        v.unknownSince = 0;
+        this.o.onRecognized(voted, v.cam);
+      } else if (voted === 'unknown' && primary && !primary.id && !primary.ambiguous) {
+        if (!v.unknownSince) v.unknownSince = now;
+        if (!v.unknownReported && now - v.unknownSince > 1500) {
+          const q = enrollmentQuality({ box: primary.box, score: primary.score, landmarks: primary.landmarks, frameWidth: v.width });
+          if (q.ok) {
+            v.unknownReported = true;
+            this.o.onUnknown({ cam: v.cam, descriptor: Array.from(primary.descriptor), photo: v.crop(primary.box) });
+          }
+        }
+      }
+      if (!primary && now - v.lastFaceAt > 3000) { v.unknownSince = 0; v.unknownReported = false; v.voter.reset(); }
+    }
+
+    /** Enrollment: collect diverse, good-quality samples of the largest face. */
+    beginEnroll({ onSample, onHint, max = 6 }) { this.enroll = { onSample, onHint, max, samples: [], last: 0 }; }
+    endEnroll() { this.enroll = null; for (const v of this.views.values()) { v.voter.reset(); v.unknownReported = false; } }
+    enrollStep(v, f) {
+      const e = this.enroll;
+      if (e.samples.length >= e.max) return;
+      if (!f) { e.onHint(['no_face']); return; }
+      const q = enrollmentQuality({ box: f.box, score: f.score, landmarks: f.landmarks, frameWidth: v.width });
+      if (!q.ok) { e.onHint(q.reasons); return; }
+      const now = Date.now();
+      const d = Array.from(f.descriptor);
+      // same person check: must stay close to first sample, but differ a bit from the others
+      if (e.samples.length && distance(d, e.samples[0]) > 0.55) { e.onHint(['face_only_one']); return; }
+      if (now - e.last < 400 || e.samples.some((s) => distance(s, d) < 0.06)) { e.onHint([]); return; }
+      e.samples.push(d); e.last = now;
+      e.onHint([]);
+      e.onSample({ descriptor: d, photo: v.crop(f.box), count: e.samples.length });
+    }
+    get cameraCount() { return this.views.size; }
+  }
+
+  root.Vision = Vision;
+})(window);

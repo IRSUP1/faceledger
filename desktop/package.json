@@ -1,0 +1,70 @@
+{
+  "name": "faceledger",
+  "productName": "FaceLedger",
+  "version": "1.0.0",
+  "description": "Recognise shop customers by face and see their dues and purchase history",
+  "main": "src/main/main.js",
+  "author": "FaceLedger",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "postinstall": "node scripts/copy-assets.js",
+    "start": "electron .",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "smoke": "node test/smoke/run.js",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:dir": "electron-builder --dir"
+  },
+  "dependencies": {
+    "electron-log": "^5.2.4",
+    "electron-updater": "^6.3.9",
+    "ffmpeg-static": "^5.2.0"
+  },
+  "devDependencies": {
+    "@vladmandic/face-api": "1.7.15",
+    "electron": "^37.2.0",
+    "electron-builder": "^25.1.8",
+    "playwright-core": "^1.65.1"
+  },
+  "build": {
+    "appId": "com.faceledger.desktop",
+    "productName": "FaceLedger",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "config.json",
+      "package.json",
+      "!src/**/*.map"
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "FaceLedger-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "FaceLedger"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://REPLACE-WITH-YOUR-SERVER/updates"
+      }
+    ]
+  }
+}
