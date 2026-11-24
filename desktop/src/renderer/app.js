@@ -7,6 +7,13 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const fmt = (p, sym = true) => M.format(p || 0, { lang: I18N.getLang(), symbol: sym ? '৳' : '' });
+  // feather-style line icons for the ERPNext-style sidebar
+  const NAV_ICONS = {
+    counter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+    customers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    reports: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6"/><rect x="12" y="7" width="3" height="10"/><rect x="17" y="13" width="3" height="4"/></svg>',
+    settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  };
   const amountsHidden = () => !!(S.app && S.app.local && S.app.local.hideAmounts);
   // masked money for lists (no per-row reveal); `reveal` lets the open customer card show the real figure
   const fmtDue = (p, reveal) => (amountsHidden() && !reveal ? '•••' : fmt(p));
@@ -250,21 +257,30 @@
 
   // ---------- main shell ----------
   function buildMain() {
-    $('#root').innerHTML = `<div class="shell">
-      <div class="topbar">
-        <div class="brand">Face<span>Ledger</span></div><div class="shopname" id="shopName"></div>
-        <div class="nav" id="nav"></div>
-        <div class="spacer"></div>
-        <button class="pill" id="syncPill"><i></i><span></span></button>
-        <div class="userbox" id="userBox"></div>
+    $('#root').innerHTML = `<div class="erp">
+      <aside class="sidebar" id="sidebar">
+        <div class="side-brand">Face<span>Ledger</span><div class="shopname" id="shopName"></div></div>
+        <nav class="nav" id="nav"></nav>
+        <div class="side-foot"><button class="pill" id="syncPill"><i></i><span></span></button></div>
+      </aside>
+      <div class="sidebar-scrim" id="scrim"></div>
+      <div class="mainarea">
+        <header class="topbar">
+          <button class="menu-toggle" id="menuToggle" aria-label="Menu">☰</button>
+          <div class="crumbs"><span id="crumbPage"></span></div>
+          <div class="spacer"></div>
+          <div class="userbox" id="userBox"></div>
+        </header>
+        <div id="banners"></div>
+        <div class="view" id="v-counter"></div>
+        <div class="view hidden" id="v-customers"></div>
+        <div class="view hidden" id="v-reports"></div>
+        <div class="view hidden" id="v-settings"></div>
       </div>
-      <div id="banners"></div>
-      <div class="view" id="v-counter"></div>
-      <div class="view hidden" id="v-customers"></div>
-      <div class="view hidden" id="v-reports"></div>
-      <div class="view hidden" id="v-settings"></div>
     </div><div id="lockLayer"></div>`;
     $('#syncPill').onclick = () => { S.settingsTab = 'about'; setTab('settings'); };
+    $('#menuToggle').onclick = () => $('#sidebar').classList.toggle('open');
+    $('#scrim').onclick = () => $('#sidebar').classList.remove('open');
     buildCounter();
     buildCustomers();
     updateChrome();
@@ -283,8 +299,10 @@
     const tabs = [['counter', 'nav_counter'], ['customers', 'nav_customers']];
     if (can('reports.view')) tabs.push(['reports', 'nav_reports']);
     tabs.push(['settings', 'nav_settings']);
-    $('#nav').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${t(l)}</button>`).join('');
-    $$('#nav [data-tab]').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+    $('#nav').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span class="ni">${NAV_ICONS[k] || ''}</span><span class="nl">${t(l)}</span></button>`).join('');
+    $$('#nav [data-tab]').forEach((b) => (b.onclick = () => { setTab(b.dataset.tab); $('#sidebar').classList.remove('open'); }));
+    const cur = tabs.find((x) => x[0] === S.tab) || tabs[0];
+    if ($('#crumbPage')) $('#crumbPage').textContent = t(cur[1]);
     $('#userBox').innerHTML = `<button class="helpbtn" id="helpBtn" title="${t('help')}">?</button>` + (WEB ? '<button id="installTop" class="hidden">⬇ ' + t('install_app') + '</button>' : '') + `<span>${esc(a.me.name)} · <small>${t('role_' + a.me.role)}</small></span><button id="lockBtn">${t('lock')}</button><button id="logoutBtn">${t('logout')}</button>`;
     $('#helpBtn').onclick = openHelp;
     $('#lockBtn').onclick = () => fl.call('auth.lock').then(refreshState);
@@ -301,6 +319,7 @@
     S.tab = tab;
     for (const v of ['counter', 'customers', 'reports', 'settings']) $('#v-' + v).classList.toggle('hidden', v !== tab);
     $$('#nav [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    const cp = $('#crumbPage'); if (cp) cp.textContent = t({ counter: 'nav_counter', customers: 'nav_customers', reports: 'nav_reports', settings: 'nav_settings' }[tab]);
     if (tab === 'reports') renderReports();
     if (tab === 'settings') renderSettings();
     if (tab === 'customers') { renderCustomerList(); renderDetail(); }

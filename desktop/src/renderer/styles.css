@@ -1,7 +1,9 @@
 :root{
-  --bg:#f3f0ea; --panel:#fff; --ink:#1c1a17; --muted:#6b665e; --line:#e4dfd6; --soft:#f6f3ee;
-  --accent:#0f6b63; --accent-2:#0b524c; --due:#b42318; --due-bg:#fdecea; --ok:#067647; --ok-bg:#e8f6ee; --warn:#b54708; --warn-bg:#fff4e5;
-  --radius:12px; --dark:#1c1a17;
+  /* ERPNext / Frappe palette */
+  --bg:#f4f5f6; --panel:#fff; --ink:#1f272e; --muted:#7a8690; --line:#e4e8eb; --line2:#eef1f3; --soft:#f6f7f8;
+  --accent:#2490ef; --accent-2:#1a7fe0; --primary:#1f272e; --primary-2:#0b0f14;
+  --due:#e03e3e; --due-bg:#fdeaea; --ok:#1f9d57; --ok-bg:#e8f6ee; --warn:#b5781f; --warn-bg:#fdf3e2;
+  --radius:8px; --dark:#1f272e;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
@@ -308,3 +310,105 @@ button:not(.primary) kbd{background:#efe9df;border-color:#ddd4c6;color:var(--mut
 .help p,.help li{font-size:14.5px;line-height:1.65}
 .help ul{margin:6px 0;padding-left:20px}
 .help kbd{margin-left:0;background:#efe9df;border:1px solid #ddd4c6;color:var(--ink)}
+
+/* ===================== ERPNext / Frappe-style theme (v1.4) ===================== */
+body{font-family:"Inter","Segoe UI","Nirmala UI","Noto Sans Bengali",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:14.5px;-webkit-font-smoothing:antialiased}
+
+/* buttons: dark primary (ERPNext "Save"), white secondary */
+button,a.btn,a.btnlink{border:1px solid #d8dde1;background:#fff;color:var(--ink);border-radius:7px;padding:7px 13px;font-weight:500}
+button:hover,a.btnlink:hover{background:#f4f5f6;border-color:#cfd6da}
+button.primary,a.btn.primary,a.btnlink.primary{background:var(--primary);border-color:var(--primary);color:#fff;box-shadow:none}
+button.primary:hover,a.btnlink.primary:hover{background:var(--primary-2);border-color:var(--primary-2)}
+button.big{padding:10px 18px;font-size:15px;font-weight:600}
+button.danger{color:var(--due);border-color:#f0c9c9}
+button.ghost{border-color:transparent;background:transparent}
+input,select,textarea{border:1px solid #d8dde1;border-radius:7px;padding:8px 11px;background:#fff}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px rgba(36,144,239,.18)}
+
+/* ---- app shell: left sidebar + breadcrumb top bar ---- */
+.erp{display:flex;height:100vh;overflow:hidden}
+.sidebar{width:230px;flex:none;background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:30}
+.side-brand{padding:16px 18px 12px;font-weight:800;font-size:18px;color:var(--ink);border-bottom:1px solid var(--line2)}
+.side-brand span{color:var(--accent)}
+.side-brand .shopname{display:block;font-weight:500;font-size:12.5px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav{display:flex;flex-direction:column;gap:2px;padding:10px;overflow-y:auto;flex:1}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;text-align:left;border:none;background:none;color:#4a555e;padding:9px 11px;border-radius:7px;font-weight:500;font-size:14.5px}
+.nav button .ni{display:inline-flex;width:18px;height:18px;color:#8d99a6;flex:none}
+.nav button .ni svg{width:18px;height:18px}
+.nav button:hover{background:#f4f5f6;color:var(--ink)}
+.nav button.on{background:#eaf4fe;color:var(--accent)}
+.nav button.on .ni{color:var(--accent)}
+.side-foot{padding:10px 12px;border-top:1px solid var(--line2)}
+.sidebar-scrim{display:none}
+
+.mainarea{flex:1;min-width:0;display:flex;flex-direction:column;height:100vh}
+.topbar{display:flex;align-items:center;gap:12px;height:52px;flex:none;background:#fff;border-bottom:1px solid var(--line);padding:0 18px;color:var(--ink)}
+.menu-toggle{display:none;border:none;background:none;font-size:20px;padding:4px 8px}
+.crumbs{font-weight:600;font-size:16px;color:var(--ink)}
+.topbar .spacer{flex:1}
+.userbox{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:14px}
+.userbox span{color:var(--muted)}
+.userbox span small{color:var(--muted)}
+.userbox button{background:#fff;color:var(--ink);border:1px solid #d8dde1;padding:6px 11px}
+.userbox button:hover{background:#f4f5f6}
+.helpbtn{width:32px;height:32px;border-radius:7px;background:#fff;color:var(--muted);border:1px solid #d8dde1;font-weight:700;font-size:15px}
+.helpbtn:hover{background:#f4f5f6;color:var(--accent);border-color:#cfd6da}
+
+/* sync pill in the sidebar footer */
+.pill{display:inline-flex;align-items:center;gap:8px;width:100%;justify-content:flex-start;padding:7px 10px;border-radius:7px;font-size:13px;background:#f4f5f6;color:var(--muted);border:1px solid var(--line)}
+.pill i{width:8px;height:8px;border-radius:50%;background:#b6bfc6}
+.pill.ok i{background:#1f9d57}.pill.syncing i{background:#e8a33d;animation:blink 1s infinite}
+.pill.offline i,.pill.error i,.pill.revoked i{background:#e03e3e}
+
+/* banners */
+.banner{padding:10px 18px;font-size:14px;border-bottom:1px solid var(--line)}
+.banner.warn{background:var(--warn-bg);color:#8a5a12}.banner.bad{background:var(--due-bg);color:#b42c2c}.banner.info{background:#eaf4fe;color:#1a6cc0}
+
+/* content cards */
+.view{background:var(--bg);padding:18px}
+.panel,.card,.stat,.cam-cfg{border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 2px rgba(31,39,46,.04)}
+.panel-h{border-bottom:1px solid var(--line2);padding:12px 16px}
+.panel-h h3{font-size:12px;letter-spacing:.5px;color:var(--muted);font-weight:700}
+.card{box-shadow:0 1px 3px rgba(31,39,46,.08)}
+
+/* counter detail */
+.badge-live{background:var(--accent)}
+.due-box{border-radius:10px}
+.cust-head h2{font-weight:700}
+kbd{background:#eef1f3;border:1px solid #dde2e6;color:var(--muted)}
+button.primary kbd{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.3);color:#fff}
+
+/* tables: clean Frappe list look */
+th{background:#fafbfc;color:#8d99a6;font-size:11px;border-bottom:1px solid var(--line)}
+td{border-bottom:1px solid var(--line2)}
+.row:hover,.arr:hover{background:#f6f9fc}
+.row.sel{background:#eaf4fe}
+.chip.owes{background:var(--due-bg);color:#c0362f}.chip.clear{background:var(--ok-bg);color:#157a41}
+
+/* settings sidebar look */
+.snav button.on{background:#eaf4fe;color:var(--accent)}
+.stat b{color:var(--ink)}.stat.bad b{color:var(--due)}.stat.good b{color:var(--ok)}
+
+/* login / activation cards on the light bg */
+.center{background:var(--bg)}
+.brand-big span{color:var(--accent)}
+.staff-tiles button.sel{border-color:var(--accent);background:#eaf4fe}
+.gs-num{background:var(--accent)}.gs-step.done .gs-num{background:var(--ok)}
+.pinpad button{border:1px solid #d8dde1}
+.pinpad button.primary{background:var(--primary);border-color:var(--primary)}
+
+/* responsive: on narrow screens the sidebar becomes a horizontal top bar (icons) */
+@media(max-width:860px){
+  .menu-toggle{display:none}
+  .erp{flex-direction:column;height:100vh}
+  .sidebar{width:100%;height:auto;flex-direction:row;align-items:center;border-right:none;border-bottom:1px solid var(--line);overflow-x:auto}
+  .side-brand{border:none;padding:10px 12px;font-size:16px;white-space:nowrap}
+  .side-brand .shopname{display:none}
+  .nav{flex-direction:row;padding:6px;gap:4px;flex:1;overflow-x:auto}
+  .nav button{flex:none;padding:9px 11px}
+  .nav button .nl{display:none}
+  .side-foot{border:none;padding:6px 10px;width:auto}
+  .pill{width:auto}
+  .mainarea{height:auto;flex:1;min-height:0}
+  .crumbs{font-size:15px}
+}
