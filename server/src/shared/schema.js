@@ -35,11 +35,13 @@
       appendOnly: true,
       columns: {
         customer_id: { type: 'text', max: 64, required: true },
-        type: { type: 'text', max: 10, required: true, enum: ['sale', 'payment', 'adjust', 'void'] },
+        type: { type: 'text', max: 10, required: true, enum: ['sale', 'payment', 'adjust', 'void', 'return'] },
         items: { type: 'json', max: 20000 }, // [{name, qty, price(paisa)}]
         total: { type: 'int' },
         paid: { type: 'int' },
         amount: { type: 'int' },
+        discount: { type: 'int' }, // sale: money taken off the bill
+        refunded: { type: 'int' }, // return: cash handed back to the customer
         ref_id: { type: 'text', max: 64 },
         note: { type: 'text', max: 300 },
         method: { type: 'text', max: 30 },
@@ -61,6 +63,17 @@
       columns: {
         name: { type: 'text', max: 120, required: true },
         price: { type: 'int' },
+      },
+    },
+    expenses: {
+      appendOnly: false,
+      columns: {
+        amount: { type: 'int', required: true },
+        category: { type: 'text', max: 40 },
+        note: { type: 'text', max: 300 },
+        at: { type: 'int', required: true },
+        staff_id: { type: 'text', max: 64 },
+        device_id: { type: 'text', max: 64 },
       },
     },
     staff: {
@@ -171,7 +184,9 @@
           if (!isMoney(it.price)) return 'item price invalid';
           sum += Math.round(it.qty * it.price);
         }
-        if (!isMoney(e.total) || e.total !== sum) return 'sale total does not match items';
+        const discount = e.discount || 0;
+        if (!isMoney(discount) || discount > sum) return 'discount invalid';
+        if (!isMoney(e.total) || e.total !== sum - discount) return 'sale total does not match items';
         if (!isMoney(e.paid) || e.paid > e.total) return 'paid invalid';
         return null;
       }
@@ -179,6 +194,12 @@
         return isMoney(e.amount) && e.amount > 0 ? null : 'payment amount invalid';
       case 'adjust':
         return isMoney(e.amount, true) && e.amount !== 0 ? null : 'adjust amount invalid';
+      case 'return': {
+        if (!isMoney(e.amount) || e.amount <= 0) return 'return amount invalid';
+        const refunded = e.refunded || 0;
+        if (!isMoney(refunded) || refunded > e.amount) return 'refund invalid';
+        return null;
+      }
       case 'void':
         return e.ref_id ? null : 'void needs ref_id';
       default:
@@ -191,20 +212,22 @@
     if (e.type === 'sale') return e.total - e.paid;
     if (e.type === 'payment') return -e.amount;
     if (e.type === 'adjust') return e.amount;
+    if (e.type === 'return') return -((e.amount || 0) - (e.refunded || 0)); // goods returned reduce the due; cash refunded does not
     return 0;
   }
 
   /** Compute due and stats from a customer's entries, honouring voids. */
   function summarize(entries) {
     const voided = new Set(entries.filter((e) => e.type === 'void' && !e.deleted).map((e) => e.ref_id));
-    let due = 0, billed = 0, collected = 0;
+    let due = 0, billed = 0, collected = 0, returned = 0, refunded = 0;
     for (const e of entries) {
       if (e.deleted || e.type === 'void' || voided.has(e.id)) continue;
       due += dueDelta(e);
       if (e.type === 'sale') { billed += e.total; collected += e.paid; }
       if (e.type === 'payment') collected += e.amount;
+      if (e.type === 'return') { returned += e.amount || 0; refunded += e.refunded || 0; }
     }
-    return { due, billed, collected, voided };
+    return { due, billed, collected, returned, refunded, voided };
   }
 
   /** Deterministic tie-breaker for LWW when two edits share a timestamp. */

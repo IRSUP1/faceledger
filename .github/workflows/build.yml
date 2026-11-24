@@ -35,6 +35,9 @@ jobs:
       - name: Offline edition - privacy (hide amounts, consent, retention)
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/privacy.js ../web/test/videos/face_a.y4m
+      - name: Offline edition - billing (discount, returns, expenses, cash book)
+        working-directory: offline
+        run: xvfb-run -a -s "-screen 0 1280x900x24" node test/billing.js
       - name: Offline edition - power-cut test
         working-directory: offline
         run: node test/powercut.js

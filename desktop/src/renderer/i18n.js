@@ -117,6 +117,12 @@
     gs_shop: 'Add your shop name', gs_shop_s: 'Shown on receipts and reminders', gs_camera: 'Connect a camera', gs_camera_s: 'A USB webcam at the counter works best',
     gs_first: 'Register your first customer', gs_first_s: 'When a new face appears, press Register', gs_open: 'Open', gs_done_lbl: 'Done', gs_hide: 'Hide this',
     waiting_ready_ico: '👋',
+    items_total: 'Items total', discount: 'Discount', tx_return: 'Return', refunded: 'Cash refunded', return_refund: 'Return / refund',
+    return_title: 'Return / refund — {name}', return_amount: 'Value of goods returned', return_cash: 'Cash given back now (optional)',
+    return_hint: 'The returned value is taken off the due. Any cash you hand back is recorded as cash out.',
+    edit_sale: 'Edit sale', edit_sale_confirm: 'Editing cancels this sale and opens it again so you can correct it. Continue?',
+    add_expense: 'Expense', expense_title: 'Add expense', exp_amount: 'Amount', exp_category: 'Category', exp_note: 'Note', exp_cat_ph: 'e.g. transport, rent, tea', expense_added: 'Expense added', no_expenses: 'No expenses in this period.', exp_delete_confirm: 'Delete this expense?',
+    cash_book: 'Cash book (this period)', rep_cash_in: 'Total cash in', rep_cash_net: 'Cash in hand', rep_from_sales: 'Cash from sales', rep_from_dues: 'Due payments', rep_refunds: 'Refunds', rep_expenses: 'Expenses', rep_discounts: 'Discounts given', rep_returns: 'Returns',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -229,6 +235,12 @@
     gs_shop: 'দোকানের নাম দিন', gs_shop_s: 'রসিদ ও রিমাইন্ডারে দেখাবে', gs_camera: 'ক্যামেরা যুক্ত করুন', gs_camera_s: 'কাউন্টারে ইউএসবি ওয়েবক্যাম সবচেয়ে ভালো',
     gs_first: 'প্রথম ক্রেতা নিবন্ধন করুন', gs_first_s: 'নতুন মুখ এলে নিবন্ধন চাপুন', gs_open: 'খুলুন', gs_done_lbl: 'হয়েছে', gs_hide: 'লুকান',
     waiting_ready_ico: '👋',
+    items_total: 'পণ্যের মোট', discount: 'ছাড়', tx_return: 'ফেরত', refunded: 'নগদ ফেরত', return_refund: 'ফেরত / রিফান্ড',
+    return_title: 'ফেরত / রিফান্ড — {name}', return_amount: 'ফেরত পণ্যের মূল্য', return_cash: 'এখন নগদ ফেরত দিলেন (ঐচ্ছিক)',
+    return_hint: 'ফেরত মূল্য বকেয়া থেকে বাদ যাবে। যে নগদ ফেরত দিলেন তা নগদ খরচ হিসেবে গণনা হবে।',
+    edit_sale: 'বিক্রি সম্পাদনা', edit_sale_confirm: 'সম্পাদনা করলে এই বিক্রি বাতিল হয়ে আবার খুলবে, যাতে আপনি ঠিক করতে পারেন। চালিয়ে যাবেন?',
+    add_expense: 'খরচ', expense_title: 'খরচ যোগ করুন', exp_amount: 'পরিমাণ', exp_category: 'খাত', exp_note: 'নোট', exp_cat_ph: 'যেমন যাতায়াত, ভাড়া, চা', expense_added: 'খরচ যোগ হয়েছে', no_expenses: 'এই সময়ে কোনো খরচ নেই।', exp_delete_confirm: 'এই খরচ মুছবেন?',
+    cash_book: 'নগদ হিসাব (এই সময়ে)', rep_cash_in: 'মোট নগদ আয়', rep_cash_net: 'হাতে নগদ', rep_from_sales: 'বিক্রি থেকে নগদ', rep_from_dues: 'বকেয়া আদায়', rep_refunds: 'রিফান্ড', rep_expenses: 'খরচ', rep_discounts: 'দেওয়া ছাড়', rep_returns: 'ফেরত',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

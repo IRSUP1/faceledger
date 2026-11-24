@@ -295,22 +295,61 @@ class Service {
   }
 
   // ---------- ledger ----------
-  createSale({ customerId, items, paid, note, method }) {
+  createSale({ customerId, items, paid, note, method, discount }) {
     const staff = this.session.require('sale.create');
     this.requireWritable('sale');
     this.customerOrThrow(customerId);
     const clean = (items || []).map((it) => ({ name: str(it.name, 120), qty: Number(it.qty), price: Number(it.price) })).filter((it) => it.name);
-    const total = money.sumItems(clean);
-    const entry = { id: uid(), customer_id: customerId, type: 'sale', items: clean, total, paid: Number(paid) || 0, note: str(note, 300), method: str(method, 30), staff_id: staff.id, device_id: this.ctx.deviceId() };
+    const gross = money.sumItems(clean);
+    const disc = Math.max(0, Math.min(gross, Number(discount) || 0));
+    const total = gross - disc;
+    const entry = { id: uid(), customer_id: customerId, type: 'sale', items: clean, total, discount: disc, paid: Number(paid) || 0, note: str(note, 300), method: str(method, 30), staff_id: staff.id, device_id: this.ctx.deviceId() };
     const e = validateEntry(entry);
     if (e) throw err(e, 'invalid');
     this.db.tx(() => {
       this.save('entries', entry);
       for (const it of clean) this.save('products', { id: productId(it.name), name: it.name, price: it.price });
-      this.audit('sale.create', entry.id, { customerId, total, paid: entry.paid });
+      this.audit('sale.create', entry.id, { customerId, total, paid: entry.paid, discount: disc });
     });
     this.changed('entries', 'products');
     return { id: entry.id, total, due: total - entry.paid };
+  }
+  createReturn({ customerId, amount, refunded, note }) {
+    const staff = this.session.require('entry.void'); // returns correct money, so manager+
+    this.customerOrThrow(customerId);
+    const entry = { id: uid(), customer_id: customerId, type: 'return', amount: Number(amount), refunded: Math.max(0, Number(refunded) || 0), note: str(note, 300), staff_id: staff.id, device_id: this.ctx.deviceId() };
+    const e = validateEntry(entry);
+    if (e) throw err(e, 'invalid');
+    this.db.tx(() => { this.save('entries', entry); this.audit('return.create', entry.id, { customerId, amount: entry.amount, refunded: entry.refunded }); });
+    this.changed('entries');
+    return { id: entry.id };
+  }
+
+  // ---------- expenses / cash book ----------
+  addExpense({ amount, category, note }) {
+    const staff = this.session.require('payment.create');
+    const amt = Number(amount);
+    if (!money.isValidPaisa(amt) || amt <= 0) throw err('Enter an amount', 'invalid');
+    const row = this.save('expenses', { id: uid(), amount: amt, category: str(category, 40), note: str(note, 300), at: Date.now(), staff_id: staff.id, device_id: this.ctx.deviceId() });
+    this.audit('expense.add', row.id, { amount: amt, category });
+    this.changed('expenses');
+    return { id: row.id };
+  }
+  deleteExpense({ id }) {
+    this.session.require('entry.void');
+    const r = this.db.getRow('expenses', id);
+    if (!r || r.deleted) throw err('Not found', 'not_found');
+    this.save('expenses', { ...r, deleted: 1 });
+    this.audit('expense.delete', id, { amount: r.amount });
+    this.changed('expenses');
+    return { ok: true };
+  }
+  listExpenses({ from, to }) {
+    this.session.require('reports.view');
+    from = Number(from) || 0; to = Number(to) || Date.now() + 1;
+    const names = Object.fromEntries(this.db.all('SELECT id, name FROM staff').map((s) => [s.id, s.name]));
+    return this.db.all('SELECT * FROM expenses WHERE deleted = 0 AND at >= ? AND at < ? ORDER BY at DESC', from, to)
+      .map((e) => ({ id: e.id, amount: e.amount, category: e.category, note: e.note, at: e.at, staff: names[e.staff_id] || '' }));
   }
   createPayment({ customerId, amount, note, method }) {
     const staff = this.session.require('payment.create');
@@ -421,7 +460,7 @@ class Service {
     const rows = this.db.all("SELECT * FROM entries WHERE deleted = 0 AND type != 'void' AND created_at >= ? AND created_at < ? ORDER BY created_at", from, to).map((e) => this.db.decode('entries', e));
     const staffNames = Object.fromEntries(this.db.all('SELECT id, name FROM staff').map((s) => [s.id, s.name]));
     const custNames = Object.fromEntries(this.db.all('SELECT id, name FROM customers').map((s) => [s.id, s.name]));
-    const t = { sales: 0, billed: 0, cashFromSales: 0, credit: 0, payments: 0, paymentCount: 0, adjustments: 0, voidedCount: 0 };
+    const t = { sales: 0, billed: 0, cashFromSales: 0, credit: 0, payments: 0, paymentCount: 0, adjustments: 0, returns: 0, refunds: 0, discounts: 0, voidedCount: 0 };
     const items = new Map(), byStaff = new Map(), byDay = new Map();
     const dayKey = (ts) => new Date(ts + 6 * 3600e3).toISOString().slice(0, 10); // Bangladesh date
     for (const e of rows) {
@@ -429,7 +468,7 @@ class Service {
       const st = byStaff.get(e.staff_id) || { name: staffNames[e.staff_id] || '—', sales: 0, billed: 0, collected: 0 };
       const d = byDay.get(dayKey(e.created_at)) || { day: dayKey(e.created_at), billed: 0, collected: 0, credit: 0 };
       if (e.type === 'sale') {
-        t.sales++; t.billed += e.total; t.cashFromSales += e.paid; t.credit += e.total - e.paid;
+        t.sales++; t.billed += e.total; t.cashFromSales += e.paid; t.credit += e.total - e.paid; t.discounts += e.discount || 0;
         st.sales++; st.billed += e.total; st.collected += e.paid;
         d.billed += e.total; d.collected += e.paid; d.credit += e.total - e.paid;
         for (const it of e.items || []) {
@@ -441,12 +480,23 @@ class Service {
       } else if (e.type === 'payment') {
         t.payments += e.amount; t.paymentCount++; st.collected += e.amount; d.collected += e.amount;
       } else if (e.type === 'adjust') t.adjustments += e.amount;
+      else if (e.type === 'return') { t.returns += e.amount || 0; t.refunds += e.refunded || 0; }
       byStaff.set(e.staff_id, st); byDay.set(d.day, d);
     }
     const customers = this.listCustomers();
     const visitors = this.db.get('SELECT COUNT(DISTINCT customer_id) n, COUNT(*) v FROM visits WHERE deleted = 0 AND at >= ? AND at < ?', from, to);
+    const expenseRows = this.db.all('SELECT id, amount, category, note, at, staff_id FROM expenses WHERE deleted = 0 AND at >= ? AND at < ? ORDER BY at DESC', from, to);
+    const expensesTotal = expenseRows.reduce((s, x) => s + x.amount, 0);
+    const expByCat = new Map();
+    for (const x of expenseRows) { const k = x.category || '—'; expByCat.set(k, (expByCat.get(k) || 0) + x.amount); }
+    const cashIn = t.cashFromSales + t.payments;
+    const cashOut = t.refunds + expensesTotal;
     return {
-      from, to, totals: { ...t, collected: t.cashFromSales + t.payments, netDueChange: t.credit - t.payments + t.adjustments },
+      from, to,
+      totals: { ...t, collected: cashIn, netDueChange: t.credit - t.payments + t.adjustments - (t.returns - t.refunds) },
+      cash: { in: cashIn, fromSales: t.cashFromSales, fromDues: t.payments, refunds: t.refunds, expenses: expensesTotal, out: cashOut, net: cashIn - cashOut },
+      expenses: expenseRows.map((x) => ({ id: x.id, amount: x.amount, category: x.category, note: x.note, at: x.at, staff: staffNames[x.staff_id] || '' })),
+      expensesByCategory: [...expByCat.entries()].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
       outstanding: customers.reduce((s, c) => s + Math.max(0, c.due), 0),
       debtors: customers.filter((c) => c.due > 0).sort((a, b) => b.due - a.due).slice(0, 50).map((c) => ({ id: c.id, name: c.name, phone: c.phone, due: c.due, lastVisit: c.last_visit, lastTx: c.last_tx })),
       newCustomers: customers.filter((c) => c.created_at >= from && c.created_at < to).length,

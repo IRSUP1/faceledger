@@ -155,8 +155,8 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     } catch (e) { log.warn('[privacy] purge failed: ' + e.message); }
   }
   const svcCalls = ['listStaff', 'saveStaff', 'listCustomers', 'photos', 'getCustomer', 'faces', 'createCustomer', 'updateCustomer', 'addFace', 'removeFace',
-    'deleteCustomer', 'recordVisit', 'createSale', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
-    'smsPreview', 'sendSms', 'smsBulkTargets', 'report', 'auditLog'];
+    'deleteCustomer', 'recordVisit', 'createSale', 'createReturn', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
+    'addExpense', 'deleteExpense', 'listExpenses', 'smsPreview', 'sendSms', 'smsBulkTargets', 'report', 'auditLog'];
   for (const m of svcCalls) handlers['svc.' + m] = (a) => svc[m](a || {});
 
   /** Run a handler and wrap the result the way the UI expects. */

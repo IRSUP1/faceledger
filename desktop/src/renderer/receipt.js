@@ -40,6 +40,7 @@
       body += `<table><tr><th>${esc(t('item'))}</th><th class="num">${esc(t('qty'))}</th><th class="num">${esc(t('total'))}</th></tr>`;
       for (const it of e.items) body += `<tr><td>${esc(it.name)}<br><small>@ ${esc(fmt(it.price, false))}</small></td><td class="num">${esc(fmtNum(it.qty))}</td><td class="num">${esc(fmt(Math.round(it.qty * it.price), false))}</td></tr>`;
       body += `</table><hr><table>
+        ${e.discount > 0 ? `<tr><td>${esc(t('items_total'))}</td><td class="num">${esc(fmt(e.total + e.discount))}</td></tr><tr><td>${esc(t('discount'))}</td><td class="num">− ${esc(fmt(e.discount))}</td></tr>` : ''}
         <tr><td class="b">${esc(t('total'))}</td><td class="num big">${esc(fmt(e.total))}</td></tr>
         <tr><td>${esc(t('col_paid'))}</td><td class="num">${esc(fmt(e.paid))}</td></tr>
         <tr><td>${esc(t('added_to_due'))}</td><td class="num">${esc(fmt(e.total - e.paid))}</td></tr></table>`;
@@ -64,6 +65,7 @@
       let det = '', bill = '', paid = '', chg = 0;
       if (e.type === 'sale') { det = e.items.map((i) => `${i.name} ×${i.qty}`).join(', '); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
       else if (e.type === 'payment') { det = t('tx_payment'); paid = fmt(e.amount, false); chg = -e.amount; }
+      else if (e.type === 'return') { det = t('tx_return'); bill = fmt(e.amount, false); chg = -((e.amount || 0) - (e.refunded || 0)); }
       else { det = t('tx_adjust') + (e.note ? ': ' + (e.note === 'Opening due' ? t('opening_due_note') : e.note) : ''); chg = e.amount; }
       const style = e.voided ? ' style="text-decoration:line-through;color:#888"' : '';
       body += `<tr${style}><td>${esc(fmtDate(e.created_at))}</td><td>${esc(det)}${e.voided ? ' (' + esc(t('voided')) + ')' : ''}</td><td class="num">${esc(bill)}</td><td class="num">${esc(paid)}</td><td class="num">${esc((chg > 0 ? '+' : chg < 0 ? '−' : '') + fmt(Math.abs(chg), false))}</td></tr>`;

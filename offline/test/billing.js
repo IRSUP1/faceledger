@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+/* Batch 1 UI, camera-free, from the real offline .htm: discount on a sale, return/refund,
+ * edit-sale, expenses + cash book. */
+'use strict';
+const { chromium } = require('../../desktop/node_modules/playwright-core');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const { personalise } = require('./personalise');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-bill-'));
+const OUT = path.join(__dirname, 'out'); fs.mkdirSync(OUT, { recursive: true });
+const APP = path.join(TMP, 'FaceLedger.htm');
+personalise(path.join(__dirname, '..', 'dist', 'FaceLedger-template.htm'), APP, { trialDays: 7, name: 'Rafiq Tech' });
+const ok = (m) => console.log('  ✓ ' + m);
+const dueText = async (p, scope) => (await p.textContent(`${scope} .due-box strong`)).replace(/[^\d.]/g, '');
+
+(async () => {
+  const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const p = await b.newPage({ viewport: { width: 1280, height: 880 } });
+  const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+  p.on('dialog', (d) => d.accept()); // accept confirm() prompts
+  await p.goto('file://' + APP);
+  await p.waitForSelector('#setupForm', { timeout: 60000 });
+  await p.click('[data-lang=en]'); await p.waitForSelector('text=Create the owner account');
+  await p.fill('input[name=shop]', 'Test Shop'); await p.fill('input[name=name]', 'Owner'); await p.fill('input[name=pin]', '1234'); await p.fill('input[name=pin2]', '1234');
+  await p.click('#setupForm button.primary');
+  await p.waitForSelector('#camGrid', { timeout: 30000 });
+
+  // add a customer without a camera
+  await p.click('#nav [data-tab=customers]');
+  await p.click('#addCust');
+  await p.fill('dialog input[name=name]', 'Karim Mia');
+  await p.fill('dialog input[name=phone]', '01712-000000');
+  await p.click('dialog button.primary');
+  await p.waitForSelector('#custList .row:has-text("Karim")');
+  await p.click('#custList .row');
+  await p.waitForSelector('#detail-customers h2:has-text("Karim")');
+  ok('customer added (no camera)');
+
+  // sale with discount: 2 x 100 = 200, discount 20 => 180, paid 80 => due 100
+  await p.click('#detail-customers [data-act=sale]');
+  await p.fill('#rows .it:nth-child(1) .nm', 'Rice');
+  await p.fill('#rows .it:nth-child(1) .qt', '2');
+  await p.fill('#rows .it:nth-child(1) .pr', '100');
+  await p.fill('dialog input[name=discount]', '20');
+  await p.fill('dialog input[name=paid]', '80');
+  // net total must read 180
+  await p.waitForFunction(() => document.querySelector('#sTotal')?.textContent.includes('180'), null, { timeout: 4000 });
+  await p.click('dialog button.primary');
+  await p.waitForFunction(() => document.querySelector('#detail-customers .due-box strong')?.textContent.includes('100'), null, { timeout: 8000 });
+  ok('sale with discount: due = 180 − 80 = 100');
+  if (!/Discount/.test(await p.textContent('#detail-customers'))) throw new Error('discount not shown in history');
+  ok('discount shown in history');
+
+  // return goods worth 30 => due 70
+  await p.click('#detail-customers [data-act=menu]');
+  await p.click('#detail-customers [data-act=return]');
+  await p.fill('dialog input[name=amount]', '30');
+  await p.click('dialog button.primary');
+  await p.waitForFunction(() => document.querySelector('#detail-customers .due-box strong')?.textContent.includes('70'), null, { timeout: 8000 });
+  ok('return reduces due to 70');
+  await p.screenshot({ path: path.join(OUT, 'b01-customer.png') });
+
+  // edit the sale: change paid to 180 (void + reopen prefilled) => sale due 0, minus return 30 => due −30 (advance)
+  await p.click('#detail-customers [data-act=editsale]');
+  await p.waitForSelector('dialog input[name=paid]');
+  const prefDisc = await p.inputValue('dialog input[name=discount]');
+  if (prefDisc !== '20') throw new Error('edit did not prefill discount: ' + prefDisc);
+  await p.fill('dialog input[name=paid]', '180');
+  await p.click('dialog button.primary');
+  await p.waitForFunction(() => /30/.test(document.querySelector('#detail-customers .due-box strong')?.textContent || ''), null, { timeout: 8000 });
+  ok('edit-sale (void + re-enter) prefilled and recomputed the due');
+
+  // expenses + cash book
+  await p.click('#nav [data-tab=reports]');
+  await p.waitForSelector('.cards .stat');
+  await p.click('#addExp');
+  await p.fill('dialog input[name=amount]', '45');
+  await p.fill('dialog input[name=category]', 'Transport');
+  await p.click('dialog button.primary');
+  await p.waitForSelector('[data-delexp]', { timeout: 8000 });
+  const cash = await p.textContent('.panel:has-text("Cash book")');
+  if (!/Expenses/.test(cash)) throw new Error('cash book missing expenses');
+  ok('expense recorded and shown in the cash book');
+  await p.screenshot({ path: path.join(OUT, 'b02-reports-cashbook.png') });
+  // delete the expense
+  await p.click('[data-delexp]');
+  await p.waitForFunction(() => !document.querySelector('[data-delexp]'), null, { timeout: 8000 });
+  ok('expense deleted');
+
+  const bad = errs.filter((e) => !/WebGL|swiftshader|GPU|favicon/i.test(e));
+  if (bad.length) { console.log('  ! errors:', bad.slice(0, 6)); process.exit(1); }
+  await b.close();
+  console.log('\nBILLING TEST PASSED');
+})().catch((e) => { console.error('\nBILLING TEST FAILED:', e.message); process.exit(1); });

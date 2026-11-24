@@ -454,6 +454,7 @@
       await Promise.all(jobs);
       if (S.current && ['customers', 'entries', 'visits', 'sms'].some((x) => tb.has(x))) await reloadDetail();
       if (tb.has('staff') && S.tab === 'settings' && S.settingsTab === 'staff') renderSettings();
+      if (S.tab === 'reports' && ['entries', 'expenses', 'customers'].some((x) => tb.has(x))) renderReports();
     }, 250);
   });
   fl.on('state', (st) => { const prevLang = S.app && S.app.local.lang; S.app = st; I18N.setLang(st.local.lang); if (prevLang && prevLang !== st.local.lang && S.screen === 'main') { S.screen = ''; } route(); });
@@ -632,18 +633,23 @@
     const due = d.due;
     const rows = d.entries.filter((e) => e.type !== 'void').map((e) => {
       let det, bill = '', paid = '', chg = 0;
-      if (e.type === 'sale') { det = e.items.map((i) => `${esc(i.name)} ×${esc(fmtNum(i.qty))}`).join(', '); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
+      if (e.type === 'sale') { det = e.items.map((i) => `${esc(i.name)} ×${esc(fmtNum(i.qty))}`).join(', ') + (e.discount > 0 ? ` · ${t('discount')} ${fmt(e.discount, false)}` : ''); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
       else if (e.type === 'payment') { det = t('tx_payment'); paid = fmt(e.amount, false); chg = -e.amount; }
+      else if (e.type === 'return') { det = t('tx_return') + (e.refunded > 0 ? ` · ${t('refunded')} ${fmt(e.refunded, false)}` : ''); bill = fmt(e.amount, false); chg = -((e.amount || 0) - (e.refunded || 0)); }
       else { det = t('tx_adjust'); chg = e.amount; }
       const notes = [e.method ? t('m_' + e.method) : '', noteText(e.note), e.staff].filter(Boolean).join(' · ');
       if (notes) det += `<br><small class="muted">${esc(notes)}</small>`;
       if (e.voided) det += ` <small class="chip warn">${t('voided')}</small>`;
-      const acts = (e.type !== 'adjust' ? `<button class="x" data-act="print" data-id="${esc(e.id)}" title="${t('print')}">🖨</button>` : '') + (!e.voided && can('entry.void') ? `<button class="x" data-act="void" data-id="${esc(e.id)}" title="${t('cancel_entry')}">✕</button>` : '');
+      const canEdit = e.type === 'sale' && !e.voided && can('entry.void');
+      const acts = (e.type === 'sale' || e.type === 'payment' ? `<button class="x" data-act="print" data-id="${esc(e.id)}" title="${t('print')}">🖨</button>` : '')
+        + (canEdit ? `<button class="x" data-act="editsale" data-id="${esc(e.id)}" title="${t('edit_sale')}">✎</button>` : '')
+        + (!e.voided && can('entry.void') ? `<button class="x" data-act="void" data-id="${esc(e.id)}" title="${t('cancel_entry')}">✕</button>` : '');
       return `<tr class="${e.voided ? 'void' : ''}"><td style="white-space:nowrap">${fmtDate(e.created_at)}</td><td>${det}</td><td class="num">${bill}</td><td class="num">${paid}</td>
         <td class="num ${chg > 0 ? 'plus' : chg < 0 ? 'minus' : ''}">${chg > 0 ? '+' : chg < 0 ? '−' : ''}${fmt(Math.abs(chg), false)}</td><td class="acts" style="white-space:nowrap">${acts}</td></tr>`;
     }).join('');
     const ro = S.app.licence.state === 'readonly';
     const more = [
+      can('entry.void') ? `<button data-act="return" ${ro ? 'disabled' : ''}>${t('return_refund')}</button>` : '',
       can('due.adjust') ? `<button data-act="adjust">${t('adjust_due')}</button>` : '',
       `<button data-act="stmt">${t('print_statement')}</button>`,
       can('face.remove') && d.customer.faces ? `<button data-act="rmface">${t('remove_face')}</button>` : '',
@@ -699,6 +705,8 @@
       case 'face': addFaceDialog(c); break;
       case 'edit': editDialog(c); break;
       case 'adjust': adjustDialog(c); break;
+      case 'return': returnDialog(c, d.due); break;
+      case 'editsale': editSale(b.dataset.id); break;
       case 'stmt': printHtml(Receipts.statement({ detail: d, shop: S.settings.shop, t, fmt, fmtDate }), 'A4'); break;
       case 'rmface': if (confirm(t('confirm_remove_face', { name: c.name }))) call('svc.removeFace', { id: c.id }).then(() => toast(t('saved'))); break;
       case 'delete': if (confirm(t('confirm_delete', { name: c.name }))) call('svc.deleteCustomer', { id: c.id }).then(() => { S.current = null; S.detail = null; renderDetail(); }); break;
@@ -857,7 +865,7 @@
   const METHODS = ['cash', 'bkash', 'nagad', 'card', 'other'];
   const methodSelect = (sel = 'cash') => `<select name="method">${METHODS.map((m) => `<option value="${m}" ${m === sel ? 'selected' : ''}>${t('m_' + m)}</option>`).join('')}</select>`;
 
-  function saleDialog(c, prefill) {
+  function saleDialog(c, prefill, preset) {
     const priceOf = (name) => { const p = S.products.find((x) => x.name.toLowerCase() === String(name).trim().toLowerCase()); return p ? p.price : null; };
     const row = (it = {}) => `<div class="it"><input class="nm" list="productList" placeholder="${t('item')}" autocomplete="off" value="${esc(it.name || '')}">
       <input class="qt" inputmode="decimal" value="${esc(it.qty || 1)}"><input class="pr" inputmode="decimal" placeholder="0" value="${it.price != null ? esc(M.toInputString(it.price)) : ''}">
@@ -868,9 +876,10 @@
         <div class="items"><div class="it ih"><span>${t('item')}</span><span>${t('qty')}</span><span>${t('unit_price')}</span><span class="lt">${t('total')}</span><span></span></div>
         <div id="rows">${(prefill && prefill.length ? prefill : [{}]).map(row).join('')}</div></div>
         <div><button type="button" id="addRow">${t('add_item')}</button></div>
-        <div class="sumrow"><span>${t('total')}</span><b id="sTotal">${fmt(0)}</b></div>
-        <div class="grid2"><label>${t('paid_now')}<div class="paidrow"><input name="paid" inputmode="decimal"><button type="button" id="pFull">${t('full')}</button><button type="button" id="pNone">${t('none')}</button></div></label>
-        <label>${t('method')}${methodSelect()}</label></div>
+        <div class="sumrow"><span>${t('items_total')}</span><b id="sGross">${fmt(0)}</b></div>
+        <div class="grid2"><label>${t('discount')}<input name="discount" inputmode="decimal" placeholder="0" autocomplete="off"></label><label>${t('method')}${methodSelect()}</label></div>
+        <div class="sumrow"><span><b>${t('total')}</b></span><b id="sTotal">${fmt(0)}</b></div>
+        <label>${t('paid_now')}<div class="paidrow"><input name="paid" inputmode="decimal"><button type="button" id="pFull">${t('full')}</button><button type="button" id="pNone">${t('none')}</button></div></label>
         <div class="sumrow"><span>${t('added_to_due')}</span><b id="sDue" class="plus">${fmt(0)}</b></div>
         <label>${t('note')}<input name="note" autocomplete="off"></label>
         <label class="check"><input type="checkbox" name="print" ${S.app.local.printer.autoPrint ? 'checked' : ''}> ${t('print_receipt')}</label>
@@ -879,17 +888,20 @@
         let paidTouched = false;
         const items = () => $$('#rows .it', f).map((r) => ({ name: r.querySelector('.nm').value.trim(), qty: M.toQty(r.querySelector('.qt').value), price: M.toPaisa(r.querySelector('.pr').value), el: r }));
         const recalc = () => {
-          let total = 0;
+          let gross = 0;
           for (const it of items()) {
             const ok = it.name && !Number.isNaN(it.qty) && !Number.isNaN(it.price);
             const lt = ok ? M.lineTotal(it.qty, it.price) : 0;
             it.el.querySelector('.lt').textContent = ok ? fmt(lt, false) : '—';
-            total += lt;
+            gross += lt;
           }
-          if (!paidTouched) f.paid.value = total ? M.toInputString(total) : '';
+          const disc = Math.min(gross, M.toPaisa(f.discount.value) || 0);
+          const net = Math.max(0, gross - disc);
+          if (!paidTouched) f.paid.value = net ? M.toInputString(net) : '';
           const paid = M.toPaisa(f.paid.value) || 0;
-          $('#sTotal').textContent = fmt(total);
-          $('#sDue').textContent = fmt(Math.max(0, total - paid));
+          $('#sGross').textContent = fmt(gross);
+          $('#sTotal').textContent = fmt(net);
+          $('#sDue').textContent = fmt(Math.max(0, net - paid));
         };
         const wire = (r) => {
           const nm = r.querySelector('.nm'), pr = r.querySelector('.pr');
@@ -902,6 +914,12 @@
         $('#addRow').onclick = () => { $('#rows').insertAdjacentHTML('beforeend', row()); const r = $('#rows').lastElementChild; wire(r); r.querySelector('.nm').focus(); };
         $('#pFull').onclick = () => { paidTouched = false; recalc(); };
         $('#pNone').onclick = () => { paidTouched = true; f.paid.value = '0'; recalc(); };
+        if (preset) {
+          if (preset.discount) f.discount.value = M.toInputString(preset.discount);
+          if (preset.method) f.method.value = preset.method;
+          if (preset.note) f.note.value = preset.note;
+          if (preset.paid != null) { paidTouched = true; f.paid.value = M.toInputString(preset.paid); }
+        }
         recalc();
         const firstEmpty = $$('#rows .nm', f).find((x) => !x.value) || $$('#rows .qt', f)[0];
         setTimeout(() => { if (!f.contains(document.activeElement)) firstEmpty.focus(); }, 40); // never steal focus from a field the user already started typing in
@@ -910,10 +928,13 @@
         const its = $$('#rows .it', f).map((r) => ({ name: r.querySelector('.nm').value.trim(), qty: M.toQty(r.querySelector('.qt').value), price: M.toPaisa(r.querySelector('.pr').value) })).filter((i) => i.name);
         if (!its.length) fail(t('need_item'));
         if (its.some((i) => Number.isNaN(i.qty) || Number.isNaN(i.price) || i.price < 0)) fail(t('bad_number'));
-        const total = M.sumItems(its);
+        const gross = M.sumItems(its);
+        const discount = f.discount.value.trim() === '' ? 0 : M.toPaisa(f.discount.value);
+        if (Number.isNaN(discount) || discount < 0) fail(t('bad_number'));
+        const net = Math.max(0, gross - Math.min(gross, discount));
         const paid = f.paid.value.trim() === '' ? 0 : M.toPaisa(f.paid.value);
-        if (Number.isNaN(paid) || paid < 0 || paid > total) fail(t('bad_number'));
-        const r = await call('svc.createSale', { customerId: c.id, items: its, paid, note: f.note.value, method: f.method.value }, { quiet: true });
+        if (Number.isNaN(paid) || paid < 0 || paid > net) fail(t('bad_number'));
+        const r = await call('svc.createSale', { customerId: c.id, items: its, paid, discount, note: f.note.value, method: f.method.value }, { quiet: true });
         toast(r.due > 0 ? t('sale_saved_due', { due: fmt(r.due) }) : t('sale_saved'));
         if (f.print.checked) printEntry(r.id);
       },
@@ -949,6 +970,53 @@
         if (!f.note.value.trim()) fail(t('reason_needed'));
         await call('svc.adjustDue', { customerId: c.id, amount: amt, note: f.note.value }, { quiet: true });
         toast(t('saved'));
+      },
+    });
+  }
+
+  function returnDialog(c, due) {
+    openDialog({
+      html: `<h2>${t('return_title', { name: esc(c.name) })}</h2>
+        <div class="sumrow"><span>${t('current_due')}</span><b class="${due > 0 ? 'plus' : 'minus'}">${fmt(due)}</b></div>
+        <div class="grid2"><label>${t('return_amount')}<input name="amount" inputmode="decimal" autofocus></label>
+        <label>${t('return_cash')}<input name="refunded" inputmode="decimal" placeholder="0"></label></div>
+        <small class="muted">${t('return_hint')}</small>
+        <label>${t('note')}<input name="note" autocomplete="off"></label>${foot(t('save'))}`,
+      async onSubmit(f) {
+        const amount = M.toPaisa(f.amount.value);
+        if (!(amount > 0)) fail(t('amount_needed'));
+        const refunded = f.refunded.value.trim() === '' ? 0 : M.toPaisa(f.refunded.value);
+        if (Number.isNaN(refunded) || refunded < 0 || refunded > amount) fail(t('bad_number'));
+        await call('svc.createReturn', { customerId: c.id, amount, refunded, note: f.note.value }, { quiet: true });
+        toast(t('saved'));
+      },
+    });
+  }
+  async function editSale(entryId) {
+    let data;
+    try { data = await fl.call('svc.getEntry', { id: entryId }); } catch (e) { toast(e.message, 'bad'); return; }
+    const e = data.entry;
+    if (!confirm(t('edit_sale_confirm'))) return;
+    const cust = S.detail && S.detail.customer;
+    if (!cust) return;
+    await call('svc.voidEntry', { entryId, reason: t('edit_sale') }, { quiet: true });
+    const prefill = (e.items || []).map((i) => ({ name: i.name, qty: i.qty, price: i.price }));
+    saleDialog(cust, prefill, { discount: e.discount || 0, paid: e.paid || 0, method: e.method, note: e.note });
+  }
+
+  function expenseDialog() {
+    openDialog({
+      html: `<h2>${t('expense_title')}</h2>
+        <div class="grid2"><label>${t('exp_amount')}<input name="amount" inputmode="decimal" autofocus></label>
+        <label>${t('exp_category')}<input name="category" list="expCats" autocomplete="off" placeholder="${t('exp_cat_ph')}"></label></div>
+        <datalist id="expCats">${['Transport', 'Rent', 'Electricity', 'Tea/Snacks', 'Salary', 'Supplies', 'Other'].map((x) => `<option value="${x}">`).join('')}</datalist>
+        <label>${t('exp_note')}<input name="note" autocomplete="off"></label>${foot(t('save'))}`,
+      async onSubmit(f) {
+        const amount = M.toPaisa(f.amount.value);
+        if (!(amount > 0)) fail(t('amount_needed'));
+        await call('svc.addExpense', { amount, category: f.category.value, note: f.note.value }, { quiet: true });
+        toast(t('expense_added'));
+        renderReports();
       },
     });
   }
@@ -1063,7 +1131,7 @@
     const presets = ['today', 'yesterday', '7d', 'month', 'last_month', 'custom'];
     el.innerHTML = `<div class="rep-tools">${presets.map((p) => `<button data-p="${p}" class="${S.rep.preset === p ? 'on' : ''}">${t('rep_' + p)}</button>`).join('')}
         ${S.rep.preset === 'custom' ? `<input type="date" id="rFrom" value="${toDateInput(from)}"> – <input type="date" id="rTo" value="${toDateInput(to - DAY)}">` : ''}
-        <span style="flex:1"></span><button id="rCsv">${t('rep_export')}</button><button id="rPrint">${t('rep_print')}</button></div>
+        <span style="flex:1"></span>${can('payment.create') ? `<button id="addExp" class="primary">+ ${t('add_expense')}</button>` : ''}<button id="rCsv">${t('rep_export')}</button><button id="rPrint">${t('rep_print')}</button></div>
       <div class="cards">
         <div class="stat"><b>${fmt(T.billed)}</b><span>${t('rep_billed')} (${fmtNum(T.sales)})</span></div>
         <div class="stat good"><b>${fmt(T.collected)}</b><span>${t('rep_collected')}</span></div>
@@ -1081,7 +1149,20 @@
           <div class="scroll"><table><tbody>${rep.debtors.map((d) => `<tr data-open="${esc(d.id)}" style="cursor:pointer"><td>${esc(d.name)}<br><small class="muted">${esc(d.phone || '')}</small></td><td><small class="muted">${t('last_seen', { ago: ago(d.lastVisit) })}</small></td><td class="num plus">${fmt(d.due)}</td></tr>`).join('')}</tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('rep_staff')}</h3></div><div class="scroll"><table><thead><tr><th>${t('col_staff')}</th><th class="num">#</th><th class="num">${t('rep_billed')}</th><th class="num">${t('rep_collected')}</th></tr></thead>
           <tbody>${rep.staff.map((s) => `<tr><td>${esc(s.name)}</td><td class="num">${fmtNum(s.sales)}</td><td class="num">${fmt(s.billed, false)}</td><td class="num">${fmt(s.collected, false)}</td></tr>`).join('')}</tbody></table></div></section>
+        <section class="panel"><div class="panel-h"><h3>${t('cash_book')}</h3></div><div class="scroll"><table><tbody>
+          <tr><td>${t('rep_from_sales')}</td><td class="num">${fmt(rep.cash.fromSales, false)}</td></tr>
+          <tr><td>${t('rep_from_dues')}</td><td class="num">${fmt(rep.cash.fromDues, false)}</td></tr>
+          <tr><td><b>${t('rep_cash_in')}</b></td><td class="num"><b>${fmt(rep.cash.in, false)}</b></td></tr>
+          <tr><td>${t('rep_refunds')}</td><td class="num minus">− ${fmt(rep.cash.refunds, false)}</td></tr>
+          <tr><td>${t('rep_expenses')}</td><td class="num minus">− ${fmt(rep.cash.expenses, false)}</td></tr>
+          <tr><td><b>${t('rep_cash_net')}</b></td><td class="num"><b>${fmt(rep.cash.net, false)}</b></td></tr>
+          ${T.discounts ? `<tr><td class="muted">${t('rep_discounts')}</td><td class="num muted">${fmt(T.discounts, false)}</td></tr>` : ''}
+          ${T.returns ? `<tr><td class="muted">${t('rep_returns')}</td><td class="num muted">${fmt(T.returns, false)}</td></tr>` : ''}
+        </tbody></table></div></section>
+        <section class="panel"><div class="panel-h"><h3>${t('rep_expenses')}</h3></div><div class="scroll">${rep.expenses.length ? `<table><tbody>${rep.expenses.map((x) => `<tr><td>${esc(x.category || '—')}<br><small class="muted">${esc([x.note, x.staff].filter(Boolean).join(' · '))}</small></td><td><small class="muted">${fmtDate(x.at)}</small></td><td class="num">${fmt(x.amount, false)}</td>${can('entry.void') ? `<td><button class="x" data-delexp="${esc(x.id)}" title="${t('cancel_entry')}">✕</button></td>` : ''}</tr>`).join('')}</tbody></table>` : `<div class="empty"><span class="ico">🧾</span>${t('no_expenses')}</div>`}</div></section>
       </div>`;
+    const ae = $('#addExp'); if (ae) ae.onclick = expenseDialog;
+    $$('[data-delexp]', el).forEach((b) => (b.onclick = async () => { if (confirm(t('exp_delete_confirm'))) { await call('svc.deleteExpense', { id: b.dataset.delexp }); renderReports(); } }));
     $$('[data-p]', el).forEach((b) => (b.onclick = () => { S.rep.preset = b.dataset.p; renderReports(); }));
     const rf = $('#rFrom'), rt = $('#rTo');
     if (rf) { const upd = () => { const a = new Date(rf.value + 'T00:00:00').getTime(), b = new Date(rt.value + 'T00:00:00').getTime() + DAY; if (b > a) { S.rep.from = a; S.rep.to = b; renderReports(); } }; rf.onchange = upd; rt.onchange = upd; }

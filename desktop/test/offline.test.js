@@ -159,3 +159,55 @@ test('data-protection: old face data is auto-erased, ledger kept; off = keep', (
   assert.equal(be.svc.purgeExpiredFaces(now).purged, 0);
   assert.equal(be.svc.getCustomer({ id: oldId2 }).customer.faces, 1, 'kept when retention is off');
 });
+
+test('billing core: discount, returns/refunds, expenses, daily cash close', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const id = be.svc.createCustomer({ name: 'Karim' }).id;
+
+  // sale with discount: 2 x 5000 = 10000, less 1000 discount => 9000; paid 4000 => due 5000
+  const sale = be.svc.createSale({ customerId: id, items: [{ name: 'Rice', qty: 2, price: 5000 }], paid: 4000, discount: 1000 });
+  assert.equal(sale.total, 9000);
+  assert.equal(be.svc.getCustomer({ id }).due, 5000);
+  // tampered discount (bigger than bill) is clamped, not crash
+  const s2 = be.svc.createSale({ customerId: id, items: [{ name: 'Oil', qty: 1, price: 2000 }], paid: 0, discount: 999999 });
+  assert.equal(s2.total, 0); // discount clamped to the bill, not crashing
+  assert.equal(be.svc.getCustomer({ id }).due, 5000);
+
+  // return goods worth 2000, no cash back => due 3000
+  be.svc.createReturn({ customerId: id, amount: 2000, refunded: 0, note: 'damaged' });
+  assert.equal(be.svc.getCustomer({ id }).due, 3000);
+  // return worth 1000 with full cash refund => due unchanged, 1000 cash out
+  be.svc.createReturn({ customerId: id, amount: 1000, refunded: 1000 });
+  assert.equal(be.svc.getCustomer({ id }).due, 3000);
+  be.svc.createPayment({ customerId: id, amount: 1000 });
+  assert.equal(be.svc.getCustomer({ id }).due, 2000);
+
+  // expenses
+  const ex = be.svc.addExpense({ amount: 500, category: 'Transport', note: 'van fare' });
+  be.svc.addExpense({ amount: 300, category: 'Tea' });
+  assert.equal(be.svc.listExpenses({ from: 0, to: Date.now() + 1 }).length, 2);
+  be.svc.deleteExpense({ id: ex.id });
+  assert.equal(be.svc.listExpenses({ from: 0, to: Date.now() + 1 }).length, 1);
+
+  const rep = be.svc.report({ from: Date.now() - 3600e3, to: Date.now() + 1000 });
+  assert.equal(rep.totals.discounts, 3000); // 1000 + 2000 (clamped)
+  assert.equal(rep.totals.returns, 3000);
+  assert.equal(rep.totals.refunds, 1000);
+  // cash in = sale1 paid 4000 + sale2 paid 0 + payment 1000 = 5000
+  assert.equal(rep.cash.in, 5000);
+  // cash out = refunds 1000 + expenses 300 (one deleted) = 1300
+  assert.equal(rep.cash.expenses, 300);
+  assert.equal(rep.cash.out, 1300);
+  assert.equal(rep.cash.net, 3700);
+
+  // cashier can add an expense but cannot delete or make a return
+  be.svc.saveStaff({ name: 'Rina', role: 'cashier', pin: '5555' });
+  const rina = be.svc.staffForLogin().find((s) => s.name === 'Rina');
+  be.svc.logout(); be.svc.login({ staffId: rina.id, pin: '5555' });
+  be.svc.addExpense({ amount: 100, category: 'Misc' });
+  assert.throws(() => be.svc.createReturn({ customerId: id, amount: 100 }), /allowed/);
+  assert.throws(() => be.svc.deleteExpense({ id: 'x' }), /allowed/);
+});
