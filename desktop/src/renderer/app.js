@@ -22,7 +22,7 @@
     tab: 'counter', current: null, live: false, flash: false, detail: null,
     q: '', onlyDue: false, sort: 'due', unknown: null, faceCounts: {}, settingsTab: 'about',
     rep: { preset: 'today', from: null, to: null, data: null }, lastVisitCall: new Map(),
-    visionState: 'loading', update: null, screen: '', revealDetail: false,
+    visionState: 'loading', update: null, screen: '', revealDetail: false, hideGettingStarted: false,
   };
   let vision = null;
 
@@ -285,7 +285,8 @@
     tabs.push(['settings', 'nav_settings']);
     $('#nav').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${t(l)}</button>`).join('');
     $$('#nav [data-tab]').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
-    $('#userBox').innerHTML = (WEB ? '<button id="installTop" class="hidden">⬇ ' + t('install_app') + '</button>' : '') + `<span>${esc(a.me.name)} · <small>${t('role_' + a.me.role)}</small></span><button id="lockBtn">${t('lock')}</button><button id="logoutBtn">${t('logout')}</button>`;
+    $('#userBox').innerHTML = `<button class="helpbtn" id="helpBtn" title="${t('help')}">?</button>` + (WEB ? '<button id="installTop" class="hidden">⬇ ' + t('install_app') + '</button>' : '') + `<span>${esc(a.me.name)} · <small>${t('role_' + a.me.role)}</small></span><button id="lockBtn">${t('lock')}</button><button id="logoutBtn">${t('logout')}</button>`;
+    $('#helpBtn').onclick = openHelp;
     $('#lockBtn').onclick = () => fl.call('auth.lock').then(refreshState);
     $('#logoutBtn').onclick = () => fl.call('auth.logout').then(refreshState);
     const it = $('#installTop');
@@ -372,6 +373,21 @@
     idleTimer = setInterval(() => { if (!S.app.locked && Date.now() - lastActivity > min * 60000 && !$('#dlg').open) fl.call('auth.lock').then(refreshState); }, 15000);
   }
   ['mousemove', 'keydown', 'mousedown', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => { lastActivity = Date.now(); }, { passive: true }));
+
+  // keyboard shortcuts for a mouse+keyboard counter (ignored while typing or in a dialog)
+  document.addEventListener('keydown', (e) => {
+    if (S.screen !== 'main' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const el = document.activeElement;
+    const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    if (($('#dlg') && $('#dlg').open) || typing || S.app.locked) return;
+    if (e.key === '?') { e.preventDefault(); openHelp(); return; }
+    if (e.key === '/' && S.tab === 'customers') { const q = $('#q'); if (q) { e.preventDefault(); q.focus(); } return; }
+    if (!S.current || (S.tab !== 'counter' && S.tab !== 'customers')) return;
+    const act = { s: 'sale', p: 'pay', r: 'sms', e: 'edit', f: 'face' }[e.key.toLowerCase()];
+    if (!act) return;
+    const btn = document.querySelector(`${S.tab === 'counter' ? '#detail-counter' : '#detail-customers'} [data-act=${act}]`);
+    if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  });
 
   async function refreshBackup() {
     if (!OFFLINE) return;
@@ -541,7 +557,7 @@
     const start = new Date(); start.setHours(0, 0, 0, 0);
     const list = S.customers.filter((c) => c.last_visit && c.last_visit >= start.getTime()).sort((a, b) => b.last_visit - a.last_visit).slice(0, 100);
     el.innerHTML = list.length ? list.map((c) => `<div class="arr" data-open="${esc(c.id)}"><small class="muted" style="width:64px">${fmtTime(c.last_visit)}</small>${avatar(c)}<span class="n">${esc(c.name)}</span>
-      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') : `<div class="empty">${t('arrivals_empty')}</div>`;
+      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') : `<div class="empty"><span class="ico">🚶</span>${t('arrivals_empty')}</div>`;
   }
 
   async function showCustomer(id, live, flash) {
@@ -557,11 +573,40 @@
   function renderDetail() {
     for (const el of [$('#detail-counter'), $('#detail-customers')]) if (el) el.innerHTML = detailHtml();
   }
+  function counterIdleHtml() {
+    const hasShop = !!(S.settings && S.settings.shop && S.settings.shop.name);
+    const hasCam = (S.app.local.cameras || []).some((c) => c.enabled);
+    const hasCust = S.customers.length > 0;
+    if (!S.hideGettingStarted && (!hasShop || !hasCam || !hasCust)) {
+      const step = (done, n, title, sub, goto) => `<div class="gs-step ${done ? 'done' : ''}"><div class="gs-num">${done ? '✓' : n}</div>
+        <div class="b"><b>${title}</b><small>${sub}</small></div>${done ? `<span class="chip clear">${t('gs_done_lbl')}</span>` : goto ? `<button data-goto="${goto}">${t('gs_open')}</button>` : ''}</div>`;
+      return `<div class="gs"><div style="text-align:center"><span class="ico">👋</span><h2>${t('gs_title')}</h2><p class="sub">${t('gs_sub')}</p></div>
+        ${step(hasShop, 1, t('gs_shop'), t('gs_shop_s'), can('settings.manage') ? 'shop' : '')}
+        ${step(hasCam, 2, t('gs_camera'), t('gs_camera_s'), can('cameras.manage') ? 'cameras' : '')}
+        ${step(hasCust, 3, t('gs_first'), t('gs_first_s'), '')}
+        <div class="gs-hide"><button data-gs-dismiss>${t('gs_hide')}</button></div></div>`;
+    }
+    return `<div class="empty"><span class="ico">👋</span><b>${t('waiting')}</b><br>${t('waiting_hint')}</div>`;
+  }
+  function openHelp() {
+    const sec = (h, b) => `<h3>${t(h)}</h3><p>${t(b)}</p>`;
+    openDialog({
+      wide: true,
+      html: `<h2>${t('help_title')}</h2><div class="help">
+        ${sec('help_counter_h', 'help_counter_b')}
+        ${sec('help_register_h', 'help_register_b')}
+        ${sec('help_money_h', 'help_money_b')}
+        ${sec('help_reminder_h', 'help_reminder_b')}
+        ${sec('help_backup_h', 'help_backup_b')}
+        ${window.fl.platform !== 'web' || window.innerWidth > 820 ? sec('help_keys_h', 'help_keys_b') : ''}
+      </div><div class="dlg-foot"><button type="button" class="primary" data-close>${t('got_it')}</button></div>`,
+    });
+  }
   function detailHtml() {
     const d = S.detail;
     if (!d || !S.current) {
-      return S.tab === 'customers' ? `<div class="empty" style="padding:60px 20px">${t('select_customer')}</div>`
-        : `<div class="empty" style="padding:60px 20px"><b style="color:var(--ink);font-size:16px">${t('waiting')}</b><br>${t('waiting_hint')}</div>`;
+      if (S.tab === 'customers') return `<div class="empty"><span class="ico">👤</span>${t('select_customer')}</div>`;
+      return counterIdleHtml();
     }
     const c = { ...d.customer, has_photo: d.customer.photo ? 1 : 0 };
     S.photos.set(c.id, { photo: d.customer.photo || '', v: c.updated_at });
@@ -599,11 +644,11 @@
       </div>
       <div class="due-box ${due > 0 ? 'owes' : 'clear'} ${S.flash ? 'flash' : ''}" ${amountsHidden() ? `data-act="revealDue" title="${t('tap_to_show')}" style="cursor:pointer"` : ''}><span>${due > 0 ? t('amount_due') : due < 0 ? t('advance') : t('no_dues')}</span><strong>${fmtDue(Math.abs(due), S.revealDetail)}</strong></div>
       <div class="actions">
-        ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}</button>` : ''}
-        ${can('payment.create') ? `<button class="big" data-act="pay">${t('receive_payment')}</button>` : ''}
-        ${can('sms.send') && due > 0 ? `<button data-act="sms" ${ro && !OFFLINE ? 'disabled' : ''}>${OFFLINE ? t('due_reminder') : t('sms_reminder')}</button>` : ''}
-        ${can('customer.face') ? `<button data-act="face" ${ro ? 'disabled' : ''}>${t('add_face')}</button>` : ''}
-        ${can('customer.edit') ? `<button data-act="edit">${t('edit')}</button>` : ''}
+        ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}<kbd>S</kbd></button>` : ''}
+        ${can('payment.create') ? `<button class="big" data-act="pay">${t('receive_payment')}<kbd>P</kbd></button>` : ''}
+        ${can('sms.send') && due > 0 ? `<button data-act="sms" ${ro && !OFFLINE ? 'disabled' : ''}>${OFFLINE ? t('due_reminder') : t('sms_reminder')}<kbd>R</kbd></button>` : ''}
+        ${can('customer.face') ? `<button data-act="face" ${ro ? 'disabled' : ''}>${t('add_face')}<kbd>F</kbd></button>` : ''}
+        ${can('customer.edit') ? `<button data-act="edit">${t('edit')}<kbd>E</kbd></button>` : ''}
         <div class="menu"><button data-act="menu">${t('more')} ▾</button><div class="menu-list">${more}</div></div>
       </div>
       <div class="sec"><h4>${t('usually_buys')}</h4>${d.topItems.length ? `<div class="chips">${d.topItems.map((i) => `<button data-act="again" data-name="${esc(i.name)}" data-price="${i.price}">${esc(i.name)} · ${esc(fmtNum(i.qty))}</button>`).join('')}</div>` : `<small class="muted">${t('no_purchases')}</small>`}</div>
@@ -614,6 +659,9 @@
 
   // one listener for all customer actions
   document.addEventListener('click', (e) => {
+    const goto = e.target.closest('[data-goto]');
+    if (goto) { S.settingsTab = goto.dataset.goto; setTab('settings'); return; }
+    if (e.target.closest('[data-gs-dismiss]')) { S.hideGettingStarted = true; renderDetail(); return; }
     const open = e.target.closest('[data-open]');
     if (open) { if (S.tab === 'reports') setTab('customers'); showCustomer(open.dataset.open, false, false); return; }
     const menuOpen = $('.menu.open');
@@ -670,7 +718,7 @@
     el.innerHTML = shown.length ? shown.map((c) => `<div class="row ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}">${avatar(c)}
       <div class="n"><div><b>${esc(c.name)}</b></div><div class="muted"><small>${esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
       <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
-      : `<div class="empty">${all.length ? t('no_matches') : t('no_customers')}</div>`;
+      : `<div class="empty"><span class="ico">${all.length ? '🔍' : '👤'}</span>${all.length ? t('no_matches') : t('no_customers')}</div>`;
   }
 
   // ---------- dialogs ----------
