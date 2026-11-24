@@ -146,6 +146,8 @@
     device_protection: 'Device protection', vault_hint: 'Encrypt all data on this computer with a passcode. Needed each time FaceLedger opens.', vault_on: 'This device is protected', vault_off: 'Turn off protection', vault_off_hint: 'Data will be stored unencrypted again. Enter your passcode or recovery code to confirm.', vault_off_done: 'Protection turned off', vault_change: 'Change passcode', vault_turn_on: 'Turn on protection', vault_set_hint: 'You will need this passcode every time you open FaceLedger. We will also give you a recovery code in case you forget it.', vault_unsupported: 'This browser cannot encrypt data on this device.', owner_only: 'Only the owner can change this.',
     set_passcode: 'Passcode', confirm_passcode: 'Confirm passcode', new_passcode: 'New passcode', current_passcode: 'Current passcode', unlock_secret: 'Passcode or recovery code', passcode_short: 'Use at least 4 characters', passcodes_differ: 'The passcodes do not match',
     recovery_code: 'Recovery code', recovery_code_hint: 'Write this down and keep it safe. It is the only way back in if you forget your passcode. It will not be shown again.', recovery_saved: 'I have written down my recovery code', recovery_confirm: 'Please confirm you saved the recovery code', copied: 'Copied', done: 'Done',
+    theme: 'Theme', theme_light: 'Light', theme_dark: 'Dark', theme_auto: 'Match device', in_words: 'In words',
+    hold: 'Hold', bill_held: 'Bill held', held: 'Held', held_bills: 'Held bills', no_held: 'No held bills', resume: 'Resume', discard: 'Discard',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -287,6 +289,8 @@
     device_protection: 'ডিভাইস সুরক্ষা', vault_hint: 'এই কম্পিউটারের সব তথ্য একটি পাসকোড দিয়ে এনক্রিপ্ট করুন। প্রতিবার খোলার সময় লাগবে।', vault_on: 'এই ডিভাইস সুরক্ষিত', vault_off: 'সুরক্ষা বন্ধ করুন', vault_off_hint: 'তথ্য আবার এনক্রিপশন ছাড়া থাকবে। নিশ্চিত করতে পাসকোড বা রিকভারি কোড দিন।', vault_off_done: 'সুরক্ষা বন্ধ হয়েছে', vault_change: 'পাসকোড পরিবর্তন', vault_turn_on: 'সুরক্ষা চালু করুন', vault_set_hint: 'প্রতিবার FaceLedger খোলার সময় এই পাসকোড লাগবে। ভুলে গেলে ফিরে পেতে একটি রিকভারি কোডও দেওয়া হবে।', vault_unsupported: 'এই ব্রাউজার এই ডিভাইসে তথ্য এনক্রিপ্ট করতে পারে না।', owner_only: 'শুধু মালিক পরিবর্তন করতে পারেন।',
     set_passcode: 'পাসকোড', confirm_passcode: 'পাসকোড নিশ্চিত করুন', new_passcode: 'নতুন পাসকোড', current_passcode: 'বর্তমান পাসকোড', unlock_secret: 'পাসকোড বা রিকভারি কোড', passcode_short: 'কমপক্ষে ৪ অক্ষর দিন', passcodes_differ: 'পাসকোড মিলছে না',
     recovery_code: 'রিকভারি কোড', recovery_code_hint: 'এটি লিখে নিরাপদে রাখুন। পাসকোড ভুলে গেলে এটিই ফিরে আসার একমাত্র উপায়। আর দেখানো হবে না।', recovery_saved: 'আমি রিকভারি কোড লিখে রেখেছি', recovery_confirm: 'রিকভারি কোড সংরক্ষণ নিশ্চিত করুন', copied: 'কপি হয়েছে', done: 'সম্পন্ন',
+    theme: 'থিম', theme_light: 'লাইট', theme_dark: 'ডার্ক', theme_auto: 'ডিভাইস অনুযায়ী', in_words: 'কথায়',
+    hold: 'হোল্ড', bill_held: 'বিল হোল্ড হয়েছে', held: 'হোল্ড', held_bills: 'হোল্ড করা বিল', no_held: 'কোনো হোল্ড বিল নেই', resume: 'চালিয়ে যান', discard: 'বাতিল',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

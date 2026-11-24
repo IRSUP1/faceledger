@@ -278,6 +278,34 @@ const dueText = async (p, scope) => (await p.textContent(`${scope} .due-box stro
   ok('footfall panel shown');
   await p.screenshot({ path: path.join(OUT, 'b06-analytics.png') });
 
+  // --- Batch 8: dark mode + park/hold a bill ---
+  await p.click('#nav [data-tab=settings]');
+  await p.click('[data-st=about]');
+  await p.waitForSelector('#themeSel');
+  await p.selectOption('#themeSel', 'dark');
+  await p.waitForFunction(() => document.documentElement.dataset.theme === 'dark', null, { timeout: 4000 });
+  ok('dark mode applied');
+  await p.selectOption('#themeSel', 'light');
+  await p.waitForFunction(() => document.documentElement.dataset.theme === 'light', null, { timeout: 4000 });
+
+  // hold a bill, then resume it
+  await p.click('#nav [data-tab=customers]');
+  await p.click('#custList .row:has-text("Karim")');
+  await p.click('#detail-customers [data-act=sale]');
+  await p.fill('#rows .it:nth-child(1) .nm', 'Parked Item');
+  await p.fill('#rows .it:nth-child(1) .qt', '2');
+  await p.fill('#rows .it:nth-child(1) .pr', '45');
+  await p.click('dialog #holdBill');
+  await p.waitForFunction(() => !document.querySelector('#dlg[open]'), null, { timeout: 4000 });
+  await p.waitForFunction(() => { const b = document.querySelector('#heldBtn'); return b && !b.classList.contains('hidden') && /1/.test(b.textContent); }, null, { timeout: 4000 });
+  ok('bill parked; held badge shows 1');
+  await p.click('#heldBtn');
+  await p.waitForSelector('dialog [data-resume]');
+  await p.click('dialog [data-resume]');
+  await p.waitForFunction(() => { const r = document.querySelector('#rows .it .nm'); return r && r.value === 'Parked Item'; }, null, { timeout: 4000 });
+  ok('held bill resumed into the sale dialog');
+  await p.click('dialog [data-close]');
+
   const bad = errs.filter((e) => !/WebGL|swiftshader|GPU|favicon/i.test(e));
   if (bad.length) { console.log('  ! errors:', bad.slice(0, 6)); process.exit(1); }
   await b.close();

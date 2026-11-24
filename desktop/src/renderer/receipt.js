@@ -28,7 +28,7 @@
   }
 
   /** Receipt for one sale or payment. */
-  function receipt({ data, shop, paper, t, fmt, fmtDate, fmtNum }) {
+  function receipt({ data, shop, paper, t, fmt, fmtDate, fmtNum, toWords }) {
     const e = data.entry;
     const no = e.id.slice(0, 8).toUpperCase();
     let body = header(shop);
@@ -47,6 +47,7 @@
         <tr><td class="b">${esc(t('total'))}</td><td class="num big">${esc(fmt(e.total))}</td></tr>
         <tr><td>${esc(t('col_paid'))}</td><td class="num">${esc(fmt(e.paid))}</td></tr>
         <tr><td>${esc(t('added_to_due'))}</td><td class="num">${esc(fmt(e.total - e.paid))}</td></tr></table>`;
+      if (toWords) body += `<div class="words"><small><i>${esc(t('in_words'))}: ${esc(toWords(e.total))}</i></small></div>`;
     } else if (e.type === 'payment') {
       body += `<table><tr><td class="b">${esc(t('tx_payment'))}</td><td class="num big">${esc(fmt(e.amount))}</td></tr></table>`;
     }

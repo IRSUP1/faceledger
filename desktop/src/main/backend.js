@@ -17,6 +17,7 @@ const DEFAULT_LOCAL = {
   printer: { deviceName: '', silent: false, paper: '80mm', autoPrint: false },
   bridgeHost: { enabled: false }, // desktop only: share this PC's CCTV cameras with phones/tablets
   hideAmounts: false, // device-only: don't show due amounts on screen, so onlookers can't read them
+  theme: 'light', // 'light' | 'dark' | 'auto' (follow the OS)
 };
 
 const QUIET_CODES = ['bad_pin', 'invalid', 'locked', 'consent', 'licence', 'forbidden', 'opt_out', 'not_logged_in', 'offline', 'bad_credentials', 'device_limit'];

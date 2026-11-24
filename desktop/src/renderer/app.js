@@ -59,7 +59,13 @@
     const ph = c && getPhoto(c);
     return ph ? `<img class="${cls}" src="${esc(ph)}" alt="">` : `<span class="${cls}">${esc(initials(c && c.name))}</span>`;
   };
-  async function refreshState() { S.app = await fl.call('app.state'); I18N.setLang(S.app.local.lang); route(); }
+  async function refreshState() { S.app = await fl.call('app.state'); I18N.setLang(S.app.local.lang); applyTheme(); route(); }
+  function applyTheme() {
+    const pref = (S.app && S.app.local && S.app.local.theme) || 'light';
+    const dark = pref === 'dark' || (pref === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  }
+  if (window.matchMedia) { try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme()); } catch (e) {} }
 
   // photos are fetched lazily and cached by customer version
   const photoQueue = new Set();
@@ -466,7 +472,7 @@
       if (S.tab === 'reports' && ['entries', 'expenses', 'customers'].some((x) => tb.has(x))) renderReports();
     }, 250);
   });
-  fl.on('state', (st) => { const prevLang = S.app && S.app.local.lang; S.app = st; I18N.setLang(st.local.lang); if (prevLang && prevLang !== st.local.lang && S.screen === 'main') { S.screen = ''; } route(); });
+  fl.on('state', (st) => { const prevLang = S.app && S.app.local.lang; S.app = st; I18N.setLang(st.local.lang); applyTheme(); if (prevLang && prevLang !== st.local.lang && S.screen === 'main') { S.screen = ''; } route(); });
   fl.on('sync-status', (s) => { if (S.app) { S.app.sync = s; renderSyncPill(); renderBanners(); } });
   fl.on('update', (u) => { S.update = u; renderBanners(); });
   fl.on('bridges', () => { if (S.tab === 'settings' && S.settingsTab === 'cameras' && !$('#dlg').open && !document.activeElement.closest('.cam-cfg')) renderSettings(); });
@@ -753,6 +759,7 @@
           <select id="sort"><option value="due">${t('sort_due')}</option><option value="name">${t('sort_name')}</option><option value="recent">${t('sort_recent')}</option></select>
           <label><input type="checkbox" id="onlyDue"> ${t('with_dues')}</label>
           <select id="tagFilter"><option value="">${t('all_tags')}</option><option value="vip" ${S.tagFilter === 'vip' ? 'selected' : ''}>${t('tag_vip')}</option><option value="bad-debt" ${S.tagFilter === 'bad-debt' ? 'selected' : ''}>${t('tag_bad')}</option></select>
+          <button id="heldBtn" class="${heldBills().length ? '' : 'hidden'}">${t('held')} (<span id="heldN">${heldBills().length}</span>)</button>
           ${can('customer.create') ? `<button id="addCust">${t('add_customer')}</button>` : ''}</div>
         <div class="summary" id="custSummary"></div>
         <div class="list" id="custList"></div>
@@ -762,6 +769,7 @@
     $('#sort').onchange = (e) => { S.sort = e.target.value; renderCustomerList(); };
     $('#onlyDue').onchange = (e) => { S.onlyDue = e.target.checked; renderCustomerList(); };
     $('#tagFilter').onchange = (e) => { S.tagFilter = e.target.value; renderCustomerList(); };
+    const hb = $('#heldBtn'); if (hb) hb.onclick = heldDialog;
     const ac = $('#addCust'); if (ac) ac.onclick = () => registerDialog(null, true);
   }
   function renderCustomerList() {
@@ -778,6 +786,34 @@
       <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
       <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
       : `<div class="empty"><span class="ico">${all.length ? '🔍' : '👤'}</span>${all.length ? t('no_matches') : t('no_customers')}</div>`;
+  }
+
+  function updateHeldBadge() {
+    const btn = $('#heldBtn'), n = $('#heldN');
+    const count = heldBills().length;
+    if (n) n.textContent = count;
+    if (btn) btn.classList.toggle('hidden', count === 0);
+  }
+  function heldDialog() {
+    const list = heldBills();
+    openDialog({
+      wide: true,
+      html: `<h2>${t('held_bills')}</h2>${!list.length ? `<div class="empty">${t('no_held')}</div>` : `<table class="ledger"><tbody>${list.map((h) => {
+        const gross = h.items.reduce((s, i) => s + Math.round(i.qty * i.price), 0);
+        return `<tr><td><b>${esc(h.customer.name)}</b><br><small class="muted">${h.items.map((i) => esc(i.name)).slice(0, 4).join(', ')} · ${ago(h.at)}</small></td><td class="num">${fmt(Math.max(0, gross - (h.discount || 0)), false)}</td>
+          <td class="rowact"><button data-resume="${esc(h.id)}" class="primary sm">${t('resume')}</button> <button data-drop="${esc(h.id)}" class="ghost sm">${t('discard')}</button></td></tr>`;
+      }).join('')}</tbody></table>`}
+      <div class="dlg-foot"><button type="button" data-close>${t('close')}</button></div>`,
+      onOpen(f) {
+        f.querySelectorAll('[data-resume]').forEach((b) => (b.onclick = () => {
+          const h = heldBills().find((x) => x.id === b.dataset.resume); if (!h) return;
+          setHeld(heldBills().filter((x) => x.id !== h.id));
+          closeDialog();
+          saleDialog(h.customer, h.items, { discount: h.discount, paid: h.paid, method: h.method, note: h.note });
+        }));
+        f.querySelectorAll('[data-drop]').forEach((b) => (b.onclick = () => { setHeld(heldBills().filter((x) => x.id !== b.dataset.drop)); if (!heldBills().length) closeDialog(); else heldDialog(); }));
+      },
+    });
   }
 
   // ---------- dialogs ----------
@@ -817,6 +853,12 @@
   dlg.addEventListener('close', () => { const c = dlgClose; dlgClose = null; if (c) c(); });
   const foot = (label = t('save')) => `<div class="err"></div><div class="dlg-foot"><button type="button" data-close>${t('cancel')}</button><button class="primary" type="submit">${label}</button></div>`;
   const fail = (msg) => { const e = new Error(msg); throw e; };
+
+  // Parked / held bills: a device-only scratch list (localStorage), so a cashier can set a cart
+  // aside to serve someone else and resume it later. Not synced — it is a transient counter aid.
+  const HELD_KEY = 'fl.held';
+  const heldBills = () => { try { return JSON.parse(localStorage.getItem(HELD_KEY) || '[]'); } catch (e) { return []; } };
+  const setHeld = (list) => { try { localStorage.setItem(HELD_KEY, JSON.stringify(list.slice(0, 50))); } catch (e) {} if (typeof updateHeldBadge === 'function') updateHeldBadge(); };
 
   const loadImage = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('load')); i.src = url; });
   // Let the user enroll a face from a still photo file; calls onResult({descriptor, photo}).
@@ -1025,9 +1067,18 @@
         <div id="creditWarn" style="color:var(--warn);font-size:13.5px"></div>
         <label>${t('note')}<input name="note" autocomplete="off"></label>
         <label class="check"><input type="checkbox" name="print" ${S.app.local.printer.autoPrint ? 'checked' : ''}> ${t('print_receipt')}</label>
-        ${foot(t('save'))}`,
+        <div class="err"></div><div class="dlg-foot"><button type="button" data-close>${t('cancel')}</button><div><button type="button" class="ghost" id="holdBill">${t('hold')}</button><button class="primary" type="submit">${t('save')}</button></div></div>`,
       onOpen(f) {
         let paidTouched = false;
+        $('#holdBill').onclick = () => {
+          const its = $$('#rows .it', f).map((r) => ({ name: r.querySelector('.nm').value.trim(), qty: M.toQty(r.querySelector('.qt').value), price: M.toPaisa(r.querySelector('.pr').value), productId: r.dataset.pid || undefined })).filter((i) => i.name && !Number.isNaN(i.qty) && !Number.isNaN(i.price));
+          if (!its.length) { toast(t('need_item'), 'bad'); return; }
+          const held = heldBills();
+          held.unshift({ id: 'h' + Date.now(), customer: { id: c.id, name: c.name, phone: c.phone, credit_limit: c.credit_limit }, items: its, discount: M.toPaisa(f.discount.value) || 0, paid: M.toPaisa(f.paid.value) || 0, method: f.method.value, note: f.note.value, at: Date.now() });
+          setHeld(held);
+          closeDialog();
+          toast(t('bill_held'));
+        };
         const items = () => $$('#rows .it', f).map((r) => ({ name: r.querySelector('.nm').value.trim(), qty: M.toQty(r.querySelector('.qt').value), price: M.toPaisa(r.querySelector('.pr').value), el: r }));
         const setUnit = (r) => { const p = catOf(r.querySelector('.nm').value); r.querySelector('.un').textContent = p && p.unit ? p.unit : ''; if (p) r.dataset.pid = p.id; };
         const recalc = () => {
@@ -1285,7 +1336,7 @@
     try {
       const data = await fl.call('svc.getEntry', { id });
       const paper = S.app.local.printer.paper || '80mm';
-      await printHtml(Receipts.receipt({ data, shop: S.settings.shop, paper, t, fmt, fmtDate, fmtNum }), paper);
+      await printHtml(Receipts.receipt({ data, shop: S.settings.shop, paper, t, fmt, fmtDate, fmtNum, toWords: M.toWords }), paper);
     } catch (e) { toast(e.message, 'bad'); }
   }
 
@@ -1431,14 +1482,18 @@
       const L = a.licence || {};
       body.innerHTML = `<h2>${t('set_about')}</h2>${keyBox('ab')}<br><div class="kv">
         <div>${t('key_valid_until')}</div><div><b>${L.validUntil ? fmtDate(L.validUntil, { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</b> ${L.daysLeft != null && L.state === 'active' ? '(' + t('lic_days', { n: L.daysLeft }) + ')' : ''}</div>
+        ${L.tierName ? `<div>${t('about_plan')}</div><div><b>${t('plan_' + L.tierName)}</b>${L.trial ? ' · ' + t('trial') : ''}</div>` : ''}
         ${a.seller ? `<div>${t('seller_contact')}</div><div>${esc(a.seller.name || '')} ${esc(a.seller.phone || '')}</div>` : ''}
         <div>${t('about_version', { v: '' })}</div><div>${esc(a.version)} · ${esc(vision && vision.backend || '')}</div></div>
         <br><div class="actions"><button class="primary" id="abKey">${t('renew_key')}</button></div><p class="muted"><small>${t('licence_moved')}</small></p>
-        <div class="form"><label>${t('lang')}<select id="langSel"><option value="bn">বাংলা</option><option value="en">English</option></select></label></div>`;
+        <div class="grid2"><label>${t('lang')}<select id="langSel"><option value="bn">বাংলা</option><option value="en">English</option></select></label>
+        <label>${t('theme')}<select id="themeSel"><option value="light">${t('theme_light')}</option><option value="dark">${t('theme_dark')}</option><option value="auto">${t('theme_auto')}</option></select></label></div>`;
       wireCopy('ab');
       $('#abKey').onclick = keyDialog;
       $('#langSel').value = a.local.lang;
       $('#langSel').onchange = async (e) => { await fl.call('local.set', { lang: e.target.value }); };
+      $('#themeSel').value = a.local.theme || 'light';
+      $('#themeSel').onchange = async (e) => { S.app.local = await fl.call('local.set', { theme: e.target.value }); applyTheme(); };
       return;
     }
     body.innerHTML = `<h2>${t('set_about')}</h2><div class="kv">
@@ -1450,9 +1505,12 @@
       ${a.smsUsage ? `<div>SMS</div><div>${t('sms_usage', { used: a.smsUsage.used, quota: a.smsUsage.quota })}</div>` : ''}
       <div>${t('about_version', { v: '' })}</div><div>${esc(a.version)} · ${esc(vision && vision.backend || '')}</div>
       </div><br><div class="actions"><button class="primary" id="syncNow">${t('sync_now')}</button>${WEB ? '<button id="installApp" class="hidden">' + t('install_app') + '</button>' : `<button id="openLogs">${t('open_logs')}</button>`}</div>
-      <br><div class="form"><label>${t('lang')}<select id="langSel"><option value="bn">বাংলা</option><option value="en">English</option></select></label></div>`;
+      <br><div class="grid2"><label>${t('lang')}<select id="langSel"><option value="bn">বাংলা</option><option value="en">English</option></select></label>
+      <label>${t('theme')}<select id="themeSel"><option value="light">${t('theme_light')}</option><option value="dark">${t('theme_dark')}</option><option value="auto">${t('theme_auto')}</option></select></label></div>`;
     $('#langSel').value = a.local.lang;
     $('#langSel').onchange = async (e) => { await fl.call('local.set', { lang: e.target.value }); };
+    $('#themeSel').value = a.local.theme || 'light';
+    $('#themeSel').onchange = async (e) => { S.app.local = await fl.call('local.set', { theme: e.target.value }); applyTheme(); };
     $('#syncNow').onclick = async () => { await call('sync.now'); S.app = await fl.call('app.state'); renderSettings(); };
     const ol = $('#openLogs'); if (ol) ol.onclick = () => fl.call('app.openLogs');
     const ia = $('#installApp');

@@ -438,3 +438,23 @@ td{border-bottom:1px solid var(--line2)}
   .mainarea{height:auto;flex:1;min-height:0}
   .crumbs{font-size:15px}
 }
+
+/* ---------- dark mode ---------- */
+[data-theme="dark"]{
+  --bg:#0e1319; --panel:#171e26; --ink:#e6eaee; --muted:#8a95a1; --line:#2a333d; --line2:#222a33; --soft:#1e2630;
+  --accent:#3b9bf2; --accent-2:#59acf6; --primary:#3b9bf2; --primary-2:#59acf6; --due-bg:#3a1f22; --ok-bg:#16301f; --warn-bg:#352a12;
+  color-scheme:dark;
+}
+[data-theme="dark"] button{background:var(--panel);color:var(--ink);border-color:var(--line)}
+[data-theme="dark"] button.primary{background:var(--accent);color:#06121f;border-color:var(--accent)}
+[data-theme="dark"] input,[data-theme="dark"] select,[data-theme="dark"] textarea{background:var(--soft);color:var(--ink);border-color:var(--line)}
+[data-theme="dark"] .card,[data-theme="dark"] dialog,[data-theme="dark"] .menu-list{background:var(--panel);color:var(--ink)}
+[data-theme="dark"] th{background:var(--panel)}
+[data-theme="dark"] .av,[data-theme="dark"] .staff-tiles .av{background:#2a333d;color:var(--muted)}
+[data-theme="dark"] .staff-tiles button.sel{background:#15303a;border-color:var(--accent)}
+[data-theme="dark"] .qsp{background:var(--soft);border-color:var(--line)}
+[data-theme="dark"] .qsp:hover{background:#15303a;border-color:var(--accent)}
+[data-theme="dark"] .high-due-alert{background:#b3261e}
+[data-theme="dark"] .chip.vip{background:#2c2440;color:#c6a9f0}
+[data-theme="dark"] .keybox{background:var(--soft);color:var(--ink)}
+[data-theme="dark"] .toast{background:#e6eaee;color:#0e1319}

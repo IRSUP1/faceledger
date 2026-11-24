@@ -93,5 +93,31 @@
     return String((paisa || 0) / 100);
   }
 
-  return { toPaisa, fromPaisa, isValidPaisa, toQty, lineTotal, sumItems, format, toInputString, bnToAsciiDigits, asciiToBnDigits, MAX_PAISA };
+  // Amount in words, Indian numbering (hundred / thousand / lakh / crore), for receipts.
+  const ONES = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  function twoWords(n) { return n < 20 ? ONES[n] : TENS[Math.floor(n / 10)] + (n % 10 ? ' ' + ONES[n % 10] : ''); }
+  function enWords(num) {
+    num = Math.floor(num);
+    if (num === 0) return 'Zero';
+    const parts = [];
+    const crore = Math.floor(num / 10000000); num %= 10000000;
+    const lakh = Math.floor(num / 100000); num %= 100000;
+    const thou = Math.floor(num / 1000); num %= 1000;
+    const hund = Math.floor(num / 100); num %= 100;
+    if (crore) parts.push(enWords(crore) + ' Crore');
+    if (lakh) parts.push(twoWords(lakh) + ' Lakh');
+    if (thou) parts.push(twoWords(thou) + ' Thousand');
+    if (hund) parts.push(ONES[hund] + ' Hundred');
+    if (num) parts.push(twoWords(num));
+    return parts.join(' ');
+  }
+  /** "One Hundred Eighty Taka only" (+ "and NN Poisha" when there are paisa). */
+  function toWords(paisa) {
+    const p = Math.max(0, Math.round(paisa));
+    const taka = Math.floor(p / 100), poisha = p % 100;
+    return enWords(taka) + ' Taka' + (poisha ? ' and ' + twoWords(poisha) + ' Poisha' : '') + ' only';
+  }
+
+  return { toPaisa, fromPaisa, isValidPaisa, toQty, lineTotal, sumItems, format, toInputString, toWords, bnToAsciiDigits, asciiToBnDigits, MAX_PAISA };
 });

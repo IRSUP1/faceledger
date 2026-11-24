@@ -472,3 +472,13 @@ test('feature tiers: key carries a plan, licence exposes it, basic hides premium
   assert.equal(st2.trial, true);
   assert.equal(st2.tierName, 'pro');
 });
+
+test('money.toWords: amount in words (Indian numbering)', () => {
+  const M = require('../src/shared/money');
+  assert.equal(M.toWords(18000), 'One Hundred Eighty Taka only');
+  assert.equal(M.toWords(100), 'One Taka only');
+  assert.equal(M.toWords(0), 'Zero Taka only');
+  assert.equal(M.toWords(12350), 'One Hundred Twenty Three Taka and Fifty Poisha only');
+  assert.equal(M.toWords(123456700), 'Twelve Lakh Thirty Four Thousand Five Hundred Sixty Seven Taka only');
+  assert.equal(M.toWords(10000000000), 'Ten Crore Taka only');
+});
