@@ -11,3 +11,5 @@ web/dist/
 web/test/out/
 bridge/dist/
 web/test/videos/
+offline/dist/
+offline/test/out/

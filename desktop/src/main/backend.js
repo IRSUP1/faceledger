@@ -30,7 +30,7 @@ const QUIET_CODES = ['bad_pin', 'invalid', 'locked', 'consent', 'licence', 'forb
  * @param {object} o.log
  * @param {object} [o.fetchImpl]
  */
-function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl, newId }) {
+function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl, newId, offline = false, licenceProvider = null, seller = null }) {
   const sess = new Session();
   if (!db.kvGet('device.localId')) db.kvSet('device.localId', newId());
   const deviceId = () => db.kvGet('device.id') || db.kvGet('device.localId');
@@ -43,6 +43,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
   });
 
   function licenceStatus() {
+    if (licenceProvider) return licenceProvider.status();
     if (db.kvGet('device.revoked')) return { state: 'readonly', reason: 'revoked' };
     const lic = db.kvGet('licence');
     if (!lic) return { state: 'none' };
@@ -64,7 +65,8 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
   function appState() {
     return {
       version: appVersion, platform,
-      activated: !!db.kvGet('device.token'),
+      activated: offline || !!db.kvGet('device.token'),
+      offline, seller,
       deviceId: deviceId(),
       shop: db.kvGet('shop'),
       licence: licenceStatus(),
@@ -79,7 +81,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
   }
   const pushState = () => emit('state', appState());
 
-  syncClient = new SyncClient({
+  if (!offline) syncClient = new SyncClient({
     db, serverUrl: config.serverUrl, publicKey: config.licencePublicKey, appVersion, log, fetchImpl,
     onStatus: (s) => emit('sync-status', s),
     onChanged: (tables) => { emit('data-changed', tables); if (tables.includes('staff')) pushState(); },
@@ -123,7 +125,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
       pushState();
       return cur;
     },
-    'sync.now': async () => { await syncClient.syncNow(); return syncClient.state; },
+    'sync.now': async () => { if (!syncClient) return null; await syncClient.syncNow(); return syncClient.state; },
     'sync.errors': () => db.all('SELECT * FROM sync_errors ORDER BY id DESC LIMIT 100'),
     // camera bridges (pairing + list go through the server)
     'bridge.pairCode': async () => { sess.require('cameras.manage'); return syncClient.request('/api/v1/bridge/pair-code', {}); },
@@ -136,6 +138,10 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     },
     'bridge.token': () => { sess.require('customer.view'); return { token: db.kvGet('device.token'), serverUrl: config.serverUrl }; },
   };
+  if (licenceProvider) {
+    handlers['licence.apply'] = ({ key }) => { const st = licenceProvider.apply(key); svc.audit('licence.apply', '', { until: st.validUntil }); pushState(); return st; };
+    handlers['licence.info'] = () => licenceProvider.info();
+  }
   const svcCalls = ['listStaff', 'saveStaff', 'listCustomers', 'photos', 'getCustomer', 'faces', 'createCustomer', 'updateCustomer', 'addFace', 'removeFace',
     'deleteCustomer', 'recordVisit', 'createSale', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
     'smsPreview', 'sendSms', 'smsBulkTargets', 'report', 'auditLog'];
@@ -156,8 +162,8 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
   return {
     db, svc, sess, handlers, invoke, appState, pushState, licenceStatus, localSettings,
     get sync() { return syncClient; },
-    start(intervalMs = 60000) { syncClient.start(intervalMs); },
-    stop() { syncClient.stop(); },
+    start(intervalMs = 60000) { if (syncClient) syncClient.start(intervalMs); },
+    stop() { if (syncClient) syncClient.stop(); },
   };
 }
 

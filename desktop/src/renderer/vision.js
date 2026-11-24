@@ -123,13 +123,27 @@
       const tf = faceapi.tf;
       try { await tf.setBackend('webgl'); } catch (e) { /* falls back to cpu */ }
       await tf.ready();
-      const url = './vendor/models';
-      await Promise.all([
-        faceapi.nets.tinyFaceDetector.loadFromUri(url),
-        faceapi.nets.ssdMobilenetv1.loadFromUri(url),
-        faceapi.nets.faceLandmark68Net.loadFromUri(url),
-        faceapi.nets.faceRecognitionNet.loadFromUri(url),
-      ]);
+      const embedded = root.FL_EMBEDDED_MODELS; // single-file build: models are inside the page
+      if (embedded) {
+        const load = async (net, name) => {
+          const m = embedded[name];
+          const bin = Uint8Array.from(atob(m.bin), (c) => c.charCodeAt(0));
+          const specs = m.manifest.reduce((all, g) => all.concat(g.weights), []);
+          await net.loadFromWeightMap(faceapi.tf.io.decodeWeights(bin.buffer, specs));
+        };
+        await load(faceapi.nets.tinyFaceDetector, 'tiny_face_detector');
+        await load(faceapi.nets.faceLandmark68Net, 'face_landmark_68');
+        await load(faceapi.nets.faceRecognitionNet, 'face_recognition');
+        if (embedded.ssd_mobilenetv1) await load(faceapi.nets.ssdMobilenetv1, 'ssd_mobilenetv1');
+      } else {
+        const url = './vendor/models';
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(url),
+          faceapi.nets.ssdMobilenetv1.loadFromUri(url),
+          faceapi.nets.faceLandmark68Net.loadFromUri(url),
+          faceapi.nets.faceRecognitionNet.loadFromUri(url),
+        ]);
+      }
       this.ready = true;
       this.backend = tf.getBackend();
     }
@@ -163,7 +177,10 @@
 
     async detect(v, s) {
       v.fresh = false;
-      const opts = s.mode === 'accurate' ? new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }) : new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
+      const ssd = faceapi.nets.ssdMobilenetv1.isLoaded;
+      const opts = s.mode === 'accurate'
+        ? (ssd ? new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }) : new faceapi.TinyFaceDetectorOptions({ inputSize: 608, scoreThreshold: 0.45 }))
+        : new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
       const dets = await faceapi.detectAllFaces(v.display, opts).withFaceLandmarks().withFaceDescriptors();
       const minFace = s.minFace || 60;
       const faces = dets.map((d) => {

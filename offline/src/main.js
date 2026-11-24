@@ -1,0 +1,235 @@
+/*
+ * window.fl for the single-file offline app.
+ *
+ * Runs the same backend as the desktop and web apps, but:
+ *  - the database is SQLite (sql.js) kept in memory and saved to the browser's
+ *    IndexedDB after every change, alternating between two slots so a crash or
+ *    power cut in the middle of a save can never destroy the last good copy
+ *  - licences are seller-signed keys checked offline (no server at all)
+ *  - only one tab may have the app open (Web Locks), so two tabs can't overwrite each other
+ */
+import initSqlJs from 'sql.js/dist/sql-wasm.js';
+import nacl from 'tweetnacl';
+import { LocalDB } from '../../desktop/src/main/db.js';
+import { createBackend } from '../../desktop/src/main/backend.js';
+import { createOfflineLicence } from '../../desktop/src/main/offline-licence.js';
+
+const SELLER = window.FL_SELLER || null; // filled in by the seller's Key Generator
+const VERSION = window.FL_VERSION || 'offline';
+const listeners = new Map();
+const emit = (event, ...args) => { for (const cb of listeners.get(event) || []) { try { cb(...args); } catch (e) { console.error(e); } } };
+const log = { info: (...a) => console.log(...a), warn: (...a) => console.warn(...a), error: (...a) => console.error(...a) };
+
+// ---------- IndexedDB slots ----------
+const IDB = 'faceledger-offline';
+function idb() {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open(IDB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('files');
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+}
+const idbGet = (db, k) => new Promise((ok, no) => { const r = db.transaction('files').objectStore('files').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const idbPut = (db, k, v) => new Promise((ok, no) => { const t = db.transaction('files', 'readwrite'); t.objectStore('files').put(v, k); t.oncomplete = ok; t.onerror = () => no(t.error); t.onabort = () => no(t.error); });
+
+const isSqlite = (u8) => u8 && u8.length > 100 && String.fromCharCode(...u8.subarray(0, 15)) === 'SQLite format 3';
+
+/** Make sql.js look like node:sqlite and tell us about every write. */
+class SqlJsDriver {
+  constructor(SQL, bytes, onWrite) { this.SQL = SQL; this.d = new SQL.Database(bytes || undefined); this.onWrite = onWrite; }
+  exec(sql) { this.d.exec(sql); if (!/^\s*(SELECT|PRAGMA\s+quick_check)/i.test(sql)) this.onWrite(); }
+  prepare(sql) {
+    const d = this.d, self = this;
+    const bind = (p) => p.map((v) => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v));
+    const rows = (p, one) => {
+      const st = d.prepare(sql);
+      try {
+        if (p.length) st.bind(bind(p));
+        const out = [];
+        while (st.step()) { out.push(st.getAsObject()); if (one) break; }
+        return out;
+      } finally { st.free(); }
+    };
+    return {
+      get: (...p) => rows(p, true)[0],
+      all: (...p) => rows(p, false),
+      run: (...p) => { d.run(sql, p.length ? bind(p) : undefined); self.onWrite(); return { changes: d.getRowsModified() }; },
+    };
+  }
+  close() { this.d.close(); }
+  export() { return this.d.export(); }
+}
+
+// ---------- persistence ----------
+let store = null, driver = null, localDb = null, seq = 0, saveTimer = null, saving = false, dirty = false, slot = 'A';
+function markDirty() {
+  dirty = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(save, 400);
+}
+async function save() {
+  saveTimer = null;
+  if (!dirty || !driver) return;
+  if (saving || (localDb && localDb.inTx)) { saveTimer = setTimeout(save, 200); return; }
+  saving = true; dirty = false;
+  try {
+    const bytes = driver.export();
+    slot = slot === 'A' ? 'B' : 'A';
+    seq++;
+    await idbPut(store, slot, { bytes, seq, savedAt: Date.now(), version: VERSION });
+    emit('saved', { at: Date.now(), size: bytes.length });
+  } catch (e) {
+    dirty = true;
+    console.error('[save] failed', e);
+    emit('save-failed', String(e && e.message || e));
+    saveTimer = setTimeout(save, 3000);
+  } finally { saving = false; }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && dirty) save(); });
+window.addEventListener('pagehide', () => { if (dirty) save(); });
+window.addEventListener('beforeunload', (e) => { if (dirty || saving) { save(); e.preventDefault(); e.returnValue = ''; } });
+
+// ---------- start ----------
+let backend = null, licence = null, SQL = null;
+const ready = (async () => {
+  if (navigator.locks) {
+    const got = await new Promise((resolve) => {
+      navigator.locks.request('faceledger-offline-app', { ifAvailable: true }, (lock) => { resolve(!!lock); return lock ? new Promise(() => {}) : undefined; });
+    });
+    if (!got) throw Object.assign(new Error('FaceLedger is already open in another tab or window. Close it there, then reload this page.'), { code: 'other_tab' });
+  }
+  const wasm = Uint8Array.from(atob(window.FL_SQL_WASM), (c) => c.charCodeAt(0));
+  SQL = await initSqlJs({ wasmBinary: wasm });
+  store = await idb();
+  // newest good copy wins; a damaged slot falls back to the other one
+  const copies = [await idbGet(store, 'A').catch(() => null), await idbGet(store, 'B').catch(() => null)]
+    .map((c, i) => c && { ...c, slot: i ? 'B' : 'A' }).filter((c) => c && isSqlite(c.bytes)).sort((a, b) => b.seq - a.seq);
+  for (const c of copies) {
+    try {
+      driver = new SqlJsDriver(SQL, c.bytes, markDirty);
+      localDb = new LocalDB(driver);
+      seq = c.seq; slot = c.slot;
+      break;
+    } catch (e) { console.warn('[load] slot', c.slot, 'damaged:', e.message); driver = null; localDb = null; }
+  }
+  if (!localDb) { driver = new SqlJsDriver(SQL, null, markDirty); localDb = new LocalDB(driver); }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+  licence = createOfflineLicence({
+    db: localDb, nacl,
+    publicKey: SELLER && SELLER.publicKey ? SELLER.publicKey : null,
+    trialDays: SELLER ? +SELLER.trialDays || 0 : 0,
+    randomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
+  });
+  backend = createBackend({
+    db: localDb, config: {}, appVersion: VERSION, platform: 'offline', emit, log,
+    newId: () => crypto.randomUUID(), offline: true, licenceProvider: licence,
+    seller: SELLER ? { name: SELLER.name || '', phone: SELLER.phone || '' } : null,
+  });
+  Object.assign(backend.handlers, platformHandlers());
+  await save();
+  setInterval(() => backend.pushState(), 10 * 60e3); // licence countdown, backup reminder
+})();
+ready.catch((e) => showFatal(e.message));
+
+// ---------- things the browser does ----------
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function pickFile(accept) {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = accept;
+    inp.onchange = () => resolve(inp.files[0] || null);
+    inp.click();
+  });
+}
+const err = (message, code = 'invalid') => Object.assign(new Error(message), { code });
+
+function platformHandlers() {
+  return {
+    'app.openLogs': () => null,
+    'app.installUpdate': () => location.reload(),
+    'app.canInstall': () => false,
+    'app.install': () => false,
+    'print.printers': () => [],
+    'print.html': ({ html }) => new Promise((resolve) => {
+      const f = document.createElement('iframe');
+      f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+      f.srcdoc = String(html);
+      f.onload = () => setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) {} setTimeout(() => { f.remove(); resolve(true); }, 1500); }, 150);
+      document.body.appendChild(f);
+    }),
+    'file.saveText': ({ name, content, ext }) => { download(new Blob([(ext === 'csv' ? '﻿' : '') + String(content)], { type: 'text/plain' }), name || 'export.' + (ext || 'txt')); return name; },
+    'camera.test': () => { throw err('CCTV streams need the online version with a camera bridge. Offline, connect the DVR with a USB HDMI capture card - it appears as a normal camera.'); },
+    'camera.status': () => ({}),
+    'bridge.list': () => [],
+    'backup.list': () => [],
+    'backup.status': () => ({ lastExport: localDb.kvGet('backup.lastExport', 0), customers: localDb.get('SELECT COUNT(*) n FROM customers WHERE deleted = 0').n }),
+    'backup.export': async () => {
+      if (!backend.svc.needsOwnerSetup()) backend.sess.require('backup.manage');
+      localDb.kvSet('backup.lastExport', Date.now());
+      await save();
+      const shop = (backend.svc.getSettings().shop.name || 'shop').replace(/[^\wঀ-৿-]+/g, '-').slice(0, 40);
+      const name = `FaceLedger-backup-${shop}-${new Date().toISOString().slice(0, 10)}.db`;
+      download(new Blob([driver.export()], { type: 'application/octet-stream' }), name);
+      backend.pushState();
+      return name;
+    },
+    'backup.restore': async () => {
+      if (!backend.svc.needsOwnerSetup()) backend.sess.require('backup.manage');
+      const file = await pickFile('.db,application/octet-stream');
+      if (!file) return null;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!isSqlite(bytes)) throw err('This file is not a FaceLedger backup.');
+      let test;
+      try {
+        test = new LocalDB(new SqlJsDriver(SQL, bytes, () => {}));
+        if (test.get("SELECT COUNT(*) n FROM sqlite_master WHERE name IN ('customers','entries','kv')").n !== 3) throw new Error('x');
+      } catch (e) { throw err('This file is not a FaceLedger backup.'); }
+      // the licence belongs to THIS device, not to the backup file
+      const keep = ['offline.installId', 'offline.keys', 'offline.firstRun', 'clock.maxSeen', 'local.settings'].map((k) => [k, localDb.kvGet(k)]);
+      for (const [k, v] of keep) if (v != null) test.kvSet(k, v);
+      test.kvDel('backup.lastExport');
+      const merged = test.db.export();
+      seq++; slot = slot === 'A' ? 'B' : 'A';
+      await idbPut(store, slot, { bytes: merged, seq, savedAt: Date.now(), version: VERSION, restoredFrom: file.name });
+      dirty = false;
+      location.reload();
+      return true;
+    },
+  };
+}
+
+function showFatal(msg) {
+  const show = () => {
+    const el = document.createElement('div');
+    el.style.cssText = 'position:fixed;inset:0;background:#f3f0ea;display:flex;align-items:center;justify-content:center;padding:24px;z-index:9999;font:16px system-ui;text-align:center';
+    el.innerHTML = '<div style="max-width:460px"><h2 style="margin:0 0 10px">FaceLedger</h2><p></p><button style="padding:10px 18px;border-radius:8px;border:1px solid #ccc;background:#fff">Reload</button></div>';
+    el.querySelector('p').textContent = msg;
+    el.querySelector('button').onclick = () => location.reload();
+    document.body.appendChild(el);
+  };
+  if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+}
+
+window.fl = {
+  platform: 'offline',
+  async call(name, args) {
+    try { await ready; } catch (e) { throw { name: 'FaceLedgerError', message: e.message, code: e.code || 'error' }; }
+    const r = await backend.invoke(name, args);
+    if (!r.ok) throw { name: 'FaceLedgerError', message: r.error, code: r.code };
+    return r.data;
+  },
+  on(event, cb) {
+    if (!listeners.has(event)) listeners.set(event, new Set());
+    listeners.get(event).add(cb);
+    return () => listeners.get(event).delete(cb);
+  },
+  ackFrame() {},
+  flush: () => save(),
+};

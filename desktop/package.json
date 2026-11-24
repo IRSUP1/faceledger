@@ -26,7 +26,8 @@
     "@vladmandic/face-api": "1.7.15",
     "electron": "^37.2.0",
     "electron-builder": "^25.1.8",
-    "playwright-core": "^1.65.1"
+    "playwright-core": "^1.65.1",
+    "tweetnacl": "^1.0.3"
   },
   "build": {
     "appId": "com.faceledger.desktop",

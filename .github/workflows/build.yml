@@ -29,9 +29,22 @@ jobs:
       - name: Web app end-to-end (Chrome, webcam + CCTV bridge + phone layout)
         working-directory: web
         run: npm test
+      - name: Offline edition (single .htm + Key Generator) end-to-end from file://
+        working-directory: offline
+        run: npm ci && npm run build && node test/e2e.js ../web/test/videos/face_a.y4m
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: web-e2e-screenshots, path: web/test/out }
+        with:
+          name: e2e-screenshots
+          path: |
+            web/test/out
+            offline/test/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FaceLedger-offline-edition
+          path: |
+            offline/dist/FaceLedger-template.htm
+            offline/dist/FaceLedger-KeyGenerator.htm
 
   windows-installer:
     needs: test

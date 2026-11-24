@@ -237,3 +237,6 @@ dialog label.check input{margin-top:3px}
   body{overflow:auto}
   .shell{height:auto;min-height:100vh}
 }
+
+a.btnlink{display:inline-block;font:inherit;text-decoration:none;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:7px 13px;white-space:nowrap}
+a.btnlink.primary{background:var(--accent);color:#fff;border-color:var(--accent)}

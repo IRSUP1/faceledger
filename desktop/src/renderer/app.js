@@ -9,7 +9,8 @@
   const fmt = (p, sym = true) => M.format(p || 0, { lang: I18N.getLang(), symbol: sym ? '৳' : '' });
   const initials = (n) => (n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const DAY = 86400000;
-  const WEB = window.fl.platform === 'web';
+  const OFFLINE = window.fl.platform === 'offline';
+  const WEB = window.fl.platform === 'web' || OFFLINE;
 
   const S = {
     app: null, customers: [], byId: new Map(), photos: new Map(), products: [], settings: null,
@@ -71,6 +72,7 @@
   function screenOf(a) {
     if (!a) return '';
     if (!a.activated) return 'activate';
+    if (a.offline && a.licence && a.licence.state === 'none') return 'licence';
     if (a.ownerSetup) return 'setup';
     if (!a.me) return 'login';
     return 'main';
@@ -81,6 +83,7 @@
       if (S.screen === 'main') teardownMain();
       S.screen = scr;
       if (scr === 'activate') renderActivation();
+      else if (scr === 'licence') renderLicence();
       else if (scr === 'setup') renderSetup();
       else if (scr === 'login') renderLogin();
       else buildMain();
@@ -121,11 +124,59 @@
     };
   }
 
+  const sellerName = () => (S.app.seller && S.app.seller.name) || t('the_seller');
+  const sellerLine = () => (S.app.seller && (S.app.seller.name || S.app.seller.phone) ? `<p><b>${t('seller_contact')}:</b> ${esc(S.app.seller.name || '')} ${S.app.seller.phone ? '· ' + esc(S.app.seller.phone) : ''}</p>` : '');
+  function keyBox(prefix) {
+    const L = S.app.licence || {};
+    return `<div style="background:var(--soft);border-radius:12px;padding:14px;text-align:center"><small class="muted">${t('install_id')}</small>
+      <div style="font:700 30px ui-monospace,Consolas,monospace;letter-spacing:3px" id="${prefix}Id">${esc(L.installId || '')}</div>
+      <button type="button" id="${prefix}Copy">${t('copy')}</button></div>`;
+  }
+  function wireCopy(prefix) {
+    const b = $('#' + prefix + 'Copy');
+    if (b) b.onclick = async () => { try { await navigator.clipboard.writeText($('#' + prefix + 'Id').textContent); b.textContent = t('copied'); } catch (e) { const r = document.createRange(); r.selectNodeContents($('#' + prefix + 'Id')); getSelection().removeAllRanges(); getSelection().addRange(r); } };
+  }
+  function renderLicence() {
+    const L = S.app.licence || {};
+    if (L.reason === 'not_personalised') {
+      $('#root').innerHTML = `<div class="center"><div class="card"><div class="brand-big">Face<span>Ledger</span></div><p>${t('not_personalised')}</p>${langSwitch()}</div></div>`;
+      wireLang($('#root'));
+      return;
+    }
+    $('#root').innerHTML = `<div class="center"><div class="card">
+      <div class="brand-big">Face<span>Ledger</span></div>
+      <h1>${t('lic_title')}</h1><p class="muted">${S.app.seller && S.app.seller.name ? t('lic_intro', { seller: esc(S.app.seller.name) }) : t('lic_intro_plain')}</p>
+      ${sellerLine()}${keyBox('lic')}
+      <form id="licForm"><label>${t('enter_key')}<textarea name="key" rows="4" placeholder="${t('key_ph')}" style="font-family:ui-monospace,Consolas,monospace"></textarea></label>
+      <div class="err" id="licErr"></div><button class="primary big">${t('apply_key')}</button>
+      <button type="button" class="ghost" id="licRestore">${t('restore_first')}</button></form>${langSwitch()}</div></div>`;
+    wireLang($('#root')); wireCopy('lic');
+    $('#licRestore').onclick = () => fl.call('backup.restore').catch((e) => { $('#licErr').textContent = e.message; });
+    $('#licForm').onsubmit = async (e) => {
+      e.preventDefault();
+      try { await fl.call('licence.apply', { key: e.target.key.value }); await refreshState(); }
+      catch (err) { $('#licErr').textContent = err.message; }
+    };
+  }
+  function keyDialog() {
+    openDialog({
+      html: `<h2>${t('renew_key')}</h2>${sellerLine()}${keyBox('kd')}
+        <label>${t('enter_key')}<textarea name="key" rows="4" placeholder="${t('key_ph')}" style="font-family:ui-monospace,Consolas,monospace"></textarea></label>${foot(t('apply_key'))}`,
+      onOpen: () => wireCopy('kd'),
+      async onSubmit(f) {
+        const st = await call('licence.apply', { key: f.key.value }, { quiet: true });
+        toast(t('key_ok', { date: fmtDate(st.validUntil, { day: 'numeric', month: 'long', year: 'numeric' }) }));
+        await refreshState();
+      },
+    });
+  }
+
   function renderSetup() {
     $('#root').innerHTML = `<div class="center"><div class="card">
       <div class="brand-big">Face<span>Ledger</span></div>
       <h1>${t('setup_title')}</h1><p class="muted">${t('setup_intro')}</p>
       <form id="setupForm">
+        ${OFFLINE ? `<label>${t('shop_name_setup')}<input name="shop" autocomplete="off"></label>` : ''}
         <label>${t('your_name')}<input name="name" required autocomplete="off"></label>
         <div class="grid2"><label>${t('pin')}<input name="pin" type="password" inputmode="numeric" required pattern="\\d{4,8}"></label>
         <label>${t('pin_confirm')}<input name="pin2" type="password" inputmode="numeric" required></label></div>
@@ -137,7 +188,11 @@
       e.preventDefault();
       const f = e.target;
       if (f.pin.value !== f.pin2.value) { $('#setupErr').textContent = t('pin_mismatch'); return; }
-      try { await fl.call('auth.setupOwner', { name: f.name.value, pin: f.pin.value }); await refreshState(); }
+      try {
+        await fl.call('auth.setupOwner', { name: f.name.value, pin: f.pin.value });
+        if (f.shop && f.shop.value.trim()) await fl.call('svc.saveSettings', { key: 'shop', value: { name: f.shop.value.trim() } });
+        await refreshState();
+      }
       catch (err) { $('#setupErr').textContent = err.message; }
     };
   }
@@ -231,6 +286,7 @@
     const it = $('#installTop');
     if (it) fl.call('app.canInstall').then((ok) => { it.classList.toggle('hidden', !ok); it.onclick = () => fl.call('app.install').then(updateChrome); }).catch(() => {});
     renderSyncPill(); renderBanners(); renderLock();
+    if (OFFLINE) fl.call('backup.status').then((b) => { S.backup = b; renderBanners(); }).catch(() => {});
     if (vision && S.camKey !== camKey()) applyCameras();
     setupIdleLock();
   }
@@ -248,6 +304,12 @@
     const s = S.app.sync || { state: 'idle' };
     const el = $('#syncPill');
     if (!el) return;
+    if (OFFLINE) {
+      const L = S.app.licence || {};
+      el.className = 'pill ' + (L.state === 'active' && L.daysLeft > 5 ? 'ok' : L.state === 'active' || L.state === 'grace' ? 'syncing' : 'error');
+      el.querySelector('span').textContent = L.state === 'readonly' || L.state === 'grace' ? t('key_pill_expired') : (L.trial ? t('key_pill_trial', { n: L.daysLeft }) : t('key_pill', { n: L.daysLeft }));
+      return;
+    }
     el.className = 'pill ' + s.state;
     const txt = s.state === 'ok' ? t('sync_ok', { ago: ago(s.lastOk) }) : s.state === 'syncing' ? t('sync_syncing') : s.state === 'offline' ? t('sync_offline', { n: s.pending || 0 })
       : s.state === 'revoked' ? t('sync_revoked') : s.state === 'error' ? t('sync_error') : s.lastOk ? t('sync_ok', { ago: ago(s.lastOk) }) : t('sync_idle');
@@ -259,14 +321,23 @@
     if (!el) return;
     const out = [];
     const L = S.app.licence || {};
-    if (L.reason === 'revoked') out.push(['bad', t('lic_revoked')]);
+    const renewBtn = OFFLINE ? ` <button data-renew>${t('renew_key')}</button>` : '';
+    if (OFFLINE && L.reason === 'clock') out.push(['bad', t('lic_clock')]);
+    else if (OFFLINE && L.state === 'readonly') out.push(['bad', t('lic_readonly_off') + renewBtn]);
+    else if (OFFLINE && L.state === 'grace') out.push(['warn', t('lic_grace_off', { n: L.daysLeft }) + renewBtn]);
+    else if (OFFLINE && L.state === 'active' && L.daysLeft <= 5) out.push(['warn', t('lic_expiring', { n: L.daysLeft, seller: esc(sellerName()) }) + renewBtn]);
+    else if (L.reason === 'revoked') out.push(['bad', t('lic_revoked')]);
     else if (L.state === 'readonly') out.push(['bad', L.reason === 'suspended' ? t('lic_suspended') : L.reason === 'offline_too_long' ? t('lic_offline_soon') : t('lic_readonly')]);
     else if (L.state === 'grace') out.push(['warn', L.reason === 'offline_soon' ? t('lic_offline_soon') : t('lic_grace', { n: L.daysLeft })]);
     const skew = S.app.sync && S.app.sync.clockSkew;
     if (skew && Math.abs(skew) > 5 * 60000) out.push(['warn', t('clock_wrong', { n: Math.round(Math.abs(skew) / 60000) })]);
+    if (OFFLINE && S.backup && S.backup.customers > 0 && Date.now() - (S.backup.lastExport || 0) > 7 * DAY && can('backup.manage'))
+      out.push(['warn', `${t('backup_reminder', { when: S.backup.lastExport ? ago(S.backup.lastExport) : t('never') })} <button data-backup-now>${t('backup_now')}</button>`]);
     if (S.update) out.push(['info', `${t('update_ready', { v: S.update.version })} <button id="updBtn">${t('restart_update')}</button>`]);
     el.innerHTML = out.map(([k, h]) => `<div class="banner ${k}">${h}</div>`).join('');
     const ub = $('#updBtn'); if (ub) ub.onclick = () => fl.call('app.installUpdate');
+    $$('[data-renew]', el).forEach((b) => (b.onclick = keyDialog));
+    $$('[data-backup-now]', el).forEach((b) => (b.onclick = async () => { await call('backup.export'); S.backup = await fl.call('backup.status'); renderBanners(); }));
   }
   function renderLock() {
     const layer = $('#lockLayer');
@@ -500,7 +571,7 @@
       <div class="actions">
         ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}</button>` : ''}
         ${can('payment.create') ? `<button class="big" data-act="pay">${t('receive_payment')}</button>` : ''}
-        ${can('sms.send') && due > 0 ? `<button data-act="sms" ${ro ? 'disabled' : ''}>${t('sms_reminder')}</button>` : ''}
+        ${can('sms.send') && due > 0 ? `<button data-act="sms" ${ro && !OFFLINE ? 'disabled' : ''}>${OFFLINE ? t('due_reminder') : t('sms_reminder')}</button>` : ''}
         ${can('customer.face') ? `<button data-act="face" ${ro ? 'disabled' : ''}>${t('add_face')}</button>` : ''}
         ${can('customer.edit') ? `<button data-act="edit">${t('edit')}</button>` : ''}
         <div class="menu"><button data-act="menu">${t('more')} ▾</button><div class="menu-list">${more}</div></div>
@@ -602,7 +673,7 @@
     $$('[data-close]', f).forEach((b) => (b.onclick = () => closeDialog()));
     if (onOpen) onOpen(f);
     const first = f.querySelector('[autofocus]') || f.querySelector('input:not([type=hidden]):not([type=checkbox]):not([readonly]),select,textarea');
-    if (first) setTimeout(() => first.focus(), 30);
+    if (first) setTimeout(() => { if (!f.contains(document.activeElement)) first.focus(); }, 30);
   }
   function closeDialog() { if (dlg.open) dlg.close(); }
   dlg.addEventListener('close', () => { const c = dlgClose; dlgClose = null; if (c) c(); });
@@ -735,7 +806,7 @@
         $('#pNone').onclick = () => { paidTouched = true; f.paid.value = '0'; recalc(); };
         recalc();
         const firstEmpty = $$('#rows .nm', f).find((x) => !x.value) || $$('#rows .qt', f)[0];
-        setTimeout(() => firstEmpty.focus(), 40);
+        setTimeout(() => { if (!f.contains(document.activeElement)) firstEmpty.focus(); }, 40); // never steal focus from a field the user already started typing in
       },
       async onSubmit(f) {
         const its = $$('#rows .it', f).map((r) => ({ name: r.querySelector('.nm').value.trim(), qty: M.toQty(r.querySelector('.qt').value), price: M.toPaisa(r.querySelector('.pr').value) })).filter((i) => i.name);
@@ -809,7 +880,27 @@
     });
   }
 
+  const waLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : ''; };
+  const smsLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `sms:+${n}?body=${encodeURIComponent(text)}` : ''; };
+  async function reminderDialogOffline(c) {
+    const lang0 = (S.settings && S.settings.sms.lang) || 'bn';
+    const p = await call('svc.smsPreview', { customerId: c.id, lang: lang0 });
+    openDialog({
+      html: `<h2>${t('due_reminder')} — ${esc(c.name)}</h2>${!p.valid ? `<div class="banner bad">${t('sms_no_phone')}</div>` : ''}
+        <div class="grid2"><label>${t('phone')}<input value="${esc(p.phone || '')}" readonly></label>
+        <label>${t('lang')}<select name="lang"><option value="bn">বাংলা</option><option value="en">English</option></select></label></div>
+        <label><textarea name="message" rows="4" maxlength="700">${esc(p.text)}</textarea></label><small class="muted">${t('reminder_offline')}</small>
+        <div class="dlg-foot"><button type="button" data-close>${t('close')}</button><a class="btnlink primary" id="waGo" target="_blank" rel="noopener">${t('wa_send')}</a><a class="btnlink" id="smsGo">${t('sms_app')}</a></div>`,
+      onOpen(f) {
+        f.lang.value = lang0;
+        const upd = () => { const w = waLink(p.phone, f.message.value), m = smsLink(p.phone, f.message.value); $('#waGo').href = w || '#'; $('#smsGo').href = m || '#'; $('#waGo').classList.toggle('hidden', !w); $('#smsGo').classList.toggle('hidden', !m); };
+        f.message.oninput = upd; upd();
+        f.lang.onchange = async () => { const q = await call('svc.smsPreview', { customerId: c.id, lang: f.lang.value }); f.message.value = q.text; upd(); };
+      },
+    });
+  }
   async function smsDialog(c) {
+    if (OFFLINE) return reminderDialogOffline(c);
     const lang0 = (S.settings && S.settings.sms.lang) || 'bn';
     const p = await call('svc.smsPreview', { customerId: c.id, lang: lang0 });
     openDialog({
@@ -904,7 +995,16 @@
     $('#dCsv').onclick = () => fl.call('file.saveText', { name: `faceledger-dues-${toDateInput(Date.now())}.csv`, content: toCsv([['name', 'phone', 'due'], ...rep.debtors.map((d) => [d.name, d.phone, d.due / 100])]), ext: 'csv' });
     $('#rPrint').onclick = () => printHtml(Receipts.report({ rep, shop: S.settings.shop, title: `${t('nav_reports')}: ${fmtDate(from, { day: 'numeric', month: 'short', year: 'numeric' })} – ${fmtDate(to - 1, { day: 'numeric', month: 'short', year: 'numeric' })}`, t, fmt, fmtNum }), 'A4');
     const sa = $('#smsAll');
-    if (sa) sa.onclick = async () => {
+    if (sa && OFFLINE) sa.onclick = async () => {
+      const min = M.toPaisa($('#minDue').value || '1') || 100;
+      const targets = await call('svc.smsBulkTargets', { minDue: min });
+      const rows = [];
+      for (const x of targets.slice(0, 200)) { const p = await fl.call('svc.smsPreview', { customerId: x.id }); rows.push({ ...x, phone: p.phone, text: p.text }); }
+      openDialog({ wide: true, html: `<h2>${t('reminders_list')}</h2><small class="muted">${t('reminder_offline')}</small><table><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}<br><small class="muted">${esc(r.phone)}</small></td><td class="num plus">${fmt(r.due)}</td>
+          <td style="white-space:nowrap"><a class="btnlink primary" target="_blank" rel="noopener" href="${esc(waLink(r.phone, r.text))}">${t('wa_send')}</a> <a class="btnlink" href="${esc(smsLink(r.phone, r.text))}">${t('sms_app')}</a></td></tr>`).join('') || `<tr><td>${t('no_matches')}</td></tr>`}</tbody></table>
+          <div class="dlg-foot"><button type="button" data-close>${t('close')}</button></div>` });
+    };
+    else if (sa) sa.onclick = async () => {
       const min = M.toPaisa($('#minDue').value || '1') || 100;
       const targets = await call('svc.smsBulkTargets', { minDue: min });
       if (!targets.length || !confirm(t('rep_bulk_confirm', { n: targets.length }))) return;
@@ -937,6 +1037,20 @@
 
   function setAbout(body) {
     const a = S.app, L = a.licence || {}, s = a.sync || {};
+    if (OFFLINE) {
+      const L = a.licence || {};
+      body.innerHTML = `<h2>${t('set_about')}</h2>${keyBox('ab')}<br><div class="kv">
+        <div>${t('key_valid_until')}</div><div><b>${L.validUntil ? fmtDate(L.validUntil, { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</b> ${L.daysLeft != null && L.state === 'active' ? '(' + t('lic_days', { n: L.daysLeft }) + ')' : ''}</div>
+        ${a.seller ? `<div>${t('seller_contact')}</div><div>${esc(a.seller.name || '')} ${esc(a.seller.phone || '')}</div>` : ''}
+        <div>${t('about_version', { v: '' })}</div><div>${esc(a.version)} · ${esc(vision && vision.backend || '')}</div></div>
+        <br><div class="actions"><button class="primary" id="abKey">${t('renew_key')}</button></div><p class="muted"><small>${t('licence_moved')}</small></p>
+        <div class="form"><label>${t('lang')}<select id="langSel"><option value="bn">বাংলা</option><option value="en">English</option></select></label></div>`;
+      wireCopy('ab');
+      $('#abKey').onclick = keyDialog;
+      $('#langSel').value = a.local.lang;
+      $('#langSel').onchange = async (e) => { await fl.call('local.set', { lang: e.target.value }); };
+      return;
+    }
     body.innerHTML = `<h2>${t('set_about')}</h2><div class="kv">
       <div>${t('about_shop')}</div><div><b>${esc((a.shop || {}).name || '')}</b> · ${esc((a.shop || {}).code || '')}</div>
       <div>${t('about_valid')}</div><div>${L.validUntil ? fmtDate(L.validUntil, { day: 'numeric', month: 'long', year: 'numeric' }) : '—'} ${L.daysLeft != null ? '(' + t('lic_days', { n: L.daysLeft }) + ')' : ''}</div>
@@ -984,11 +1098,12 @@
                <label>${t('cam_url')}<input class="curl" value="${esc(c.url)}" placeholder="rtsp://" autocomplete="off"></label><small class="muted">${t('cam_url_hint')}</small>
                <div class="grid2"><label>${t('cam_fps')}<input class="cfps" type="number" min="1" max="10" value="${c.fps || 5}"></label><div style="align-self:end"><button type="button" class="ctest">${t('cam_test')}</button></div></div><div class="ctestres"></div>`}
         </div>`).join('')}</div>
-        <div class="actions"><button id="addWeb">${t('cam_add_webcam')}</button><button id="addStream">${t('cam_add_stream')}</button><span style="flex:1"></span><button class="primary" id="camSave">${t('save')}</button></div>
-        <h2 style="margin-top:26px">${t('bridges')}</h2>
+        <div class="actions"><button id="addWeb">${t('cam_add_webcam')}</button>${OFFLINE ? '' : `<button id="addStream">${t('cam_add_stream')}</button>`}<span style="flex:1"></span><button class="primary" id="camSave">${t('save')}</button></div>
+        ${OFFLINE ? `<p class="muted" style="margin-top:14px">${t('cctv_offline_hint')}</p>` : `<h2 style="margin-top:26px">${t('bridges')}</h2>`}
+        <div class="${OFFLINE ? 'hidden' : ''}">
         ${!WEB ? `<label class="check" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:4px"><input type="checkbox" id="hostBridge" ${local.bridgeHost && local.bridgeHost.enabled ? 'checked' : ''}> <span>${t('bridge_host')}<br><small class="muted">${t('bridge_host_hint')}</small></span></label>` : ''}
         ${bridgeList.length ? `<table><tbody>${bridgeList.map((b) => `<tr><td><b>${esc(b.name)}</b><br><small class="muted">${esc(b.version || '')}</small></td><td><span class="chip ${b.online ? 'clear' : 'owes'}">${b.online ? t('bridge_online') : t('bridge_offline')}</span></td><td><button data-rmb="${esc(b.id)}" class="danger">${t('cam_remove')}</button></td></tr>`).join('')}</tbody></table>` : `<p class="muted">${t('bridge_none')}</p>`}
-        <div class="actions" style="margin-top:10px"><button id="pairBridge">${t('bridge_pair')}</button></div>`;
+        <div class="actions" style="margin-top:10px"><button id="pairBridge">${t('bridge_pair')}</button></div></div>`;
       const read = () => $$('.cam-cfg', body).forEach((el) => {
         const c = cams[+el.dataset.i];
         c.name = $('.cname', el).value; c.enabled = $('.cen', el).checked;
@@ -1005,7 +1120,7 @@
         catch (e) { res.innerHTML = `<small class="err">${esc(e.message)}</small>`; }
       }));
       $('#addWeb').onclick = () => { read(); cams.push({ id: crypto.randomUUID(), name: 'Camera ' + (cams.length + 1), kind: 'webcam', deviceId: (devices[0] || {}).deviceId || '', enabled: true }); draw(); };
-      $('#addStream').onclick = () => {
+      if ($('#addStream')) $('#addStream').onclick = () => {
         read();
         const online = bridgeList.find((b) => b.online) || bridgeList[0];
         cams.push({ id: crypto.randomUUID(), name: 'CCTV ' + (cams.length + 1), kind: 'stream', url: '', fps: 5, enabled: true, bridgeId: WEB && online ? online.id : '' });
@@ -1107,10 +1222,10 @@
 
   async function setBackup(body) {
     const list = await call('backup.list');
-    body.innerHTML = `<h2>${t('set_backup')}</h2><p>${WEB ? t('web_backup') : t('backup_auto')}</p>
+    body.innerHTML = `<h2>${t('set_backup')}</h2><p>${OFFLINE ? t('backup_offline') : WEB ? t('web_backup') : t('backup_auto')}</p>${OFFLINE && S.backup ? `<p><b>${t('last_backup', { when: S.backup.lastExport ? fmtDate(S.backup.lastExport) : t('never') })}</b></p>` : ''}
       <div class="actions"><button class="primary" id="bExp">${t('backup_export')}</button><button id="bImp">${t('backup_restore_file')}</button></div><br>
       <table><tbody>${list.map((b) => `<tr><td>${esc(b.name)}</td><td class="num">${fmtNum(Math.round(b.size / 1024))} KB</td><td><button data-b="${esc(b.name)}">${t('backup_restore')}</button></td></tr>`).join('')}</tbody></table>`;
-    $('#bExp').onclick = async () => { const p = await call('backup.export'); if (p) toast(t('saved')); };
+    $('#bExp').onclick = async () => { const p = await call('backup.export'); if (p) toast(t('saved')); if (OFFLINE) { S.backup = await fl.call('backup.status'); renderSettings(); renderBanners(); } };
     $('#bImp').onclick = () => call('backup.restore', {});
     $$('[data-b]', body).forEach((b) => (b.onclick = () => { if (confirm(t('backup_restore_confirm', { name: b.dataset.b }))) call('backup.restore', { name: b.dataset.b }); }));
   }

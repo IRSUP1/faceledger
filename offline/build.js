@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+/*
+ * Builds the offline edition:
+ *   dist/FaceLedger-template.htm      ONE file: screens + rules + database engine + face models.
+ *                                      Not usable by shops until the seller personalises it in the Key Generator.
+ *   dist/FaceLedger-KeyGenerator.htm  The seller's private tool: creates seller keys, personalises
+ *                                      the shop app, issues 30-day keys, keeps a register of shops.
+ *
+ *   node build.js
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const esbuild = require('esbuild');
+
+const ROOT = path.join(__dirname, '..');
+const DESK = path.join(ROOT, 'desktop', 'src');
+const OUT = path.join(__dirname, 'dist');
+const NM = path.join(__dirname, 'node_modules');
+const pkg = require('./package.json');
+const read = (p) => fs.readFileSync(p, 'utf8');
+const b64 = (p) => fs.readFileSync(p).toString('base64');
+// Inline <script> blocks must never contain "</script" or "<!--"
+const safeJs = (js) => js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
+const script = (js) => `<script>\n${safeJs(js)}\n</script>`;
+
+async function bundle(entry, globalName) {
+  const shim = (p) => path.join(ROOT, 'web', 'src', 'shims', p);
+  const r = await esbuild.build({
+    entryPoints: [entry], bundle: true, write: false, format: 'iife', globalName, platform: 'browser',
+    target: ['chrome100', 'edge100'], minify: true, legalComments: 'none', logLevel: 'warning', nodePaths: [NM],
+    alias: { fs: shim('empty.js'), 'node:fs': shim('empty.js'), path: shim('empty.js'), 'node:path': shim('empty.js'), 'node:sqlite': shim('empty.js'), 'node:crypto': shim('crypto.js'), crypto: shim('crypto.js') },
+    inject: [shim('buffer-global.js')],
+  });
+  return r.outputFiles[0].text;
+}
+
+async function main() {
+  fs.mkdirSync(OUT, { recursive: true });
+
+  // ---------- shop app (single file) ----------
+  const fa = path.join(NM, '@vladmandic', 'face-api');
+  const models = {};
+  for (const name of ['tiny_face_detector', 'face_landmark_68', 'face_recognition']) {
+    models[name] = { manifest: JSON.parse(read(path.join(fa, 'model', `${name}_model-weights_manifest.json`))), bin: b64(path.join(fa, 'model', `${name}_model.bin`)) };
+  }
+  const engine = await bundle(path.join(__dirname, 'src', 'main.js'));
+  const css = read(path.join(DESK, 'renderer', 'styles.css'));
+  const csp = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src data: blob:; frame-src 'self' data: blob: about:; worker-src blob:; base-uri 'none'";
+  const app = [
+    '<!DOCTYPE html>',
+    '<html lang="bn">',
+    '<head>',
+    '<meta charset="utf-8">',
+    `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    '<title>FaceLedger</title>',
+    `<style>\n${css}\n</style>`,
+    '</head>',
+    '<body>',
+    '<div id="root"><div class="center"><div class="card"><div class="brand-big">Face<span>Ledger</span></div><p>Loading… / লোড হচ্ছে…</p></div></div></div>',
+    '<div id="toasts"></div>',
+    '<dialog id="dlg"><form id="dlgForm" method="dialog"></form></dialog>',
+    '<datalist id="productList"></datalist>',
+    // the seller's Key Generator replaces the next line with the seller's public key, name and phone
+    `<script>window.FL_VERSION = ${JSON.stringify(pkg.version)};\nwindow.FL_SELLER = null; /*__FL_SELLER__*/</script>`,
+    script(`window.FL_SQL_WASM = "${b64(path.join(NM, 'sql.js', 'dist', 'sql-wasm.wasm'))}";`),
+    script(`window.FL_EMBEDDED_MODELS = ${JSON.stringify(models)};`),
+    script(read(path.join(fa, 'dist', 'face-api.js'))),
+    ...['money.js', 'matcher.js', 'phone.js'].map((f) => script(read(path.join(DESK, 'shared', f)))),
+    script(engine),
+    ...['i18n.js', 'vision.js', 'receipt.js', 'app.js'].map((f) => script(read(path.join(DESK, 'renderer', f)))),
+    '</body>',
+    '</html>',
+  ].join('\n');
+  if (!app.includes('window.FL_SELLER = null; /*__FL_SELLER__*/')) throw new Error('placeholder missing');
+  fs.writeFileSync(path.join(OUT, 'FaceLedger-template.htm'), app);
+
+  // ---------- seller's key generator ----------
+  let kg = read(path.join(__dirname, 'keygen', 'keygen.html'));
+  const libs = [read(path.join(NM, 'tweetnacl', 'nacl-fast.min.js')), read(path.join(DESK, 'shared', 'offline-key.js')), read(path.join(DESK, 'shared', 'phone.js')), read(path.join(__dirname, 'keygen', 'keygen.js'))];
+  kg = kg.replace('<!--SCRIPTS-->', () => libs.map(script).join('\n')).replace('__VERSION__', pkg.version);
+  fs.writeFileSync(path.join(OUT, 'FaceLedger-KeyGenerator.htm'), kg);
+
+  const mb = (f) => (fs.statSync(path.join(OUT, f)).size / 1048576).toFixed(1) + ' MB';
+  console.log(`built dist/FaceLedger-template.htm (${mb('FaceLedger-template.htm')}) and dist/FaceLedger-KeyGenerator.htm (${mb('FaceLedger-KeyGenerator.htm')})`);
+}
+main().catch((e) => { console.error(e); process.exit(1); });

@@ -2,7 +2,17 @@
 
 FaceLedger is face-recognition credit tracking ("baki khata") for shops. When a registered customer walks in, the shop's camera recognises them. The screen then shows **how much they owe** and **what they usually buy**. Staff record sales, payments and SMS reminders from the same screen.
 
-It is built to be sold **as a service**, and it is **HTML software**. The same app runs:
+It is **HTML software**, sold as a service, in two editions:
+
+### Offline edition: one .htm file, no server (start here)
+- **One file:** you give each shop `FaceLedger.htm` (one 11 MB file) to open in Chrome or Edge on a Windows or Linux PC.
+- **30-day keys:** you sell keys from your private `FaceLedger-KeyGenerator.htm`. Keys are signed, tied to the shop's Install ID, and protected against date tricks.
+- **No server:** everything runs and is stored offline on the shop PC.
+- **Guides:** **[docs/OFFLINE-GUIDE.md](docs/OFFLINE-GUIDE.md)** (for you) and **[docs/OFFLINE-SHOP-GUIDE-bn.md](docs/OFFLINE-SHOP-GUIDE-bn.md)** (for shops).
+- **Build:** `cd offline && npm ci && npm run build` produces `dist/FaceLedger-template.htm` and `dist/FaceLedger-KeyGenerator.htm`.
+
+### Server edition: when you're ready to run a server
+Adds multi-device sync, Android phones and tablets, automatic SMS, cloud backup and CCTV over the network. The same app runs:
 
 | Where | How the shop gets it | Cameras |
 |---|---|---|
@@ -30,6 +40,7 @@ All three use the same screens, business rules and data. A shop can mix them, fo
 | Folder | What it is |
 |---|---|
 | `server/` | Central server: web app hosting, activation, signed licences, sync, SMS, camera-bridge signaling, admin panel, Docker deployment |
+| `offline/` | Builds the **offline edition**: the single-file shop app (SQLite in the browser, face models inside) and the seller's Key Generator |
 | `web/` | Builds the installable web app (PWA) from the shared app code. Data lives in SQLite running inside the browser. |
 | `desktop/` | Desktop program (Electron, Windows and Linux). `desktop/src` is also **the shared app code**: screens (`renderer/`) and business logic (`main/`). |
 | `bridge/` | Camera bridge: a small program that streams CCTV cameras to phones and browsers |
@@ -82,7 +93,8 @@ A browser can't read a CCTV/RTSP stream directly, and a secure web page isn't al
 
 ```bash
 cd server  && npm ci && npm test   # 14 tests: licences, sync conflicts, encryption, SMS, bridge pairing, signaling isolation
-cd desktop && npm ci && npm test   # 4 tests: business rules, two devices syncing, RTSP reader
+cd desktop && npm ci && npm test   # 8 tests: business rules, two devices syncing, RTSP reader, offline keys/expiry/clock
+cd offline && npm ci && npm run build && npm test <face.y4m>   # real Chrome opening the .htm from disk: keys, renewal, clock, backup/restore
 cd bridge  && npm ci
 cd web     && npm ci && npm run build && npm test   # real Chrome: webcam, CCTV via bridge, reload, phone layout, 2nd device
 cd desktop && xvfb-run -a node test/smoke/run.js <face.mp4> <other.mp4>   # real desktop app end to end

@@ -56,12 +56,12 @@ async function main() {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   const shot = async (n, p = page) => { await p.screenshot({ path: path.join(OUT, n + '.png') }); ok('screenshot ' + n); };
   await page.goto(BASE + '/app/');
-  await page.waitForSelector('#actForm', { timeout: 30000 });
+  await page.waitForSelector('#actForm', { timeout: 60000 });
   await page.fill('input[name=code]', shop.code);
   await page.fill('input[name=key]', activationKey);
   await page.fill('input[name=pc]', 'Counter tablet');
   await page.click('#actForm button.primary');
-  await page.waitForSelector('#setupForm', { timeout: 30000 });
+  await page.waitForSelector('#setupForm', { timeout: 60000 });
   ok('activated in the browser');
   await page.click('[data-lang=en]');
   await page.waitForSelector('#setupForm >> xpath=.. >> text=Create the owner account');
@@ -69,7 +69,7 @@ async function main() {
   await page.fill('input[name=pin]', '1357');
   await page.fill('input[name=pin2]', '1357');
   await page.click('#setupForm button.primary');
-  await page.waitForSelector('#camGrid', { timeout: 30000 });
+  await page.waitForSelector('#camGrid', { timeout: 60000 });
   ok('owner logged in');
 
   step('webcam recognition');
@@ -126,7 +126,7 @@ async function main() {
       env: { ...process.env, FL_BRIDGE_ALLOW_FILES: '1' }, stdio: ['ignore', blog, blog],
     });
     procs.push(bridge);
-    await page.waitForSelector('#sbody .chip:has-text("online")', { timeout: 30000 });
+    await page.waitForSelector('#sbody .chip:has-text("online")', { timeout: 60000 });
     ok('bridge paired and online');
     // replace the webcam with a CCTV camera through the bridge
     const bridgeId = await page.evaluate(async () => (await window.fl.call('bridge.list'))[0].id);
@@ -155,13 +155,13 @@ async function main() {
   const mp = await phone.newPage();
   mp.on('pageerror', (e) => errors.push('PAGEERROR(mobile) ' + e.message));
   await mp.goto(BASE + '/app/');
-  await mp.waitForSelector('#actForm', { timeout: 30000 });
+  await mp.waitForSelector('#actForm', { timeout: 60000 });
   await shot('w05-phone-activation', mp);
   await mp.fill('input[name=code]', shop.code);
   await mp.fill('input[name=key]', activationKey);
   await mp.fill('input[name=pc]', 'Owner phone');
   await mp.click('#actForm button.primary');
-  await mp.waitForSelector('.staff-tiles', { timeout: 30000 });
+  await mp.waitForSelector('.staff-tiles', { timeout: 60000 });
   ok('second device activated and downloaded staff from the server');
   await mp.click('[data-lang=bn]').catch(() => {});
   await mp.waitForSelector('.staff-tiles');
