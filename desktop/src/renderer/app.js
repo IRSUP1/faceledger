@@ -433,7 +433,8 @@
   async function reloadProducts() {
     try { S.products = await fl.call('svc.products'); $('#productList').innerHTML = S.products.map((p) => `<option value="${esc(p.name)}">`).join(''); } catch (e) {}
     try { S.catalog = await fl.call('svc.listProducts'); } catch (e) { S.catalog = S.catalog || []; }
-    if (S.tab === 'settings' && S.settingsTab === 'products') renderSettings();
+    try { S.stock = await fl.call('svc.stockLevels'); } catch (e) { S.stock = S.stock || {}; }
+    if (S.tab === 'settings' && (S.settingsTab === 'products' || S.settingsTab === 'suppliers')) renderSettings();
   }
   async function reloadSettings() { try { S.settings = await fl.call('svc.getSettings'); } catch (e) {} }
   async function reloadDetail() {
@@ -453,7 +454,8 @@
       const jobs = [];
       if (['customers', 'entries', 'visits', 'sms'].some((x) => tb.has(x))) jobs.push(reloadCustomers());
       if (tb.has('customers')) jobs.push(reloadFaces());
-      if (tb.has('products')) jobs.push(reloadProducts());
+      if (tb.has('products') || tb.has('stock_moves')) jobs.push(reloadProducts());
+      if (['suppliers', 'purchases'].some((x) => tb.has(x)) && S.tab === 'settings' && S.settingsTab === 'suppliers') jobs.push(Promise.resolve().then(renderSettings));
       if (tb.has('settings')) jobs.push(reloadSettings());
       await Promise.all(jobs);
       if (S.current && ['customers', 'entries', 'visits', 'sms'].some((x) => tb.has(x))) await reloadDetail();
@@ -1181,8 +1183,9 @@
     if (!S.rep.from) { const [a, b] = rangeFor('today'); S.rep.from = a; S.rep.to = b; }
     const [from, to] = rangeFor(S.rep.preset);
     S.rep.from = from; S.rep.to = to;
-    let rep;
+    let rep, stock;
     try { rep = await call('svc.report', { from, to }); } catch (e) { return; }
+    try { stock = await call('svc.stockReport'); } catch (e) { stock = null; }
     S.rep.data = rep;
     const T = rep.totals;
     const maxItem = Math.max(1, ...rep.items.map((i) => i.amount));
@@ -1207,6 +1210,10 @@
         ${T.cogs > 0 ? `<section class="panel"><div class="panel-h"><h3>${t('rep_profit_by_product')}</h3></div><div class="scroll"><table><thead><tr><th>${t('product')}</th><th class="num">${t('rep_sold')}</th><th class="num">${t('rep_revenue')}</th><th class="num">${t('rep_profit')}</th></tr></thead><tbody>${[...rep.items].filter((i) => i.cost > 0).sort((a, b) => b.profit - a.profit).slice(0, 20).map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td><td class="num ${i.profit < 0 ? 'minus' : 'plus'}">${fmt(i.profit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('rep_debtors')}</h3>${can('sms.send') ? `<input id="minDue" inputmode="decimal" style="width:110px" placeholder="${t('min_due')}"><button id="smsAll">${t('rep_sms_all')}</button>` : ''}<button id="dCsv">CSV</button></div>
           <div class="scroll"><table><tbody>${rep.debtors.map((d) => `<tr data-open="${esc(d.id)}" style="cursor:pointer"><td>${esc(d.name)}<br><small class="muted">${esc(d.phone || '')}</small></td><td><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></td><td class="num plus">${fmt(d.due)}</td></tr>`).join('')}</tbody></table></div></section>
+        ${stock && (stock.lowStock.length || stock.expiringSoon.length) ? `<section class="panel"><div class="panel-h"><h3>${t('stock_alerts')}</h3><small class="muted">${t('stock_value')}: ${fmt(stock.stockValue, false)}</small></div><div class="scroll"><table><tbody>
+          ${stock.lowStock.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip owes">${t('low')}</span></td><td class="num">${fmtNum(p.stock)}${p.unit ? ' ' + esc(p.unit) : ''}</td></tr>`).join('')}
+          ${stock.expiringSoon.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip warn">${t('expiring')}</span></td><td class="num"><small class="muted">${fmtDate(p.expiry, { day: 'numeric', month: 'short' })}</small></td></tr>`).join('')}
+        </tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('due_aging')}</h3></div><div class="scroll"><table><tbody>
           ${[['aging_0', 'd0', 'n0'], ['aging_30', 'd30', 'n30'], ['aging_60', 'd60', 'n60'], ['aging_90', 'd90', 'n90']].map(([lbl, dk, nk]) => `<tr><td>${t(lbl)} <small class="muted">(${fmtNum(rep.dueAging[nk])})</small></td><td class="num ${dk === 'd90' && rep.dueAging[dk] ? 'plus' : ''}">${fmt(rep.dueAging[dk], false)}</td></tr>`).join('')}
         </tbody></table></div></section>
@@ -1226,6 +1233,7 @@
         </tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('rep_expenses')}</h3></div><div class="scroll">${rep.expenses.length ? `<table><tbody>${rep.expenses.map((x) => `<tr><td>${esc(x.category || '—')}<br><small class="muted">${esc([x.note, x.staff].filter(Boolean).join(' · '))}</small></td><td><small class="muted">${fmtDate(x.at)}</small></td><td class="num">${fmt(x.amount, false)}</td>${can('entry.void') ? `<td><button class="x" data-delexp="${esc(x.id)}" title="${t('cancel_entry')}">✕</button></td>` : ''}</tr>`).join('')}</tbody></table>` : `<div class="empty"><span class="ico">🧾</span>${t('no_expenses')}</div>`}</div></section>
       </div>`;
+    if (stock) $$('[data-prod]', el).forEach((r) => (r.onclick = () => { const p = stock.items.find((x) => x.id === r.dataset.prod); if (p && can('product.manage')) productDialog(p); }));
     const ae = $('#addExp'); if (ae) ae.onclick = expenseDialog;
     $$('[data-delexp]', el).forEach((b) => (b.onclick = async () => { if (confirm(t('exp_delete_confirm'))) { await call('svc.deleteExpense', { id: b.dataset.delexp }); renderReports(); } }));
     $$('[data-p]', el).forEach((b) => (b.onclick = () => { S.rep.preset = b.dataset.p; renderReports(); }));
@@ -1264,7 +1272,7 @@
 
   // ---------- settings ----------
   function settingsTabs() {
-    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['products', 'set_products', can('product.manage')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')], ['privacy', 'set_privacy', true],
+    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['products', 'set_products', can('product.manage')], ['suppliers', 'set_suppliers', can('product.manage')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')], ['privacy', 'set_privacy', true],
       ['staff', 'set_staff', can('staff.manage')], ['sms', 'set_sms', can('settings.manage')], ['printer', 'set_printer', can('cameras.manage')], ['backup', 'set_backup', can('backup.manage')], ['activity', 'set_activity', can('settings.manage')]];
     return tabs.filter((x) => x[2]);
   }
@@ -1274,7 +1282,7 @@
     $('#v-settings').innerHTML = `<div class="settings"><nav class="panel snav">${tabs.map(([k, l]) => `<button data-st="${k}" class="${k === S.settingsTab ? 'on' : ''}">${t(l)}</button>`).join('')}</nav><section class="panel sbody" id="sbody"></section></div>`;
     $$('[data-st]').forEach((b) => (b.onclick = () => { S.settingsTab = b.dataset.st; renderSettings(); }));
     const body = $('#sbody');
-    const fn = { about: setAbout, shop: setShop, products: setProducts, cameras: setCameras, recognition: setRecognition, privacy: setPrivacy, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
+    const fn = { about: setAbout, shop: setShop, products: setProducts, suppliers: setSuppliers, cameras: setCameras, recognition: setRecognition, privacy: setPrivacy, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
     try { await fn(body); } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   }
   const saveLocal = async (patch) => { S.app.local = await call('local.set', patch); toast(t('saved')); };
@@ -1330,10 +1338,11 @@
     body.innerHTML = `<div class="prod-head"><h2>${t('set_products')}</h2><button class="primary" id="addProd">+ ${t('add_product')}</button></div>
       <p class="muted">${t('products_hint')}</p>
       ${!list.length ? `<div class="empty">${t('no_products_yet')}</div>` : [...groups.entries()].map(([cat, ps]) => `<section class="panel"><div class="panel-h"><h3>${esc(cat)}</h3></div>
-        <div class="scroll"><table class="prodtbl"><thead><tr><th>${t('product')}</th><th class="num">${t('cost')}</th><th class="num">${t('price')}</th><th class="num">${t('margin')}</th><th></th></tr></thead><tbody>
-        ${ps.map((p) => `<tr class="${p.active === 0 ? 'archived' : ''}" data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b>${p.unit ? ` <small class="muted">/${esc(p.unit)}</small>` : ''}${p.barcode ? `<br><small class="muted mono">${esc(p.barcode)}</small>` : ''}${p.active === 0 ? ` <span class="chip tag">${t('archived')}</span>` : ''}</td>
+        <div class="scroll"><table class="prodtbl"><thead><tr><th>${t('product')}</th><th class="num">${t('stock')}</th><th class="num">${t('cost')}</th><th class="num">${t('price')}</th><th class="num">${t('margin')}</th><th></th></tr></thead><tbody>
+        ${ps.map((p) => { const stk = (S.stock && S.stock[p.id]) || 0; const low = p.reorder > 0 && stk * 1000 <= p.reorder; return `<tr class="${p.active === 0 ? 'archived' : ''}" data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b>${p.unit ? ` <small class="muted">/${esc(p.unit)}</small>` : ''}${p.barcode ? `<br><small class="muted mono">${esc(p.barcode)}</small>` : ''}${p.active === 0 ? ` <span class="chip tag">${t('archived')}</span>` : ''}</td>
+          <td class="num ${low ? 'low' : ''}">${fmtNum(stk)}${low ? ` <span class="chip owes">${t('low')}</span>` : ''}</td>
           <td class="num">${p.cost ? fmt(p.cost, false) : '—'}</td><td class="num">${p.price ? fmt(p.price, false) : '—'}</td><td class="num">${margin(p) != null ? margin(p) + '%' : '—'}</td>
-          <td class="rowact"><button data-edit="${esc(p.id)}" class="ghost sm">${t('edit')}</button></td></tr>`).join('')}
+          <td class="rowact"><button data-edit="${esc(p.id)}" class="ghost sm">${t('edit')}</button></td></tr>`; }).join('')}
         </tbody></table></div></section>`).join('')}`;
     $('#addProd').onclick = () => productDialog(null);
     body.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => productDialog(list.find((p) => p.id === b.dataset.edit))));
@@ -1341,6 +1350,8 @@
 
   function productDialog(p) {
     const units = ['pcs', 'kg', 'g', 'litre', 'ml', 'dozen', 'box', 'packet', 'foot', 'metre'];
+    const curStock = p ? (S.stock && S.stock[p.id]) || 0 : 0;
+    const reorderQty = p && p.reorder ? p.reorder / 1000 : '';
     openDialog({
       html: `<h2>${p ? t('edit_product') : t('add_product')}</h2>
         <label>${t('product_name')}<input name="name" value="${p ? esc(p.name) : ''}" autocomplete="off"></label>
@@ -1348,7 +1359,10 @@
         <label>${t('price')}<input name="price" inputmode="decimal" placeholder="0" value="${p && p.price ? esc(M.toInputString(p.price)) : ''}"></label></div>
         <div class="grid2"><label>${t('unit')}<input name="unit" list="unitList" value="${p ? esc(p.unit || '') : ''}" autocomplete="off"><datalist id="unitList">${units.map((u) => `<option value="${u}">`).join('')}</datalist></label>
         <label>${t('category')}<input name="category" value="${p ? esc(p.category || '') : ''}" autocomplete="off"></label></div>
-        <label>${t('barcode')}<input name="barcode" value="${p ? esc(p.barcode || '') : ''}" autocomplete="off" placeholder="${t('barcode_hint')}"></label>
+        <div class="grid2"><label>${t('stock_on_hand')}<input name="stock" inputmode="decimal" value="${p ? esc(fmtNum(curStock)) : ''}" placeholder="0"></label>
+        <label>${t('reorder_at')}<input name="reorder" inputmode="decimal" value="${esc(reorderQty)}" placeholder="0"></label></div>
+        <div class="grid2"><label>${t('barcode')}<input name="barcode" value="${p ? esc(p.barcode || '') : ''}" autocomplete="off" placeholder="${t('barcode_hint')}"></label>
+        <label>${t('expiry_date')}<input name="expiry" type="date" value="${p && p.expiry ? toDateInput(p.expiry) : ''}"></label></div>
         ${p ? `<label class="check"><input type="checkbox" name="active" ${p.active !== 0 ? 'checked' : ''}> ${t('active_in_quicksell')}</label>` : ''}
         <div class="err"></div>
         <div class="dlg-foot">${p ? `<button type="button" class="danger ghost" id="delProd">${t('delete')}</button>` : '<span></span>'}<div><button type="button" class="ghost" data-close>${t('cancel')}</button><button class="primary">${t('save')}</button></div></div>`,
@@ -1360,10 +1374,139 @@
         if (!name) fail(t('name_required'));
         const payload = { id: p ? p.id : undefined, name,
           price: f.price.value.trim() ? M.toPaisa(f.price.value) : 0, cost: f.cost.value.trim() ? M.toPaisa(f.cost.value) : 0,
-          unit: f.unit.value.trim(), category: f.category.value.trim(), barcode: f.barcode.value.trim() };
+          unit: f.unit.value.trim(), category: f.category.value.trim(), barcode: f.barcode.value.trim(),
+          reorder: f.reorder.value.trim() ? M.toQty(f.reorder.value) : 0,
+          expiry: f.expiry.value ? new Date(f.expiry.value + 'T00:00:00').getTime() : 0 };
         if (p) payload.active = f.active.checked;
-        await call('svc.saveProduct', payload, { quiet: true });
+        const r = await call('svc.saveProduct', payload, { quiet: true });
+        // apply any change to the on-hand count as a stock correction
+        const want = f.stock.value.trim() ? M.toQty(f.stock.value) : 0;
+        if (f.stock.value.trim() && want !== curStock) { try { await call('svc.adjustStock', { productId: r.id, qty: want, note: t('stock_edit') }, { quiet: true }); } catch (e) {} }
         toast(t('saved'));
+      },
+    });
+  }
+
+  async function setSuppliers(body) {
+    let list = [];
+    try { list = await fl.call('svc.listSuppliers'); } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+    const active = list.filter((s) => s.active !== 0);
+    body.innerHTML = `<div class="prod-head"><h2>${t('set_suppliers')}</h2><button class="primary" id="addSup">+ ${t('add_supplier')}</button></div>
+      <p class="muted">${t('suppliers_hint')}</p>
+      ${!active.length ? `<div class="empty">${t('no_suppliers_yet')}</div>` : `<section class="panel"><div class="scroll"><table class="prodtbl"><thead><tr><th>${t('supplier')}</th><th class="num">${t('you_owe')}</th><th></th></tr></thead><tbody>
+        ${active.map((s) => `<tr data-sup="${esc(s.id)}" style="cursor:pointer"><td><b>${esc(s.name)}</b>${s.phone ? `<br><small class="muted">${esc(s.phone)}</small>` : ''}</td>
+          <td class="num ${s.owed > 0 ? 'plus' : ''}">${s.owed ? fmt(s.owed) : '—'}</td><td class="rowact">›</td></tr>`).join('')}
+        </tbody></table></div></section>`}`;
+    $('#addSup').onclick = () => supplierDialog(null);
+    body.querySelectorAll('[data-sup]').forEach((r) => (r.onclick = () => supplierLedger(r.dataset.sup)));
+  }
+
+  function supplierDialog(s) {
+    openDialog({
+      html: `<h2>${s ? t('edit_supplier') : t('add_supplier')}</h2>
+        <label>${t('supplier_name')}<input name="name" value="${s ? esc(s.name) : ''}" autocomplete="off"></label>
+        <label>${t('phone')}<input name="phone" value="${s ? esc(s.phone || '') : ''}" autocomplete="off"></label>
+        <label>${t('notes')}<input name="notes" value="${s ? esc(s.notes || '') : ''}" autocomplete="off"></label>
+        <div class="err"></div>
+        <div class="dlg-foot">${s ? `<button type="button" class="danger ghost" id="delSup">${t('delete')}</button>` : '<span></span>'}<div><button type="button" class="ghost" data-close>${t('cancel')}</button><button class="primary">${t('save')}</button></div></div>`,
+      onOpen() {
+        if (s) $('#delSup').onclick = async () => { if (!confirm(t('delete_supplier_confirm', { name: s.name }))) return; await call('svc.deleteSupplier', { id: s.id }); closeDialog(); toast(t('deleted')); };
+      },
+      async onSubmit(f) {
+        if (!f.name.value.trim()) fail(t('name_required'));
+        await call('svc.saveSupplier', { id: s ? s.id : undefined, name: f.name.value.trim(), phone: f.phone.value.trim(), notes: f.notes.value.trim() }, { quiet: true });
+        toast(t('saved'));
+      },
+    });
+  }
+
+  async function supplierLedger(id) {
+    let d;
+    try { d = await fl.call('svc.getSupplier', { id }); } catch (e) { toast(e.message, 'bad'); return; }
+    const s = d.supplier;
+    const typeLabel = { purchase: t('tx_purchase'), payment: t('tx_paid_supplier'), return: t('tx_return'), void: t('tx_void') };
+    openDialog({
+      wide: true,
+      html: `<div class="sup-h"><h2>${esc(s.name)}</h2><button type="button" class="linkish" id="editSup">${t('edit')}</button></div>
+        ${s.phone ? `<div class="muted">${esc(s.phone)}</div>` : ''}
+        <div class="due-box ${d.owed > 0 ? 'owes' : 'clear'}"><span>${t('you_owe')}</span><strong>${fmt(Math.max(0, d.owed))}</strong></div>
+        <div class="row-btns"><button type="button" class="primary" id="stockIn">+ ${t('stock_in')}</button><button type="button" id="paySup" ${d.owed > 0 ? '' : 'disabled'}>${t('pay_supplier')}</button></div>
+        <div class="sec"><h4>${t('history')}</h4>${d.ledger.length ? `<table class="ledger"><tbody>${d.ledger.map((e) => { const voided = d.voided && d.voided.has && d.voided.has(e.id); const amt = e.type === 'purchase' ? e.total : e.amount; return `<tr class="${voided || e.type === 'void' ? 'voided' : ''}"><td>${fmtDate(e.created_at)}<br><small class="muted">${typeLabel[e.type] || e.type}${e.type === 'purchase' && e.items ? ' · ' + esc(e.items.map((i) => i.name).slice(0, 3).join(', ')) : ''}${e.note ? ' · ' + esc(e.note) : ''}</small></td><td class="num">${amt != null ? fmt(amt, false) : ''}</td></tr>`; }).join('')}</tbody></table>` : `<small class="muted">${t('no_history')}</small>`}</div>
+        <div class="dlg-foot"><button type="button" data-close>${t('close')}</button></div>`,
+      onOpen() {
+        $('#editSup').onclick = () => { closeDialog(); supplierDialog(s); };
+        $('#stockIn').onclick = () => { closeDialog(); purchaseDialog(s); };
+        const pay = $('#paySup');
+        if (pay) pay.onclick = () => { closeDialog(); paySupplierDialog(s, d.owed); };
+      },
+    });
+  }
+
+  function paySupplierDialog(s, owed) {
+    openDialog({
+      html: `<h2>${t('pay_supplier')}</h2><div class="muted">${esc(s.name)} · ${t('you_owe')} ${fmt(Math.max(0, owed))}</div>
+        <label>${t('amount')}<input name="amount" inputmode="decimal" value="${owed > 0 ? esc(M.toInputString(owed)) : ''}"></label>
+        <label>${t('note')}<input name="note" autocomplete="off"></label>${foot(t('save'))}`,
+      async onSubmit(f) {
+        const amount = M.toPaisa(f.amount.value);
+        if (!amount || amount <= 0) fail(t('bad_number'));
+        await call('svc.paySupplier', { supplierId: s.id, amount, note: f.note.value }, { quiet: true });
+        toast(t('saved'));
+      },
+    });
+  }
+
+  function purchaseDialog(s) {
+    const row = (it = {}) => `<div class="it" data-pid="${esc(it.product_id || '')}"><input class="nm" list="productList" placeholder="${t('item')}" autocomplete="off" value="${esc(it.name || '')}">
+      <input class="qt" inputmode="decimal" value="${esc(it.qty || 1)}"><input class="pr" inputmode="decimal" placeholder="0" value="${it.cost != null ? esc(M.toInputString(it.cost)) : ''}">
+      <span class="lt">—</span><button type="button" class="x rm" title="✕">✕</button></div>`;
+    const costOf = (name) => { const p = catForName(name); return p && p.cost ? p.cost : null; };
+    const catForName = (name) => (S.catalog || []).find((x) => x.name.toLowerCase() === String(name).trim().toLowerCase());
+    openDialog({
+      wide: true,
+      html: `<h2>${t('stock_in')} — ${esc(s.name)}</h2>
+        <div class="items"><div class="it ih"><span>${t('item')}</span><span>${t('qty')}</span><span>${t('cost')}</span><span class="lt">${t('total')}</span><span></span></div>
+        <div id="rows">${row()}</div></div>
+        <div><button type="button" id="addRow">${t('add_item')}</button></div>
+        <label>${t('expiry_date')} <small class="muted">(${t('optional')})</small><input name="expiry" type="date"></label>
+        <div class="sumrow"><span><b>${t('total')}</b></span><b id="sTotal">${fmt(0)}</b></div>
+        <label>${t('paid_now')}<div class="paidrow"><input name="paid" inputmode="decimal"><button type="button" id="pFull">${t('full')}</button><button type="button" id="pNone">${t('none')}</button></div></label>
+        <div class="sumrow"><span>${t('added_to_owed')}</span><b id="sOwe" class="plus">${fmt(0)}</b></div>
+        <label>${t('note')}<input name="note" autocomplete="off"></label>${foot(t('save'))}`,
+      onOpen(f) {
+        let paidTouched = false;
+        const items = () => $$('#rows .it', f).map((r) => ({ name: r.querySelector('.nm').value.trim(), qty: M.toQty(r.querySelector('.qt').value), cost: M.toPaisa(r.querySelector('.pr').value), el: r }));
+        const recalc = () => {
+          let total = 0;
+          for (const it of items()) { const ok = it.name && !Number.isNaN(it.qty) && !Number.isNaN(it.cost); const lt = ok ? M.lineTotal(it.qty, it.cost) : 0; it.el.querySelector('.lt').textContent = ok ? fmt(lt, false) : '—'; total += lt; }
+          if (!paidTouched) f.paid.value = total ? M.toInputString(total) : '';
+          const paid = M.toPaisa(f.paid.value) || 0;
+          $('#sTotal').textContent = fmt(total);
+          $('#sOwe').textContent = fmt(Math.max(0, total - paid));
+        };
+        const wire = (r) => {
+          const nm = r.querySelector('.nm'), pr = r.querySelector('.pr');
+          nm.addEventListener('change', () => { const p = catForName(nm.value); if (p) r.dataset.pid = p.id; const c = costOf(nm.value); if (c != null && !pr.value) pr.value = M.toInputString(c); recalc(); });
+          pr.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#addRow').click(); } });
+          r.querySelector('.rm').onclick = () => { if ($$('#rows .it', f).length > 1) r.remove(); else { nm.value = ''; pr.value = ''; r.dataset.pid = ''; } recalc(); };
+        };
+        $$('#rows .it', f).forEach(wire);
+        f.addEventListener('input', (e) => { if (e.target.name === 'paid') paidTouched = true; recalc(); });
+        $('#addRow').onclick = () => { $('#rows').insertAdjacentHTML('beforeend', row()); const r = $('#rows').lastElementChild; wire(r); r.querySelector('.nm').focus(); };
+        $('#pFull').onclick = () => { paidTouched = false; recalc(); };
+        $('#pNone').onclick = () => { paidTouched = true; f.paid.value = '0'; recalc(); };
+        recalc();
+      },
+      async onSubmit(f) {
+        const expiry = f.expiry.value ? new Date(f.expiry.value + 'T00:00:00').getTime() : 0;
+        const its = $$('#rows .it', f).map((r) => ({ name: r.querySelector('.nm').value.trim(), qty: M.toQty(r.querySelector('.qt').value), cost: M.toPaisa(r.querySelector('.pr').value), productId: r.dataset.pid || undefined, expiry: expiry || undefined })).filter((i) => i.name);
+        if (!its.length) fail(t('need_item'));
+        if (its.some((i) => Number.isNaN(i.qty) || Number.isNaN(i.cost) || i.cost < 0 || i.qty <= 0)) fail(t('bad_number'));
+        const total = its.reduce((a, i) => a + M.lineTotal(i.qty, i.cost), 0);
+        const paid = f.paid.value.trim() === '' ? 0 : M.toPaisa(f.paid.value);
+        if (Number.isNaN(paid) || paid < 0 || paid > total) fail(t('bad_number'));
+        await call('svc.createPurchase', { supplierId: s.id, items: its, paid, note: f.note.value }, { quiet: true });
+        toast(t('stock_in_saved'));
       },
     });
   }

@@ -202,6 +202,12 @@ dialog label.check input{margin-top:3px}
 .prodtbl{width:100%}.prodtbl th{font-size:11.5px;color:var(--muted);text-transform:uppercase;text-align:left}.prodtbl .num{text-align:right}.prodtbl tr.archived{opacity:.55}
 .prodtbl .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px}.prodtbl .rowact{text-align:right}
 .dlg-foot .danger.ghost{color:var(--due)}.sm{font-size:12.5px;padding:4px 10px}
+.prodtbl .num.low{color:var(--due);font-weight:800}
+.sup-h{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.linkish{background:none;border:none;color:var(--accent,#2490ef);cursor:pointer;font-weight:700;padding:4px}
+.row-btns{display:flex;gap:8px;margin:10px 0}.row-btns button{flex:1}
+table.ledger{width:100%}table.ledger td{padding:7px 2px;border-bottom:1px solid var(--line,#eef1f4);vertical-align:top}table.ledger .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+table.ledger tr.voided td{opacity:.5;text-decoration:line-through}
 .items .ih{font-size:11.5px;color:var(--muted);font-weight:700;text-transform:uppercase}
 .sumrow{display:flex;justify-content:space-between;font-size:16px}
 .sumrow b{font-variant-numeric:tabular-nums}

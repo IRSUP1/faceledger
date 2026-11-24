@@ -177,6 +177,52 @@ const dueText = async (p, scope) => (await p.textContent(`${scope} .due-box stro
   ok('profit stat and profit-by-product panel shown');
   await p.screenshot({ path: path.join(OUT, 'b03-profit.png') });
 
+  // --- Batch 4: supplier, stock-in, stock levels, low-stock, stock alerts ---
+  await p.click('#nav [data-tab=settings]');
+  await p.click('[data-st=suppliers]');
+  await p.waitForSelector('#addSup');
+  await p.click('#addSup');
+  await p.fill('dialog input[name=name]', 'Rahim Wholesale');
+  await p.fill('dialog input[name=phone]', '01800-111111');
+  await p.click('dialog button.primary');
+  await p.waitForFunction(() => /Rahim/.test(document.querySelector('#sbody')?.textContent || ''), null, { timeout: 8000 });
+  ok('supplier added');
+
+  // stock-in 10 Cola @ cost 20, unpaid => owe ৳200
+  await p.click('#sbody tr[data-sup]:has-text("Rahim")');
+  await p.waitForSelector('dialog #stockIn');
+  await p.click('dialog #stockIn');
+  await p.waitForSelector('dialog #rows .it');
+  await p.fill('dialog #rows .it:nth-child(1) .nm', 'Cola');
+  await p.fill('dialog #rows .it:nth-child(1) .qt', '10');
+  await p.fill('dialog #rows .it:nth-child(1) .pr', '20');
+  await p.click('dialog #pNone');
+  await p.waitForFunction(() => document.querySelector('#sTotal')?.textContent.includes('200'), null, { timeout: 4000 });
+  await p.click('dialog button.primary');
+  await p.waitForSelector('#sbody', { timeout: 8000 });
+  ok('stock-in recorded against the supplier');
+
+  // supplier now shows ৳200 owed
+  await p.waitForFunction(() => /200/.test([...document.querySelectorAll('#sbody .num')].map((x) => x.textContent).join(' ')), null, { timeout: 8000 });
+  ok('supplier ledger shows ৳200 owed');
+
+  // products tab: Cola stock = 10 bought − 2 sold (Batch 3) = 8
+  await p.click('[data-st=products]');
+  await p.waitForFunction(() => { const tr = [...document.querySelectorAll('#sbody .prodtbl tbody tr')].find((r) => /Cola/.test(r.textContent)); return tr && /\b8\b/.test(tr.children[1].textContent); }, null, { timeout: 8000 });
+  ok('Cola stock shows 8 (10 in − 2 sold)');
+
+  // set a reorder point above stock -> low badge + stock alert
+  await p.click('#sbody .prodtbl tr:has-text("Cola") [data-edit]');
+  await p.fill('dialog input[name=reorder]', '20');
+  await p.click('dialog button.primary');
+  await p.waitForFunction(() => { const tr = [...document.querySelectorAll('#sbody .prodtbl tbody tr')].find((r) => /Cola/.test(r.textContent)); return tr && /low/i.test(tr.textContent); }, null, { timeout: 8000 });
+  ok('low-stock badge shown once reorder point set');
+
+  await p.click('#nav [data-tab=reports]');
+  await p.waitForFunction(() => /Stock alerts/i.test(document.querySelector('#v-reports')?.textContent || ''), null, { timeout: 8000 });
+  ok('stock-alerts panel shown in reports');
+  await p.screenshot({ path: path.join(OUT, 'b04-stock.png') });
+
   const bad = errs.filter((e) => !/WebGL|swiftshader|GPU|favicon/i.test(e));
   if (bad.length) { console.log('  ! errors:', bad.slice(0, 6)); process.exit(1); }
   await b.close();

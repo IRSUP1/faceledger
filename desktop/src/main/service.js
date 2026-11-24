@@ -5,7 +5,7 @@
  * the logged-in staff member, written to the audit log, and marked for sync.
  */
 const crypto = require('node:crypto');
-const { validateRow, validateEntry, summarize } = require('../shared/schema');
+const { validateRow, validateEntry, validatePurchase, summarize, summarizePurchases, toQtyMilli, fromQtyMilli } = require('../shared/schema');
 const { normalizeBD, fillTemplate, smsParts } = require('../shared/phone');
 const money = require('../shared/money');
 const { pruneDescriptors } = require('../shared/matcher');
@@ -56,7 +56,7 @@ class Service {
   }
   requireWritable(kind) {
     const st = this.ctx.licenceState();
-    if (st === 'readonly' && ['sale', 'register', 'sms', 'face'].includes(kind))
+    if (st === 'readonly' && ['sale', 'register', 'sms', 'face', 'purchase'].includes(kind))
       throw err('Your FaceLedger subscription has expired. You can still view accounts and take payments. Please renew to continue sales.', 'licence');
     if (st === 'none') throw err('This PC is not activated', 'licence');
   }
@@ -334,10 +334,11 @@ class Service {
       for (const it of clean) { // learn the last-sold price without wiping managed cost/unit/barcode
         const ex = this.db.getRow('products', it.product_id);
         this.save('products', { ...(ex || {}), id: it.product_id, name: it.name, price: it.price, active: ex && ex.active != null ? ex.active : 1 });
+        this.stockMove(it.product_id, -toQtyMilli(it.qty), 'sale', entry.id); // goods leave stock
       }
       this.audit('sale.create', entry.id, { customerId, total, paid: entry.paid, discount: disc, roundoff });
     });
-    this.changed('entries', 'products');
+    this.changed('entries', 'products', 'stock_moves');
     return { id: entry.id, total, roundoff, due: total - entry.paid };
   }
   createReturn({ customerId, amount, refunded, note }) {
@@ -406,8 +407,14 @@ class Service {
     if (this.db.get("SELECT 1 FROM entries WHERE type = 'void' AND ref_id = ? AND deleted = 0", entryId)) throw err('Already cancelled', 'invalid');
     if (!str(reason, 300)) throw err('Please give a reason', 'invalid');
     const entry = { id: uid(), customer_id: target.customer_id, type: 'void', ref_id: entryId, note: str(reason, 300), staff_id: staff.id, device_id: this.ctx.deviceId() };
-    this.db.tx(() => { this.save('entries', entry); this.audit('entry.void', entryId, { reason, type: target.type }); });
-    this.changed('entries');
+    this.db.tx(() => {
+      this.save('entries', entry);
+      if (target.type === 'sale') for (const it of target.items || []) { // cancelling a sale puts the goods back
+        if (it.product_id) this.stockMove(it.product_id, toQtyMilli(it.qty), 'reverse', entry.id);
+      }
+      this.audit('entry.void', entryId, { reason, type: target.type });
+    });
+    this.changed('entries', 'stock_moves');
     return { id: entry.id };
   }
   getEntry({ id }) {
@@ -426,7 +433,7 @@ class Service {
   listProducts({ includeArchived } = {}) {
     this.session.require('customer.view');
     const where = includeArchived ? '' : ' AND (active IS NULL OR active = 1)';
-    return this.db.all(`SELECT id, name, price, cost, unit, barcode, category, active FROM products WHERE deleted = 0${where} ORDER BY category, name`);
+    return this.db.all(`SELECT id, name, price, cost, unit, barcode, category, active, reorder, expiry FROM products WHERE deleted = 0${where} ORDER BY category, name`);
   }
   findByBarcode({ code }) {
     this.session.require('customer.view');
@@ -435,7 +442,7 @@ class Service {
     const r = this.db.get('SELECT id, name, price, cost, unit, barcode, category, active FROM products WHERE barcode = ? AND deleted = 0 LIMIT 1', bc);
     return r || null;
   }
-  saveProduct({ id, name, price, cost, unit, barcode, category, active }) {
+  saveProduct({ id, name, price, cost, unit, barcode, category, active, reorder, expiry }) {
     this.session.require('product.manage');
     name = str(name, 120);
     if (!name) throw err('Name is required', 'invalid');
@@ -454,6 +461,8 @@ class Service {
       barcode: barcode !== undefined ? bc : (ex ? ex.barcode : ''),
       category: category !== undefined ? str(category, 40) : (ex ? ex.category : ''),
       active: active !== undefined ? (active ? 1 : 0) : (ex && ex.active != null ? ex.active : 1),
+      reorder: reorder !== undefined ? Math.max(0, toQtyMilli(reorder)) : (ex ? ex.reorder : 0), // stored in milli-units
+      expiry: expiry !== undefined ? (expiry ? Number(expiry) : 0) : (ex ? ex.expiry : 0),
     };
     this.save('products', row);
     this.audit('product.save', pid, { name: row.name });
@@ -477,6 +486,135 @@ class Service {
     this.audit('product.delete', id, { name: p.name });
     this.changed('products');
     return { id };
+  }
+
+  // ---------- stock ----------
+  stockMove(productId, qtyMilli, kind, refId) { // internal; always inside a tx
+    if (!productId || !qtyMilli) return;
+    this.save('stock_moves', { id: uid(), product_id: productId, qty: qtyMilli, kind, ref_id: refId || '', at: Date.now(), staff_id: this.session.staff ? this.session.staff.id : '', device_id: this.ctx.deviceId() });
+  }
+  stockLevels() { // { product_id: qty } for products that have any movement
+    this.session.require('customer.view');
+    const out = {};
+    for (const r of this.db.all('SELECT product_id, SUM(qty) m FROM stock_moves WHERE deleted = 0 GROUP BY product_id')) out[r.product_id] = fromQtyMilli(r.m);
+    return out;
+  }
+  adjustStock({ productId, qty, note }) { // set/correct the on-hand count; qty is the NEW level
+    this.session.require('product.manage');
+    const p = this.db.getRow('products', productId);
+    if (!p || p.deleted) throw err('Product not found', 'not_found');
+    const cur = this.db.get('SELECT SUM(qty) m FROM stock_moves WHERE product_id = ? AND deleted = 0', productId);
+    const delta = toQtyMilli(qty) - (cur && cur.m ? cur.m : 0);
+    if (!delta) return { id: productId };
+    this.db.tx(() => { this.stockMove(productId, delta, 'adjust', ''); this.audit('stock.adjust', productId, { to: qty, note: str(note, 120) }); });
+    this.changed('stock_moves');
+    return { id: productId };
+  }
+  stockReport() {
+    this.session.require('reports.view');
+    const levels = this.stockLevels();
+    const prods = this.db.all('SELECT id, name, unit, cost, price, reorder, expiry, category, active FROM products WHERE deleted = 0 ORDER BY name');
+    const now = Date.now(), SOON = 30 * 86400e3;
+    const rows = prods.map((p) => ({ ...p, stock: levels[p.id] || 0, reorderQty: fromQtyMilli(p.reorder || 0) }));
+    const stockValue = rows.reduce((s, p) => s + Math.round(Math.max(0, p.stock) * (p.cost || 0)), 0);
+    return {
+      stockValue,
+      lowStock: rows.filter((p) => p.active !== 0 && p.reorder > 0 && toQtyMilli(p.stock) <= p.reorder).sort((a, b) => a.stock - b.stock),
+      expiringSoon: rows.filter((p) => p.expiry && p.expiry <= now + SOON && p.stock > 0).sort((a, b) => a.expiry - b.expiry),
+      items: rows.filter((p) => p.active !== 0).sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  }
+
+  // ---------- suppliers & purchasing ----------
+  supplierOrThrow(id) { const s = this.db.getRow('suppliers', id); if (!s || s.deleted) throw err('Supplier not found', 'not_found'); return s; }
+  purchasesOf(id) { return this.db.all('SELECT * FROM purchases WHERE supplier_id = ? AND deleted = 0', id).map((e) => this.db.decode('purchases', e)); }
+  listSuppliers() {
+    this.session.require('customer.view');
+    const sup = this.db.all("SELECT id, name, phone, notes, active, created_at FROM suppliers WHERE deleted = 0 ORDER BY name");
+    const owed = Object.fromEntries(this.db.all(`SELECT supplier_id, SUM(CASE type WHEN 'purchase' THEN total - paid WHEN 'payment' THEN -amount WHEN 'return' THEN -(amount - COALESCE(refunded, 0)) ELSE 0 END) owed, MAX(created_at) last_tx
+      FROM purchases WHERE deleted = 0 AND type != 'void' AND id NOT IN (SELECT ref_id FROM purchases WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL) GROUP BY supplier_id`).map((r) => [r.supplier_id, r]));
+    return sup.map((s) => ({ ...s, owed: (owed[s.id] && owed[s.id].owed) || 0, last_tx: owed[s.id] && owed[s.id].last_tx }));
+  }
+  getSupplier({ id }) {
+    this.session.require('customer.view');
+    const s = this.supplierOrThrow(id);
+    const rows = this.purchasesOf(id).sort((a, b) => b.created_at - a.created_at);
+    return { supplier: s, ...summarizePurchases(rows), ledger: rows };
+  }
+  saveSupplier({ id, name, phone, notes, active }) {
+    this.session.require('product.manage');
+    name = str(name, 120);
+    if (!name) throw err('Name is required', 'invalid');
+    const ex = id ? this.db.getRow('suppliers', id) : null;
+    const row = { ...(ex || {}), id: id || uid(), name, phone: str(phone, 30), notes: str(notes, 500), active: active !== undefined ? (active ? 1 : 0) : (ex && ex.active != null ? ex.active : 1) };
+    this.save('suppliers', row);
+    this.audit('supplier.save', row.id, { name });
+    this.changed('suppliers');
+    return { id: row.id };
+  }
+  deleteSupplier({ id }) {
+    this.session.require('product.manage');
+    const s = this.supplierOrThrow(id);
+    this.save('suppliers', { ...s, deleted: 1 });
+    this.audit('supplier.delete', id, { name: s.name });
+    this.changed('suppliers');
+    return { id };
+  }
+  createPurchase({ supplierId, items, paid, note }) { // stock-in from a supplier
+    const staff = this.session.require('product.manage');
+    this.requireWritable('purchase');
+    this.supplierOrThrow(supplierId);
+    const clean = (items || []).map((it) => {
+      const name = str(it.name, 120); if (!name) return null;
+      const pid = it.productId || productId(name);
+      const line = { name, qty: Number(it.qty), cost: Number(it.cost), product_id: pid };
+      if (it.expiry) line.expiry = Number(it.expiry);
+      return line;
+    }).filter(Boolean);
+    const total = clean.reduce((s, it) => s + Math.round(it.qty * it.cost), 0);
+    const entry = { id: uid(), supplier_id: supplierId, type: 'purchase', items: clean, total, paid: Number(paid) || 0, note: str(note, 300), staff_id: staff.id, device_id: this.ctx.deviceId() };
+    const e = validatePurchase(entry);
+    if (e) throw err(e, 'invalid');
+    this.db.tx(() => {
+      this.save('purchases', entry);
+      for (const it of clean) {
+        const ex = this.db.getRow('products', it.product_id);
+        this.save('products', { ...(ex || {}), id: it.product_id, name: it.name, cost: it.cost, active: ex && ex.active != null ? ex.active : 1, ...(it.expiry ? { expiry: it.expiry } : {}) });
+        this.stockMove(it.product_id, toQtyMilli(it.qty), 'purchase', entry.id); // goods arrive
+      }
+      this.audit('purchase.create', entry.id, { supplierId, total, paid: entry.paid });
+    });
+    this.changed('purchases', 'products', 'stock_moves');
+    return { id: entry.id, total, owed: total - entry.paid };
+  }
+  paySupplier({ supplierId, amount, note }) {
+    const staff = this.session.require('payment.create');
+    this.requireWritable('purchase');
+    this.supplierOrThrow(supplierId);
+    const entry = { id: uid(), supplier_id: supplierId, type: 'payment', amount: Math.round(Number(amount) || 0), note: str(note, 300), staff_id: staff.id, device_id: this.ctx.deviceId() };
+    const e = validatePurchase(entry);
+    if (e) throw err(e, 'invalid');
+    this.db.tx(() => { this.save('purchases', entry); this.audit('supplier.pay', entry.id, { supplierId, amount: entry.amount }); });
+    this.changed('purchases');
+    return { id: entry.id };
+  }
+  voidPurchase({ purchaseId, reason }) {
+    const staff = this.session.require('entry.void');
+    const target = this.db.getRow('purchases', purchaseId);
+    if (!target || target.deleted) throw err('Entry not found', 'not_found');
+    if (target.type === 'void') throw err('This entry cannot be cancelled', 'invalid');
+    if (this.db.get("SELECT 1 FROM purchases WHERE type = 'void' AND ref_id = ? AND deleted = 0", purchaseId)) throw err('Already cancelled', 'invalid');
+    if (!str(reason, 300)) throw err('Please give a reason', 'invalid');
+    const entry = { id: uid(), supplier_id: target.supplier_id, type: 'void', ref_id: purchaseId, note: str(reason, 300), staff_id: staff.id, device_id: this.ctx.deviceId() };
+    this.db.tx(() => {
+      this.save('purchases', entry);
+      if (target.type === 'purchase') for (const it of target.items || []) {
+        if (it.product_id) this.stockMove(it.product_id, -toQtyMilli(it.qty), 'reverse', entry.id); // undo the stock-in
+      }
+      this.audit('purchase.void', purchaseId, { reason, type: target.type });
+    });
+    this.changed('purchases', 'stock_moves');
+    return { id: entry.id };
   }
 
   // ---------- settings (shared by all PCs of the shop) ----------

@@ -70,6 +70,45 @@
         barcode: { type: 'text', max: 40 }, // scanned/typed code, unique per shop when set
         category: { type: 'text', max: 40 },
         active: { type: 'int' }, // 1 = shown in quick-sell, 0 = archived
+        reorder: { type: 'int' }, // low-stock threshold in milli-units (qty × 1000); 0 = no alert
+        expiry: { type: 'int' }, // nearest expiry date (ms), optional
+      },
+    },
+    suppliers: {
+      appendOnly: false,
+      columns: {
+        name: { type: 'text', max: 120, required: true },
+        phone: { type: 'text', max: 30 },
+        notes: { type: 'text', max: 500 },
+        active: { type: 'int' },
+      },
+    },
+    purchases: { // the supply-side ledger, mirroring entries for the shop's suppliers
+      appendOnly: true,
+      columns: {
+        supplier_id: { type: 'text', max: 64, required: true },
+        type: { type: 'text', max: 10, required: true, enum: ['purchase', 'payment', 'return', 'void'] },
+        items: { type: 'json', max: 30000 }, // [{name, qty, cost(paisa), product_id, expiry}]
+        total: { type: 'int' },
+        paid: { type: 'int' },
+        amount: { type: 'int' },
+        refunded: { type: 'int' },
+        ref_id: { type: 'text', max: 64 },
+        note: { type: 'text', max: 300 },
+        staff_id: { type: 'text', max: 64 },
+        device_id: { type: 'text', max: 64 },
+      },
+    },
+    stock_moves: { // append-only so stock is correct across PCs: stock = SUM(qty) per product
+      appendOnly: true,
+      columns: {
+        product_id: { type: 'text', max: 64, required: true },
+        qty: { type: 'int', required: true }, // milli-units (qty × 1000), + into stock / − out
+        kind: { type: 'text', max: 12, required: true, enum: ['purchase', 'sale', 'adjust', 'reverse'] },
+        ref_id: { type: 'text', max: 64 },
+        at: { type: 'int', required: true },
+        staff_id: { type: 'text', max: 64 },
+        device_id: { type: 'text', max: 64 },
       },
     },
     expenses: {
@@ -169,6 +208,10 @@
       const err = validateEntry(row);
       if (err) return { ok: false, error: err };
     }
+    if (table === 'purchases' && !row.deleted) {
+      const err = validatePurchase(row);
+      if (err) return { ok: false, error: err };
+    }
     if (table === 'customers' && row.descriptors != null) {
       const d = row.descriptors;
       if (!Array.isArray(d) || d.length > 12 || d.some((x) => !Array.isArray(x) || x.length !== 128 || x.some((n) => typeof n !== 'number' || !isFinite(n))))
@@ -217,6 +260,56 @@
     }
   }
 
+  function validatePurchase(e) {
+    switch (e.type) {
+      case 'purchase': {
+        if (!Array.isArray(e.items) || !e.items.length || e.items.length > 200) return 'purchase needs 1-200 items';
+        let sum = 0;
+        for (const it of e.items) {
+          if (!it || typeof it.name !== 'string' || !it.name.trim() || it.name.length > 120) return 'item name invalid';
+          if (typeof it.qty !== 'number' || !(it.qty > 0) || it.qty > 1000000) return 'item qty invalid';
+          if (!isMoney(it.cost)) return 'item cost invalid';
+          if (it.expiry !== undefined && it.expiry !== null && !Number.isSafeInteger(it.expiry)) return 'expiry invalid';
+          sum += Math.round(it.qty * it.cost);
+        }
+        if (!isMoney(e.total) || e.total !== sum) return 'purchase total does not match items';
+        if (!isMoney(e.paid) || e.paid > e.total) return 'paid invalid';
+        return null;
+      }
+      case 'payment':
+        return isMoney(e.amount) && e.amount > 0 ? null : 'payment amount invalid';
+      case 'return': {
+        if (!isMoney(e.amount) || e.amount <= 0) return 'return amount invalid';
+        const refunded = e.refunded || 0;
+        if (!isMoney(refunded) || refunded > e.amount) return 'refund invalid';
+        return null;
+      }
+      case 'void':
+        return e.ref_id ? null : 'void needs ref_id';
+      default:
+        return 'unknown purchase type';
+    }
+  }
+
+  /** Effect of a single purchase-ledger row on what the shop owes the supplier (paisa). */
+  function purchaseDelta(e) {
+    if (e.type === 'purchase') return e.total - e.paid;
+    if (e.type === 'payment') return -e.amount;
+    if (e.type === 'return') return -((e.amount || 0) - (e.refunded || 0));
+    return 0;
+  }
+  function summarizePurchases(rows) {
+    const voided = new Set(rows.filter((e) => e.type === 'void' && !e.deleted).map((e) => e.ref_id));
+    let owed = 0, purchased = 0, paid = 0;
+    for (const e of rows) {
+      if (e.deleted || e.type === 'void' || voided.has(e.id)) continue;
+      owed += purchaseDelta(e);
+      if (e.type === 'purchase') { purchased += e.total; paid += e.paid; }
+      if (e.type === 'payment') paid += e.amount;
+    }
+    return { owed, purchased, paid, voided };
+  }
+
   /** Effect of a single entry on the customer's due (paisa). */
   function dueDelta(e) {
     if (e.type === 'sale') return e.total - e.paid;
@@ -256,5 +349,10 @@
     return rowHash(incoming) > rowHash(existing);
   }
 
-  return { SCHEMA_VERSION, TABLES, BASE_COLUMNS, columnsOf, validateRow, validateEntry, dueDelta, summarize, wins, ID_RE };
+  // stock quantities are stored as milli-units (qty × 1000) so sums stay exact for kg/litre
+  const QUNIT = 1000;
+  const toQtyMilli = (q) => Math.round((Number(q) || 0) * QUNIT);
+  const fromQtyMilli = (m) => (Number(m) || 0) / QUNIT;
+
+  return { SCHEMA_VERSION, TABLES, BASE_COLUMNS, columnsOf, validateRow, validateEntry, validatePurchase, dueDelta, purchaseDelta, summarize, summarizePurchases, wins, ID_RE, QUNIT, toQtyMilli, fromQtyMilli };
 });

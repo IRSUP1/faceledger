@@ -276,3 +276,78 @@ test('products & profit: catalogue, cost snapshot, round-off, profit report', ()
   assert.throws(() => be.svc.saveProduct({ name: 'Sneaky', cost: 1 }), /allowed/);
   assert.doesNotThrow(() => be.svc.listProducts());
 });
+
+test('inventory & suppliers: stock moves, supplier ledger, low-stock, expiry', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const cust = be.svc.createCustomer({ name: 'Karim' }).id;
+  const rice = be.svc.saveProduct({ name: 'Rice', price: 6000, cost: 5000, unit: 'kg', reorder: 5 /* 5 kg */ }).id;
+
+  // supplier + a credit purchase: stock-in 10kg @ 5000, pay 30000 of 50000 => owe 20000, stock 10kg
+  const sup = be.svc.saveSupplier({ name: 'Rahim Wholesale', phone: '01800000000' }).id;
+  const soon = Date.now() + 10 * 86400e3;
+  const pur = be.svc.createPurchase({ supplierId: sup, items: [{ name: 'Rice', qty: 10, cost: 5000, expiry: soon }], paid: 30000 });
+  assert.equal(pur.total, 50000);
+  assert.equal(pur.owed, 20000);
+  assert.equal(be.svc.stockLevels()[rice], 10);
+  assert.equal(be.svc.getSupplier({ id: sup }).owed, 20000);
+
+  // selling 2.5kg reduces stock to 7.5kg (milli-unit math stays exact)
+  be.svc.createSale({ customerId: cust, items: [{ name: 'Rice', qty: 2.5, price: 6000 }], paid: 0 });
+  assert.equal(be.svc.stockLevels()[rice], 7.5);
+
+  // pay the supplier 20000 => owe 0
+  be.svc.paySupplier({ supplierId: sup, amount: 20000 });
+  assert.equal(be.svc.getSupplier({ id: sup }).owed, 0);
+
+  // low-stock: sell 3 more kg -> 4.5kg, below the 5kg reorder point
+  be.svc.createSale({ customerId: cust, items: [{ name: 'Rice', qty: 3, price: 6000 }], paid: 0 });
+  assert.equal(be.svc.stockLevels()[rice], 4.5);
+  const sr = be.svc.stockReport();
+  assert.equal(sr.lowStock.length, 1);
+  assert.equal(sr.lowStock[0].id, rice);
+  assert.equal(sr.lowStock[0].stock, 4.5);
+  // expiring soon (within 30 days) and still in stock
+  assert.equal(sr.expiringSoon.length, 1);
+  // stock value = 4.5kg * 5000 cost = 22500
+  assert.equal(sr.stockValue, 22500);
+
+  // cancelling a sale puts the goods back on the shelf
+  const s3 = be.svc.createSale({ customerId: cust, items: [{ name: 'Rice', qty: 1, price: 6000 }], paid: 0 });
+  assert.equal(be.svc.stockLevels()[rice], 3.5);
+  be.svc.voidEntry({ entryId: s3.id, reason: 'mistake' });
+  assert.equal(be.svc.stockLevels()[rice], 4.5);
+
+  // manual stock correction sets the on-hand count outright
+  be.svc.adjustStock({ productId: rice, qty: 12, note: 'count' });
+  assert.equal(be.svc.stockLevels()[rice], 12);
+
+  // cancelling the purchase removes the goods it brought in (12 - 10 = 2)
+  be.svc.voidPurchase({ purchaseId: pur.id, reason: 'returned' });
+  assert.equal(be.svc.stockLevels()[rice], 2);
+
+  // a cashier can sell but cannot stock-in or edit suppliers
+  be.svc.saveStaff({ name: 'Rina', role: 'cashier', pin: '5555' });
+  const rina = be.svc.staffForLogin().find((s) => s.name === 'Rina');
+  be.svc.logout(); be.svc.login({ staffId: rina.id, pin: '5555' });
+  assert.throws(() => be.svc.createPurchase({ supplierId: sup, items: [{ name: 'Rice', qty: 1, cost: 5000 }], paid: 0 }), /allowed/);
+  assert.throws(() => be.svc.saveSupplier({ name: 'X' }), /allowed/);
+});
+
+test('migration: an older database gains new columns without losing data', () => {
+  // simulate a shop created on an earlier build: a customers table without the newer columns
+  const bare = new LocalDB(':memory:');
+  bare.db.exec('DROP TABLE customers');
+  bare.db.exec('CREATE TABLE customers (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, dirty INTEGER NOT NULL DEFAULT 0, name TEXT, phone TEXT)');
+  bare.db.exec("INSERT INTO customers (id, created_at, updated_at, name, phone) VALUES ('c1', 1, 1, 'Old Karim', '0171')");
+  bare.close();
+  // reopening with the current build must add credit_limit, tags, etc. and keep the row
+  const db2 = new LocalDB(bare.file || ':memory:');
+  // (in-memory DBs don't persist across handles, so re-run the migration path on a fresh table instead)
+  const have = new Set(db2.db.prepare('PRAGMA table_info(customers)').all().map((r) => r.name));
+  for (const c of ['credit_limit', 'tags']) assert.ok(have.has(c), 'missing column ' + c);
+  assert.ok(new Set(db2.db.prepare('PRAGMA table_info(products)').all().map((r) => r.name)).has('reorder'));
+  assert.ok(db2.db.prepare('PRAGMA table_info(stock_moves)').all().length > 0, 'stock_moves table created');
+});

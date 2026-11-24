@@ -48,6 +48,16 @@ class LocalDB {
     const check = this.db.prepare('PRAGMA quick_check').get();
     if (check && Object.values(check)[0] !== 'ok') throw Object.assign(new Error('Database is damaged: ' + Object.values(check)[0]), { code: 'db_corrupt' });
     for (const s of ddl()) this.db.exec(s);
+    // additive migration: when a shop opens a newer build, add any columns its tables are missing
+    // (new tables are handled by CREATE TABLE IF NOT EXISTS above). Columns are nullable; code treats
+    // a missing value as 0 / empty, so no back-fill is needed.
+    for (const [t, def] of Object.entries(TABLES)) {
+      let have;
+      try { have = new Set(this.db.prepare(`PRAGMA table_info(${t})`).all().map((r) => r.name)); } catch (e) { continue; }
+      for (const [n, c] of Object.entries(def.columns)) {
+        if (!have.has(n)) this.db.exec(`ALTER TABLE ${t} ADD COLUMN ${n} ${c.type === 'int' ? 'INTEGER' : 'TEXT'}`);
+      }
+    }
     this.stmts = new Map();
     this.inTx = false;
   }

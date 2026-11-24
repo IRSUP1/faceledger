@@ -131,6 +131,10 @@
     product: 'Product', cost: 'Cost', price: 'Price', margin: 'Margin', archived: 'Archived', edit: 'Edit', delete: 'Delete', deleted: 'Deleted', product_name: 'Product name', unit: 'Unit', category: 'Category', barcode: 'Barcode', barcode_hint: 'scan or type', active_in_quicksell: 'Show in quick-sell', delete_product_confirm: 'Delete \'{name}\'? Past sales keep their record.', name_required: 'Name is required',
     round_off_setting: 'Round bills to', round_off_none: 'No rounding', round_nearest: 'Nearest {n}',
     rep_profit: 'Profit', rep_profit_by_product: 'Profit by product', rep_sold: 'Sold', rep_revenue: 'Revenue', rep_roundoff: 'Round-off', rep_cogs: 'Cost of goods',
+    set_suppliers: 'Suppliers', add_supplier: 'Add supplier', suppliers_hint: 'Track what you buy and what you still owe each supplier.', no_suppliers_yet: 'No suppliers yet', supplier: 'Supplier', you_owe: 'You owe', edit_supplier: 'Edit supplier', supplier_name: 'Supplier name', delete_supplier_confirm: 'Delete \'{name}\'? Past purchases keep their record.',
+    stock_on_hand: 'Stock on hand', reorder_at: 'Alert at', expiry_date: 'Expiry date', stock: 'Stock', low: 'low', stock_edit: 'Stock edit', optional: 'optional',
+    stock_in: 'Stock-in', pay_supplier: 'Pay supplier', stock_in_saved: 'Stock added', added_to_owed: 'Added to what you owe', tx_purchase: 'Purchase', tx_paid_supplier: 'Paid to supplier', history: 'History', no_history: 'No transactions yet',
+    stock_alerts: 'Stock alerts', stock_value: 'Stock value', expiring: 'expiring',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -257,6 +261,10 @@
     product: 'পণ্য', cost: 'ক্রয়মূল্য', price: 'বিক্রয়মূল্য', margin: 'মার্জিন', archived: 'সংরক্ষিত', edit: 'সম্পাদনা', delete: 'মুছুন', deleted: 'মোছা হয়েছে', product_name: 'পণ্যের নাম', unit: 'একক', category: 'শ্রেণি', barcode: 'বারকোড', barcode_hint: 'স্ক্যান বা টাইপ', active_in_quicksell: 'দ্রুত-বিক্রিতে দেখান', delete_product_confirm: '\'{name}\' মুছবেন? আগের বিক্রির রেকর্ড থেকে যাবে।', name_required: 'নাম দিতে হবে',
     round_off_setting: 'বিল রাউন্ড করুন', round_off_none: 'রাউন্ড করবেন না', round_nearest: 'নিকটতম {n}',
     rep_profit: 'লাভ', rep_profit_by_product: 'পণ্যভিত্তিক লাভ', rep_sold: 'বিক্রি', rep_revenue: 'আয়', rep_roundoff: 'রাউন্ড-অফ', rep_cogs: 'পণ্যের খরচ',
+    set_suppliers: 'সরবরাহকারী', add_supplier: 'সরবরাহকারী যোগ করুন', suppliers_hint: 'কী কিনছেন আর কোন সরবরাহকারীকে কত বাকি আছে তা রাখুন।', no_suppliers_yet: 'এখনো কোনো সরবরাহকারী নেই', supplier: 'সরবরাহকারী', you_owe: 'আপনি দেবেন', edit_supplier: 'সরবরাহকারী সম্পাদনা', supplier_name: 'সরবরাহকারীর নাম', delete_supplier_confirm: '\'{name}\' মুছবেন? আগের কেনাকাটার রেকর্ড থেকে যাবে।',
+    stock_on_hand: 'মজুদ', reorder_at: 'সতর্কতা সীমা', expiry_date: 'মেয়াদ শেষ', stock: 'মজুদ', low: 'কম', stock_edit: 'মজুদ সংশোধন', optional: 'ঐচ্ছিক',
+    stock_in: 'মাল তোলা', pay_supplier: 'সরবরাহকারীকে পরিশোধ', stock_in_saved: 'মাল যোগ হয়েছে', added_to_owed: 'আপনার দেনায় যোগ হলো', tx_purchase: 'ক্রয়', tx_paid_supplier: 'সরবরাহকারীকে পরিশোধ', history: 'ইতিহাস', no_history: 'এখনো কোনো লেনদেন নেই',
+    stock_alerts: 'মজুদ সতর্কতা', stock_value: 'মজুদের মূল্য', expiring: 'মেয়াদ শেষ হচ্ছে',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 
