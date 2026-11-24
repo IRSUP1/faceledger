@@ -230,6 +230,37 @@ async function main() {
   await p3.waitForSelector('text=/বিক্রেতা প্রস্তুত করেননি|not been set up by the seller/', { timeout: 60000 });
   ok('template refuses to run without the seller\'s key');
 
+  step('tampered copy: someone swaps in their own seller key');
+  {
+    const nacl = require('../../desktop/node_modules/tweetnacl');
+    const K = require('../../desktop/src/shared/offline-key');
+    const attacker = nacl.sign.keyPair();
+    const src = fs.readFileSync(APP, 'utf8');
+    const m = /window\.FL_SELLER = (\{[^\n]*?\}); \/\*__FL_SELLER__\*\//.exec(src);
+    const cfg = JSON.parse(m[1]); cfg.publicKey = Buffer.from(attacker.publicKey).toString('base64');
+    const TAMPERED = path.join(TMP, 'FaceLedger-cracked.htm');
+    fs.writeFileSync(TAMPERED, src.replace(m[0], () => `window.FL_SELLER = ${JSON.stringify(cfg)}; /*__FL_SELLER__*/`));
+    const tctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+    const tp = await tctx.newPage(); CUR = tp;
+    await tp.goto('file://' + TAMPERED);
+    await tp.waitForSelector('#licForm');
+    const tid = (await tp.textContent('#licId')).trim();
+    const day = K.dayOf(Date.now());
+    const fake = K.makeKey(nacl, attacker.secretKey, { installId: tid, fromDay: day, untilDay: day + 365, serial: 1 });
+    await tp.fill('#licForm textarea', fake);
+    await tp.click('#licForm button.primary');
+    await tp.waitForSelector('#setupForm', { timeout: 20000 });
+    const res = await tp.evaluate(async () => {
+      await window.fl.call('auth.setupOwner', { name: 'X', pin: '1111' });
+      const c = await window.fl.call('svc.createCustomer', { name: 'Test' }).then(() => 'created', (e) => e.message);
+      const faces = await window.fl.call('svc.faces');
+      return { c, faces: faces.length };
+    });
+    if (!/E17/.test(res.c)) throw new Error('cracked copy was able to work: ' + JSON.stringify(res));
+    ok('home-made key opens the screen, but the hidden check blocks real use ("' + res.c + '")');
+    await tctx.close();
+  }
+
   step('phone-size screen');
   CUR = page;
   await page.setViewportSize({ width: 393, height: 851 });

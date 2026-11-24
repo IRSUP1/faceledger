@@ -36,6 +36,7 @@ You have two files:
    - The last character of the Install ID is a check digit, so a mistyped ID is caught straight away.
 4. **Send the key:** click **Send on WhatsApp** or **Copy message**. The shop pastes the key and clicks **Activate**.
 5. **First setup at the shop:** the shop enters its name and the owner's name and PIN. Then go to **Settings → Cameras → + USB / built-in camera**.
+6. **Turn on automatic backup:** do this before you leave the shop (see section 6).
 
 ## 3. Renewals
 
@@ -57,7 +58,7 @@ You have two files:
 | Moves to a new PC | Backs up on the old PC, then uses **Restore a backup** on the new PC's activation screen. The new PC has a new Install ID, so it needs a key from you. Issue a free "transfer" key. |
 | Clears the browser's data | Data is gone unless they made a backup. The app reminds the owner every 7 days, so keep encouraging backups to a USB stick. |
 
-**Honest limit:** a skilled programmer could edit the .htm file to remove the key check, because nothing that runs fully offline can prevent that completely. The keys stop casual sharing and copying, which is what matters for small shops. The server edition (`docs/PROVIDER-GUIDE.md`) enforces licences on your server, so move there once you have many customers.
+**Honest limit:** the code is scrambled and has a second hidden check (section 7), but a determined, skilled programmer could still crack a file that runs fully offline. The keys stop casual sharing and copying, which is what matters for small shops. The server edition (`docs/PROVIDER-GUIDE.md`) enforces licences on your server, so move there once you have many customers.
 
 ## 5. What works offline, and what doesn't
 
@@ -77,7 +78,31 @@ You have two files:
 
 **Android:** Chrome on Android doesn't reliably open local .htm files, so sell the offline edition for **Windows or Linux PCs**. When you're ready, the same app runs on Android from the server edition, or from free static hosting with the same key system.
 
-## 6. Updating shops to a new version
+## 6. Automatic backup (set it up at every shop)
+
+1. Go to **Settings → Backup → Choose backup folder…**.
+2. Pick a folder, for example `Documents\FaceLedger-backups`. A folder that **Google Drive or OneDrive** copies to the cloud is best.
+3. Click **Allow** when Chrome asks.
+
+From then on, FaceLedger writes `FaceLedger-auto-YYYY-MM-DD.db` there by itself:
+- **When:** today's file is refreshed while the shop works, and again when the window is closed or minimised.
+- **How many:** it keeps the newest 30.
+
+**After every Chrome restart, Chrome requires one click.** A yellow bar says *"Allow backup"*; the owner clicks it, then **Allow**. Tell owners to do this every morning. Until then, the app keeps saving normally inside the browser and resumes the folder backups after the click.
+
+**Restoring:** on the activation screen or under **Settings → Backup**, use **Restore from a file** and pick the newest `FaceLedger-auto-…` file.
+
+**Without a folder (for example in Firefox):** the app falls back to a weekly reminder to download a backup by hand.
+
+## 7. Protection against copying
+
+- **Scrambled code:** the rules, the key check and a hidden second copy of your key are scrambled inside the file, so they're hard to read or edit. Reformatting the code to study it makes it stop working.
+- **Swapped key is caught:** if someone replaces your key in the file with their own, home-made keys open the screen, but registering customers, selling and recognition all fail. The error is vague: *"Something went wrong (E17). Please contact your FaceLedger seller."*
+- **PC date set back:** the app remembers the latest date it has seen in two separate places, so wiping one isn't enough.
+
+This makes copying much harder, but it can't make it impossible.
+
+## 8. Updating shops to a new version
 
 Build or receive a new `FaceLedger-template.htm`, then personalise it again in the Key Generator. Your keys stay the same. Replace the shop's `FaceLedger.htm` with the new one and **keep the same file name and folder**. Their data and key stay, because they're stored in the browser, not in the file.
 

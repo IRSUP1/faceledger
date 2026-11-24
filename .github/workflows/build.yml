@@ -32,6 +32,12 @@ jobs:
       - name: Offline edition (single .htm + Key Generator) end-to-end from file://
         working-directory: offline
         run: npm ci && npm run build && node test/e2e.js ../web/test/videos/face_a.y4m
+      - name: Offline edition - power-cut test
+        working-directory: offline
+        run: node test/powercut.js
+      - name: Offline edition - automatic backup with the real folder dialog
+        working-directory: offline
+        run: sudo apt-get install -y xdotool && xvfb-run -a -s "-screen 0 1280x900x24" node --disable-warning=ExperimentalWarning test/autobackup.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:

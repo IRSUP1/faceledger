@@ -343,7 +343,7 @@ class Service {
     const s = this.getSettings();
     const l = lang || s.sms.lang || 'bn';
     const due = summarize(this.entriesOf(customerId)).due;
-    const text = fillTemplate(l === 'bn' ? s.sms.template_bn : s.sms.template_en, { name: c.name, shop: s.shop.name || (l === 'bn' ? 'আমাদের দোকান' : 'our shop'), due: money.format(due, { lang: l, symbol: 'Tk' }), phone: s.shop.phone });
+    const text = fillTemplate(l === 'bn' ? s.sms.template_bn : s.sms.template_en, { name: c.name, shop: s.shop.name || (l === 'bn' ? 'আমাদের দোকান' : 'our shop'), due: money.format(due, { lang: l, symbol: l === 'bn' ? '৳' : 'Tk' }), phone: s.shop.phone });
     return { text, phone: c.phone, valid: !!normalizeBD(c.phone), optOut: !!c.sms_opt_out, due, ...smsParts(text) };
   }
   sendSms({ customerId, message }) {

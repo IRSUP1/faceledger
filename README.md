@@ -94,7 +94,9 @@ A browser can't read a CCTV/RTSP stream directly, and a secure web page isn't al
 ```bash
 cd server  && npm ci && npm test   # 14 tests: licences, sync conflicts, encryption, SMS, bridge pairing, signaling isolation
 cd desktop && npm ci && npm test   # 8 tests: business rules, two devices syncing, RTSP reader, offline keys/expiry/clock
-cd offline && npm ci && npm run build && npm test <face.y4m>   # real Chrome opening the .htm from disk: keys, renewal, clock, backup/restore
+cd offline && npm ci && npm run build && npm test <face.y4m>   # real Chrome opening the .htm from disk: keys, renewal, clock, backup/restore, tampered copy
+cd offline && node test/powercut.js                              # Chrome force-killed mid-sales, damaged/garbage saves: data intact, dues add up
+cd offline && xvfb-run -a node test/autobackup.js                # real folder dialog + permission prompt (needs xdotool), restart, resume
 cd bridge  && npm ci
 cd web     && npm ci && npm run build && npm test   # real Chrome: webcam, CCTV via bridge, reload, phone layout, 2nd device
 cd desktop && xvfb-run -a node test/smoke/run.js <face.mp4> <other.mp4>   # real desktop app end to end

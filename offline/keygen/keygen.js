@@ -14,6 +14,9 @@
   const toB64 = (u8) => btoa(String.fromCharCode(...u8));
   const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const VAULT = 'flkg.vault', REG = 'flkg.register', META = 'flkg.meta';
+  // Backup copy of the public key placed in the shop file, so a swapped visible key is detected. Must match offline/src/guard.js.
+  const SLOT = 'Hq3vN8pLx2TzW6rK000000000000000000000000000000000000000000000000000000000000000000';
+  const MASK = [0x5a, 0x13, 0xc7, 0x2e, 0x91, 0x08, 0x6b, 0xf4, 0x33, 0xd9, 0x47, 0xa2, 0x1c, 0x86, 0xe5, 0x70, 0x2b, 0x9f, 0x64, 0x0d, 0xb8, 0x51, 0xce, 0x37, 0x82, 0x1a, 0xf6, 0x4c, 0x95, 0x2d, 0x6e, 0xc3];
   const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
   const store = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   let secretKey = null, tab = 'issue', prefill = null;
@@ -44,6 +47,21 @@
     $('#nav').innerHTML = [['issue', 'Issue key'], ['shops', 'Shops'], ['app', 'Shop app file'], ['backup', 'Backup']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('');
     $$('#nav [data-t]').forEach((b) => (b.onclick = () => { tab = b.dataset.t; render(); }));
     ({ issue: renderIssue, shops: renderShops, app: renderApp, backup: renderBackup })[tab]();
+    backupNag();
+  }
+  // Remind the seller to back up: after new keys were issued, or every 7 days
+  function backupNag() {
+    const meta = load(META, {});
+    const last = meta.lastBackup || 0;
+    const newKeys = load(REG, []).filter((r) => r.issuedAt > last).length;
+    if (tab === 'backup' || (!newKeys && Date.now() - last < 7 * 86400000 && last)) return;
+    const msg = !last ? 'You have not downloaded a backup of your seller keys yet.' : newKeys ? `You issued ${newKeys} key(s) since your last backup.` : 'Your last backup is more than a week old.';
+    $('#main').insertAdjacentHTML('afterbegin', `<div class="banner" id="nag">${msg} <button id="nagBtn">Download backup</button></div>`);
+    $('#nagBtn').onclick = () => { downloadBackup(); $('#nag').remove(); };
+  }
+  function downloadBackup() {
+    download(new Blob([JSON.stringify({ app: 'FaceLedger-KeyGenerator', exported: new Date().toISOString(), vault: load(VAULT), meta: load(META, {}), register: load(REG, []) }, null, 1)], { type: 'application/json' }), `FaceLedger-KeyGenerator-backup-${new Date().toISOString().slice(0, 10)}.json`);
+    store(META, { ...load(META, {}), lastBackup: Date.now() });
   }
   $('#lockBtn').onclick = () => { secretKey = null; render(); };
 
@@ -184,10 +202,13 @@
       const html = await file.text();
       const marker = /window\.FL_SELLER = (null|\{[^\n]*?\}); \/\*__FL_SELLER__\*\//;
       if (!marker.test(html)) { $('#e').textContent = 'That is not a FaceLedger template file'; return; }
-      const m2 = { name: f.name.value.trim(), phone: f.phone.value.trim(), trialDays: +f.trial.value };
+      if (html.split(SLOT).length !== 2) { $('#e').textContent = 'Please choose the original FaceLedger-template.htm (not a file that was already personalised).'; return; }
+      const m2 = { ...load(META, {}), name: f.name.value.trim(), phone: f.phone.value.trim(), trialDays: +f.trial.value };
       store(META, m2);
       const seller = JSON.stringify({ publicKey: load(VAULT).pk, name: m2.name, phone: m2.phone, trialDays: m2.trialDays }).replace(/</g, '\\u003c');
-      const out = html.replace(marker, () => `window.FL_SELLER = ${seller}; /*__FL_SELLER__*/`);
+      const pkBytes = fromB64(load(VAULT).pk);
+      const slot = Array.from(pkBytes, (b, i) => (b ^ MASK[i]).toString(16).padStart(2, '0')).join('') + Math.min(255, m2.trialDays).toString(16).padStart(2, '0');
+      const out = html.replace(marker, () => `window.FL_SELLER = ${seller}; /*__FL_SELLER__*/`).replace(SLOT, () => slot);
       download(new Blob([out], { type: 'text/html' }), 'FaceLedger.htm');
     };
   }
@@ -200,7 +221,9 @@
       <div class="row"><button class="primary" id="exp">Download backup</button><button id="imp">Restore from backup…</button></div>
       <p class="muted"><small>Public key fingerprint: <code>${esc(v.pk.slice(0, 12))}…</code> · created ${new Date(v.created || Date.now()).toLocaleDateString('en-GB')}</small></p></div>
       <div class="card"><h2>Change password</h2><form class="form" id="pw"><div class="g2"><label>New password<input name="p1" type="password" minlength="8" required autocomplete="new-password"></label><label>Repeat<input name="p2" type="password" required autocomplete="new-password"></label></div><div class="err" id="pe"></div><div class="row"><button>Change password</button></div></form></div>`;
-    $('#exp').onclick = () => download(new Blob([JSON.stringify({ app: 'FaceLedger-KeyGenerator', exported: new Date().toISOString(), vault: load(VAULT), meta: load(META, {}), register: load(REG, []) }, null, 1)], { type: 'application/json' }), `FaceLedger-KeyGenerator-backup-${new Date().toISOString().slice(0, 10)}.json`);
+    const lb = load(META, {}).lastBackup;
+    $('#exp').insertAdjacentHTML('afterend', `<span class="muted"> Last backup: ${lb ? new Date(lb).toLocaleString('en-GB') : 'never'}</span>`);
+    $('#exp').onclick = () => { downloadBackup(); render(); };
     $('#imp').onclick = importBackup;
     $('#pw').onsubmit = async (e) => {
       e.preventDefault();

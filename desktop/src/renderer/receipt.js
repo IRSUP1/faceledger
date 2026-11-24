@@ -47,7 +47,7 @@
       body += `<table><tr><td class="b">${esc(t('tx_payment'))}</td><td class="num big">${esc(fmt(e.amount))}</td></tr></table>`;
     }
     if (e.method) body += `<div>${esc(t('method'))}: ${esc(t('m_' + e.method))}</div>`;
-    if (e.note) body += `<div>${esc(e.note)}</div>`;
+    if (e.note) body += `<div>${esc(e.note === 'Opening due' ? t('opening_due_note') : e.note)}</div>`;
     body += `<hr><table><tr><td class="b">${esc(t('amount_due'))}</td><td class="num big">${esc(fmt(data.dueNow))}</td></tr></table><hr>`;
     if (shop.receiptFooter) body += `<div class="c">${esc(shop.receiptFooter)}</div>`;
     body += '<div class="c"><small>FaceLedger</small></div>';
@@ -64,7 +64,7 @@
       let det = '', bill = '', paid = '', chg = 0;
       if (e.type === 'sale') { det = e.items.map((i) => `${i.name} ×${i.qty}`).join(', '); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
       else if (e.type === 'payment') { det = t('tx_payment'); paid = fmt(e.amount, false); chg = -e.amount; }
-      else { det = t('tx_adjust') + (e.note ? ': ' + e.note : ''); chg = e.amount; }
+      else { det = t('tx_adjust') + (e.note ? ': ' + (e.note === 'Opening due' ? t('opening_due_note') : e.note) : ''); chg = e.amount; }
       const style = e.voided ? ' style="text-decoration:line-through;color:#888"' : '';
       body += `<tr${style}><td>${esc(fmtDate(e.created_at))}</td><td>${esc(det)}${e.voided ? ' (' + esc(t('voided')) + ')' : ''}</td><td class="num">${esc(bill)}</td><td class="num">${esc(paid)}</td><td class="num">${esc((chg > 0 ? '+' : chg < 0 ? '−' : '') + fmt(Math.abs(chg), false))}</td></tr>`;
     }

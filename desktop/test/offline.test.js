@@ -104,3 +104,17 @@ test('offline backend: no server, sales blocked after expiry, payments still all
   assert.equal((await call('svc.getCustomer', { id })).due, 0);
   assert.equal(await call('sync.now'), null);
 });
+
+test('clock memory survives wiping one copy', () => {
+  const db = freshDb();
+  let mem = 0;
+  const clockStore = { get: () => mem, set: (v) => { mem = v; } };
+  let now = Date.now();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, now: () => now, clockStore });
+  const today = K.dayOf(now);
+  lic.apply(K.makeKey(nacl, seller.secretKey, { installId: lic.installId(), fromDay: today, untilDay: today + 29, serial: 77 }));
+  now += 10 * DAY; lic.status();          // app used on day 10
+  db.kvDel('clock.maxSeen');              // someone wipes the database copy...
+  now -= 9 * DAY;                         // ...and sets the clock back to day 1
+  assert.equal(lic.status().reason, 'clock', 'the second copy still catches it');
+});

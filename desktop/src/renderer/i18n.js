@@ -95,6 +95,11 @@
     backup_offline: 'Your data is stored only in this browser on this PC. Clearing browser data or a broken PC will erase it — save a backup file regularly (on a USB stick or Google Drive).',
     last_backup: 'Last backup: {when}', licence_moved: 'The key belongs to this PC (Install ID). After moving to a new PC, ask your seller for a key for the new Install ID.', the_seller: 'your FaceLedger seller',
     lic_readonly_off: 'Key expired — new sales are paused. You can still view accounts and receive payments.', lic_grace_off: 'Key expired — enter a new key within {n} days to keep selling.', due_reminder: 'Due reminder', shop_name_setup: 'Shop name (printed on receipts and reminders)',
+    auto_backup: 'Automatic backup', auto_backup_hint: 'Choose a folder once (for example a folder in Documents that Google Drive or OneDrive copies). FaceLedger then saves a backup there by itself every day and keeps the last 30.',
+    auto_choose: 'Choose backup folder…', auto_change: 'Change folder…', auto_off: 'Turn off', auto_now: 'Back up now', auto_status: 'Saving automatically to the folder “{folder}”. Last backup: {when}.',
+    auto_paused: 'Automatic backup is paused until you allow it again (the browser asks after a restart).', auto_resume: 'Allow backup', auto_unsupported: 'This browser cannot save backups automatically. Use Chrome or Edge.',
+    auto_failed: 'Automatic backup failed: {err}', auto_setup_banner: 'Turn on automatic backup so your data is safe even if the browser is cleared.', auto_setup: 'Set up automatic backup', auto_done: 'Backup saved to “{folder}”',
+    visit_one: '1 visit', opening_due_note: 'Opening due',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -185,6 +190,11 @@
     backup_offline: 'আপনার তথ্য শুধু এই কম্পিউটারের ব্রাউজারে আছে। ব্রাউজারের তথ্য মুছলে বা কম্পিউটার নষ্ট হলে সব মুছে যাবে — নিয়মিত ব্যাকআপ ফাইল রাখুন (পেনড্রাইভ বা গুগল ড্রাইভে)।',
     last_backup: 'শেষ ব্যাকআপ: {when}', licence_moved: 'কী এই কম্পিউটারের (ইনস্টল আইডির) জন্য। নতুন কম্পিউটারে গেলে নতুন ইনস্টল আইডির জন্য বিক্রেতার কাছে কী চান।', the_seller: 'আপনার ফেসলেজার বিক্রেতা',
     lic_readonly_off: 'কী-এর মেয়াদ শেষ — নতুন বিক্রি বন্ধ। হিসাব দেখা ও টাকা জমা নেওয়া যাবে।', lic_grace_off: 'কী-এর মেয়াদ শেষ — বিক্রি চালু রাখতে {n} দিনের মধ্যে নতুন কী দিন।', due_reminder: 'বকেয়ার রিমাইন্ডার', shop_name_setup: 'দোকানের নাম (রসিদ ও রিমাইন্ডারে থাকবে)',
+    auto_backup: 'স্বয়ংক্রিয় ব্যাকআপ', auto_backup_hint: 'একবার একটি ফোল্ডার বাছুন (যেমন Documents-এর এমন ফোল্ডার যা গুগল ড্রাইভ বা ওয়ানড্রাইভে কপি হয়)। তারপর ফেসলেজার প্রতিদিন নিজে থেকে সেখানে ব্যাকআপ রাখবে এবং শেষ ৩০টি রেখে দেবে।',
+    auto_choose: 'ব্যাকআপ ফোল্ডার বাছুন…', auto_change: 'ফোল্ডার বদলান…', auto_off: 'বন্ধ করুন', auto_now: 'এখনই ব্যাকআপ', auto_status: '“{folder}” ফোল্ডারে নিজে থেকে ব্যাকআপ হচ্ছে। শেষ ব্যাকআপ: {when}।',
+    auto_paused: 'আবার অনুমতি না দেওয়া পর্যন্ত স্বয়ংক্রিয় ব্যাকআপ বন্ধ আছে (ব্রাউজার বন্ধ করে খুললে অনুমতি চায়)।', auto_resume: 'ব্যাকআপের অনুমতি দিন', auto_unsupported: 'এই ব্রাউজার নিজে থেকে ব্যাকআপ রাখতে পারে না। Chrome বা Edge ব্যবহার করুন।',
+    auto_failed: 'স্বয়ংক্রিয় ব্যাকআপ হয়নি: {err}', auto_setup_banner: 'ব্রাউজারের তথ্য মুছে গেলেও যেন হিসাব নিরাপদ থাকে, স্বয়ংক্রিয় ব্যাকআপ চালু করুন।', auto_setup: 'স্বয়ংক্রিয় ব্যাকআপ চালু করুন', auto_done: '“{folder}” ফোল্ডারে ব্যাকআপ রাখা হয়েছে',
+    visit_one: '১ বার এসেছেন', opening_due_note: 'আগের বকেয়া',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 
@@ -209,8 +219,21 @@
     const h = Math.round(m / 60); if (h < 24) return rtf.format(-h, 'hour');
     return rtf.format(-Math.round(h / 24), 'day');
   }
-  const fmtDate = (ts, o) => new Intl.DateTimeFormat(locale(), o || { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ts);
-  const fmtTime = (ts) => new Intl.DateTimeFormat(locale(), { hour: 'numeric', minute: '2-digit' }).format(ts);
+  // Bangla clock time the way people say it: "সকাল ৯:২৬", "রাত ৮:০৫" (instead of AM/PM)
+  function bnTime(ts) {
+    const d = new Date(ts), h = d.getHours(), m = d.getMinutes();
+    const word = h < 4 ? 'রাত' : h < 6 ? 'ভোর' : h < 12 ? 'সকাল' : h < 15 ? 'দুপুর' : h < 18 ? 'বিকাল' : h < 20 ? 'সন্ধ্যা' : 'রাত';
+    return word + ' ' + FLMoney.asciiToBnDigits((h % 12 || 12) + ':' + String(m).padStart(2, '0'));
+  }
+  function fmtDate(ts, o) {
+    const withTime = !o || o.hour !== undefined;
+    if (lang === 'bn' && withTime) {
+      const { hour, minute, ...dateOnly } = o || { day: 'numeric', month: 'short', year: 'numeric' };
+      return new Intl.DateTimeFormat('bn-BD', dateOnly).format(ts) + ', ' + bnTime(ts);
+    }
+    return new Intl.DateTimeFormat(locale(), o || { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ts);
+  }
+  const fmtTime = (ts) => (lang === 'bn' ? bnTime(ts) : new Intl.DateTimeFormat(locale(), { hour: 'numeric', minute: '2-digit' }).format(ts));
   const fmtNum = (n) => new Intl.NumberFormat(locale(), { maximumFractionDigits: 3 }).format(n);
   root.I18N = { t, setLang, getLang, ago, fmtDate, fmtTime, fmtNum, locale, missing, dict };
 })(window);

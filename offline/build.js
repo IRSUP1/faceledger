@@ -19,6 +19,22 @@ const OUT = path.join(__dirname, 'dist');
 const NM = path.join(__dirname, 'node_modules');
 const pkg = require('./package.json');
 const read = (p) => fs.readFileSync(p, 'utf8');
+const JavaScriptObfuscator = require('javascript-obfuscator');
+// The hidden copy of the seller key is written into this string by the Key Generator, so it must stay findable.
+const SLOT = /const SLOT = '([^']+)'/.exec(fs.readFileSync(path.join(__dirname, 'src', 'guard.js'), 'utf8'))[1];
+
+/** Scramble the engine (rules, licence and the hidden check) so it is hard to read or patch. */
+function scramble(code) {
+  return JavaScriptObfuscator.obfuscate(code, {
+    compact: true,
+    selfDefending: true, // stops working if someone reformats the code to study it
+    stringArray: true, stringArrayEncoding: ['base64'], stringArrayThreshold: 1, stringArrayRotate: true, stringArrayShuffle: true,
+    identifierNamesGenerator: 'hexadecimal', renameGlobals: false,
+    controlFlowFlattening: false, deadCodeInjection: false, debugProtection: false, // keep it fast and CSP-safe (no eval)
+    reservedStrings: ['^' + SLOT + '$'], target: 'browser', seed: 0,
+  }).getObfuscatedCode();
+}
+async function minify(code) { return (await esbuild.transform(code, { minify: true, target: 'chrome100', legalComments: 'none' })).code; }
 const b64 = (p) => fs.readFileSync(p).toString('base64');
 // Inline <script> blocks must never contain "</script" or "<!--"
 const safeJs = (js) => js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
@@ -44,7 +60,8 @@ async function main() {
   for (const name of ['tiny_face_detector', 'face_landmark_68', 'face_recognition']) {
     models[name] = { manifest: JSON.parse(read(path.join(fa, 'model', `${name}_model-weights_manifest.json`))), bin: b64(path.join(fa, 'model', `${name}_model.bin`)) };
   }
-  const engine = await bundle(path.join(__dirname, 'src', 'main.js'));
+  const engine = scramble(await bundle(path.join(__dirname, 'src', 'main.js')));
+  if (engine.split(SLOT).length !== 2) throw new Error('hidden key slot lost during scrambling');
   const css = read(path.join(DESK, 'renderer', 'styles.css'));
   const csp = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src data: blob:; frame-src 'self' data: blob: about:; worker-src blob:; base-uri 'none'";
   const app = [
@@ -67,9 +84,9 @@ async function main() {
     script(`window.FL_SQL_WASM = "${b64(path.join(NM, 'sql.js', 'dist', 'sql-wasm.wasm'))}";`),
     script(`window.FL_EMBEDDED_MODELS = ${JSON.stringify(models)};`),
     script(read(path.join(fa, 'dist', 'face-api.js'))),
-    ...['money.js', 'matcher.js', 'phone.js'].map((f) => script(read(path.join(DESK, 'shared', f)))),
+    ...(await Promise.all(['money.js', 'matcher.js', 'phone.js'].map(async (f) => script(await minify(read(path.join(DESK, 'shared', f))))))),
     script(engine),
-    ...['i18n.js', 'vision.js', 'receipt.js', 'app.js'].map((f) => script(read(path.join(DESK, 'renderer', f)))),
+    ...(await Promise.all(['i18n.js', 'vision.js', 'receipt.js', 'app.js'].map(async (f) => script(await minify(read(path.join(DESK, 'renderer', f))))))),
     '</body>',
     '</html>',
   ].join('\n');

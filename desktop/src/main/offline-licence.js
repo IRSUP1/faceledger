@@ -13,7 +13,8 @@ const K = require('../shared/offline-key');
 const GRACE_DAYS = 3;
 const CLOCK_SLACK = 36 * 3600 * 1000;
 
-function createOfflineLicence({ db, nacl, publicKey, trialDays = 0, randomBytes, now = () => Date.now() }) {
+function createOfflineLicence({ db, nacl, publicKey, trialDays = 0, randomBytes, now = () => Date.now(), clockStore = null }) {
+  // clockStore: optional second place to remember the latest time seen ({get(): number, set(n)}), so wiping one is not enough
   const pk = publicKey ? (publicKey instanceof Uint8Array ? publicKey : Uint8Array.from(atobSafe(publicKey))) : null;
 
   function installId() {
@@ -32,11 +33,16 @@ function createOfflineLicence({ db, nacl, publicKey, trialDays = 0, randomBytes,
   }
 
   function clockProblem(t) {
-    const maxSeen = db.kvGet('clock.maxSeen', 0);
+    let extra = 0;
+    try { extra = clockStore ? +clockStore.get() || 0 : 0; } catch (e) {}
+    const maxSeen = Math.max(db.kvGet('clock.maxSeen', 0), extra);
     const newest = (db.get('SELECT MAX(created_at) m FROM entries').m) || 0;
     const ref = Math.max(maxSeen, newest);
     if (ref && t < ref - CLOCK_SLACK) return { since: ref };
-    if (t > maxSeen + 60000) db.kvSet('clock.maxSeen', t);
+    if (t > maxSeen + 60000) {
+      db.kvSet('clock.maxSeen', t);
+      try { if (clockStore) clockStore.set(t); } catch (e) {}
+    }
     return null;
   }
 

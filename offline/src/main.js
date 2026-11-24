@@ -13,6 +13,7 @@ import nacl from 'tweetnacl';
 import { LocalDB } from '../../desktop/src/main/db.js';
 import { createBackend } from '../../desktop/src/main/backend.js';
 import { createOfflineLicence } from '../../desktop/src/main/offline-licence.js';
+import { createGuard, protect } from './guard.js';
 
 const SELLER = window.FL_SELLER || null; // filled in by the seller's Key Generator
 const VERSION = window.FL_VERSION || 'offline';
@@ -31,7 +32,7 @@ function idb() {
   });
 }
 const idbGet = (db, k) => new Promise((ok, no) => { const r = db.transaction('files').objectStore('files').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-const idbPut = (db, k, v) => new Promise((ok, no) => { const t = db.transaction('files', 'readwrite'); t.objectStore('files').put(v, k); t.oncomplete = ok; t.onerror = () => no(t.error); t.onabort = () => no(t.error); });
+const idbPut = (db, k, v) => new Promise((ok, no) => { const t = db.transaction('files', 'readwrite', { durability: 'strict' }); t.objectStore('files').put(v, k); t.oncomplete = ok; t.onerror = () => no(t.error); t.onabort = () => no(t.error); });
 
 const isSqlite = (u8) => u8 && u8.length > 100 && String.fromCharCode(...u8.subarray(0, 15)) === 'SQLite format 3';
 
@@ -63,10 +64,11 @@ class SqlJsDriver {
 
 // ---------- persistence ----------
 let store = null, driver = null, localDb = null, seq = 0, saveTimer = null, saving = false, dirty = false, slot = 'A';
+let changesSinceAuto = 0;
 function markDirty() {
-  dirty = true;
+  dirty = true; changesSinceAuto++;
   if (saveTimer) return;
-  saveTimer = setTimeout(save, 400);
+  saveTimer = setTimeout(save, 150);
 }
 async function save() {
   saveTimer = null;
@@ -85,6 +87,16 @@ async function save() {
     emit('save-failed', String(e && e.message || e));
     saveTimer = setTimeout(save, 3000);
   } finally { saving = false; }
+}
+/** Wait until every change so far is safely stored (also waits for a save already in progress). */
+async function flushAll() {
+  for (let i = 0; i < 200; i++) {
+    if (saving) { await new Promise((r) => setTimeout(r, 25)); continue; }
+    if (!dirty) return true;
+    clearTimeout(saveTimer); saveTimer = null;
+    await save();
+  }
+  return !dirty;
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && dirty) save(); });
 window.addEventListener('pagehide', () => { if (dirty) save(); });
@@ -121,6 +133,7 @@ const ready = (async () => {
     publicKey: SELLER && SELLER.publicKey ? SELLER.publicKey : null,
     trialDays: SELLER ? +SELLER.trialDays || 0 : 0,
     randomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
+    clockStore: { get: () => localStorage.getItem('fl.c'), set: (v) => localStorage.setItem('fl.c', String(v)) },
   });
   backend = createBackend({
     db: localDb, config: {}, appVersion: VERSION, platform: 'offline', emit, log,
@@ -128,9 +141,78 @@ const ready = (async () => {
     seller: SELLER ? { name: SELLER.name || '', phone: SELLER.phone || '' } : null,
   });
   Object.assign(backend.handlers, platformHandlers());
+  protect(backend, createGuard({ db: localDb, seller: SELLER }));
   await save();
   setInterval(() => backend.pushState(), 10 * 60e3); // licence countdown, backup reminder
+  setTimeout(() => autoBackup.run({ reason: 'start' }), 5000);
+  setInterval(() => autoBackup.run({ reason: 'timer' }), 30 * 60e3);
 })();
+
+// ---------- automatic backup to a folder the owner chose ----------
+// Writes FaceLedger-auto-YYYY-MM-DD.db (today's file is updated during the day) and keeps the newest 30.
+const autoBackup = {
+  KEEP: 30,
+  async meta() { return (await idbGet(store, 'autoBackupMeta').catch(() => null)) || {}; },
+  async setMeta(patch) { const m = { ...(await this.meta()), ...patch }; await idbPut(store, 'autoBackupMeta', m); return m; },
+  async dir() { return idbGet(store, 'backupDir').catch(() => null); },
+  async permission(dir, ask) {
+    if (!dir) return null;
+    if (!dir.queryPermission) return 'granted';
+    let p = await dir.queryPermission({ mode: 'readwrite' });
+    if (p !== 'granted' && ask) p = await dir.requestPermission({ mode: 'readwrite' });
+    return p;
+  },
+  async status() {
+    const dir = await this.dir();
+    const m = await this.meta();
+    return { supported: typeof window.showDirectoryPicker === 'function', folder: dir ? dir.name : null, permission: await this.permission(dir, false), last: m.last || 0, lastFile: m.file || '', error: m.error || '', size: m.size || 0 };
+  },
+  async choose() {
+    const dir = await window.showDirectoryPicker({ id: 'faceledger-backups', mode: 'readwrite', startIn: 'documents' });
+    return this.useFolder(dir);
+  },
+  async useFolder(dir) {
+    await idbPut(store, 'backupDir', dir);
+    await this.run({ force: true, ask: true });
+    return this.status();
+  },
+  async off() { await idbPut(store, 'backupDir', null); await this.setMeta({ error: '' }); return this.status(); },
+  async run({ force = false, ask = false } = {}) {
+    if (this.running) return this.status();
+    this.running = true;
+    try {
+      const dir = await this.dir();
+      if (!dir) return this.status();
+      if ((await this.permission(dir, ask)) !== 'granted') return this.status();
+      const m = await this.meta();
+      const today = new Date(Date.now() + 6 * 3600e3).toISOString().slice(0, 10);
+      const name = `FaceLedger-auto-${today}.db`;
+      if (!force && m.file === name && changesSinceAuto === 0) return this.status();
+      await flushAll();
+      const bytes = driver.export();
+      changesSinceAuto = 0;
+      const fh = await dir.getFileHandle(name, { create: true });
+      const w = await fh.createWritable(); // written to a temporary file, swapped in on close
+      await w.write(bytes);
+      await w.close();
+      const check = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+      if (check.length !== bytes.length || !isSqlite(check)) throw new Error('backup file did not verify');
+      // keep the newest KEEP automatic backups
+      const autos = [];
+      for await (const [n, h] of dir.entries()) if (h.kind === 'file' && /^FaceLedger-auto-\d{4}-\d{2}-\d{2}\.db$/.test(n)) autos.push(n);
+      autos.sort().reverse();
+      for (const old of autos.slice(this.KEEP)) await dir.removeEntry(old).catch(() => {});
+      await this.setMeta({ last: Date.now(), file: name, size: bytes.length, error: '' });
+      emit('auto-backup', await this.status());
+    } catch (e) {
+      console.warn('[auto-backup]', e);
+      changesSinceAuto++; // try again next time
+      await this.setMeta({ error: String(e && e.message || e) }).catch(() => {});
+    } finally { this.running = false; }
+    return this.status();
+  },
+};
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && changesSinceAuto > 0 && backend) autoBackup.run({ reason: 'hidden' }); });
 ready.catch((e) => showFatal(e.message));
 
 // ---------- things the browser does ----------
@@ -169,11 +251,15 @@ function platformHandlers() {
     'camera.status': () => ({}),
     'bridge.list': () => [],
     'backup.list': () => [],
-    'backup.status': () => ({ lastExport: localDb.kvGet('backup.lastExport', 0), customers: localDb.get('SELECT COUNT(*) n FROM customers WHERE deleted = 0').n }),
+    'backup.status': async () => ({ lastExport: localDb.kvGet('backup.lastExport', 0), customers: localDb.get('SELECT COUNT(*) n FROM customers WHERE deleted = 0').n, auto: await autoBackup.status() }),
+    'backup.auto.choose': async () => { if (!backend.svc.needsOwnerSetup()) backend.sess.require('backup.manage'); return autoBackup.choose(); },
+    'backup.auto.resume': () => autoBackup.run({ force: true, ask: true }),
+    'backup.auto.run': () => { backend.sess.require('backup.manage'); return autoBackup.run({ force: true, ask: true }); },
+    'backup.auto.off': () => { backend.sess.require('backup.manage'); return autoBackup.off(); },
     'backup.export': async () => {
       if (!backend.svc.needsOwnerSetup()) backend.sess.require('backup.manage');
       localDb.kvSet('backup.lastExport', Date.now());
-      await save();
+      await flushAll();
       const shop = (backend.svc.getSettings().shop.name || 'shop').replace(/[^\wঀ-৿-]+/g, '-').slice(0, 40);
       const name = `FaceLedger-backup-${shop}-${new Date().toISOString().slice(0, 10)}.db`;
       download(new Blob([driver.export()], { type: 'application/octet-stream' }), name);
@@ -231,5 +317,8 @@ window.fl = {
     return () => listeners.get(event).delete(cb);
   },
   ackFrame() {},
-  flush: () => save(),
+  flush: () => flushAll(),
+  // used by the automated tests (a real shop picks the folder with the browser's folder dialog)
+  setBackupFolderForTest: async (dir) => { await ready; return autoBackup.useFolder(dir); },
+  autoBackupNowForTest: async () => { await ready; return autoBackup.run({ force: true }); },
 };

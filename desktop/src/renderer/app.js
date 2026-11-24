@@ -7,6 +7,8 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const fmt = (p, sym = true) => M.format(p || 0, { lang: I18N.getLang(), symbol: sym ? '৳' : '' });
+  const noteText = (n) => (n === 'Opening due' ? t('opening_due_note') : n === 'Adjustment' ? t('tx_adjust') : n);
+  const visitsText = (n) => (n === 1 ? t('visit_one') : t('visits', { n }));
   const initials = (n) => (n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const DAY = 86400000;
   const OFFLINE = window.fl.platform === 'offline';
@@ -331,13 +333,21 @@
     else if (L.state === 'grace') out.push(['warn', L.reason === 'offline_soon' ? t('lic_offline_soon') : t('lic_grace', { n: L.daysLeft })]);
     const skew = S.app.sync && S.app.sync.clockSkew;
     if (skew && Math.abs(skew) > 5 * 60000) out.push(['warn', t('clock_wrong', { n: Math.round(Math.abs(skew) / 60000) })]);
-    if (OFFLINE && S.backup && S.backup.customers > 0 && Date.now() - (S.backup.lastExport || 0) > 7 * DAY && can('backup.manage'))
-      out.push(['warn', `${t('backup_reminder', { when: S.backup.lastExport ? ago(S.backup.lastExport) : t('never') })} <button data-backup-now>${t('backup_now')}</button>`]);
+    if (OFFLINE && S.backup && can('backup.manage')) {
+      const A = S.backup.auto || {};
+      const lastAny = Math.max(S.backup.lastExport || 0, A.last || 0);
+      if (A.folder && A.permission !== 'granted') out.push(['warn', `${t('auto_paused')} <button data-auto-resume>${t('auto_resume')}</button>`]);
+      else if (A.folder && A.error && Date.now() - (A.last || 0) > 2 * DAY) out.push(['bad', `${t('auto_failed', { err: esc(A.error) })} <button data-auto-setup>${t('auto_change')}</button>`]);
+      else if (!A.folder && S.backup.customers > 0 && A.supported) out.push(['warn', `${t('auto_setup_banner')} <button data-auto-setup>${t('auto_setup')}</button>`]);
+      else if (S.backup.customers > 0 && Date.now() - lastAny > 7 * DAY) out.push(['warn', `${t('backup_reminder', { when: lastAny ? ago(lastAny) : t('never') })} <button data-backup-now>${t('backup_now')}</button>`]);
+    }
     if (S.update) out.push(['info', `${t('update_ready', { v: S.update.version })} <button id="updBtn">${t('restart_update')}</button>`]);
     el.innerHTML = out.map(([k, h]) => `<div class="banner ${k}">${h}</div>`).join('');
     const ub = $('#updBtn'); if (ub) ub.onclick = () => fl.call('app.installUpdate');
     $$('[data-renew]', el).forEach((b) => (b.onclick = keyDialog));
     $$('[data-backup-now]', el).forEach((b) => (b.onclick = async () => { await call('backup.export'); S.backup = await fl.call('backup.status'); renderBanners(); }));
+    $$('[data-auto-resume]', el).forEach((b) => (b.onclick = async () => { await call('backup.auto.resume'); await refreshBackup(); }));
+    $$('[data-auto-setup]', el).forEach((b) => (b.onclick = async () => { try { await fl.call('backup.auto.choose'); await refreshBackup(); toast(t('auto_done', { folder: S.backup.auto.folder })); } catch (e) { if (e && e.name !== 'AbortError' && !/abort/i.test(e.message || '')) toast(e.message, 'bad'); } }));
   }
   function renderLock() {
     const layer = $('#lockLayer');
@@ -359,6 +369,14 @@
     idleTimer = setInterval(() => { if (!S.app.locked && Date.now() - lastActivity > min * 60000 && !$('#dlg').open) fl.call('auth.lock').then(refreshState); }, 15000);
   }
   ['mousemove', 'keydown', 'mousedown', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => { lastActivity = Date.now(); }, { passive: true }));
+
+  async function refreshBackup() {
+    if (!OFFLINE) return;
+    try { S.backup = await fl.call('backup.status'); } catch (e) { return; }
+    renderBanners();
+    if (S.tab === 'settings' && S.settingsTab === 'backup' && !$('#dlg').open) renderSettings();
+  }
+  fl.on('auto-backup', () => refreshBackup());
 
   // ---------- data ----------
   async function loadAll() {
@@ -542,7 +560,7 @@
       if (e.type === 'sale') { det = e.items.map((i) => `${esc(i.name)} ×${esc(fmtNum(i.qty))}`).join(', '); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
       else if (e.type === 'payment') { det = t('tx_payment'); paid = fmt(e.amount, false); chg = -e.amount; }
       else { det = t('tx_adjust'); chg = e.amount; }
-      const notes = [e.method ? t('m_' + e.method) : '', e.note, e.staff].filter(Boolean).join(' · ');
+      const notes = [e.method ? t('m_' + e.method) : '', noteText(e.note), e.staff].filter(Boolean).join(' · ');
       if (notes) det += `<br><small class="muted">${esc(notes)}</small>`;
       if (e.voided) det += ` <small class="chip warn">${t('voided')}</small>`;
       const acts = (e.type !== 'adjust' ? `<button class="x" data-act="print" data-id="${esc(e.id)}" title="${t('print')}">🖨</button>` : '') + (!e.voided && can('entry.void') ? `<button class="x" data-act="void" data-id="${esc(e.id)}" title="${t('cancel_entry')}">✕</button>` : '');
@@ -561,7 +579,7 @@
         <div style="flex:1;min-width:0">
           ${S.live ? `<span class="badge-live">${t('recognised')}</span>` : ''}
           <h2>${esc(c.name)}</h2>
-          <div class="muted">${c.phone ? esc(c.phone) + ' · ' : ''}${t('visits', { n: d.visits })} · ${t('last_seen', { ago: ago(d.lastVisit) })}</div>
+          <div class="muted">${c.phone ? esc(c.phone) + ' · ' : ''}${visitsText(d.visits)} · ${t('last_seen', { ago: ago(d.lastVisit) })}</div>
           ${c.notes ? `<div class="muted"><small>${esc(c.notes)}</small></div>` : ''}
           ${!d.customer.faces ? `<div class="noface">${t('no_face')}</div>` : ''}
         </div>
@@ -1222,11 +1240,24 @@
 
   async function setBackup(body) {
     const list = await call('backup.list');
+    if (OFFLINE) S.backup = await fl.call('backup.status').catch(() => S.backup);
+    const A = (OFFLINE && S.backup && S.backup.auto) || null;
+    const autoHtml = !A ? '' : !A.supported ? `<p class="muted">${t('auto_unsupported')}</p>` : `<div class="cam-cfg"><b>${t('auto_backup')}</b>
+      <p class="muted" style="margin:0">${t('auto_backup_hint')}</p>
+      ${A.folder ? (A.permission === 'granted' ? `<p class="minus" style="margin:0">${t('auto_status', { folder: esc(A.folder), when: A.last ? fmtDate(A.last) : t('never') })}</p>` : `<p class="hint" style="margin:0">${t('auto_paused')}</p>`) : ''}
+      ${A.error ? `<p class="err" style="margin:0">${t('auto_failed', { err: esc(A.error) })}</p>` : ''}
+      <div class="actions">${A.folder ? (A.permission === 'granted' ? `<button class="primary" id="aNow">${t('auto_now')}</button>` : `<button class="primary" id="aResume">${t('auto_resume')}</button>`) + `<button id="aChoose">${t('auto_change')}</button><button class="danger" id="aOff">${t('auto_off')}</button>` : `<button class="primary" id="aChoose">${t('auto_choose')}</button>`}</div></div>`;
     body.innerHTML = `<h2>${t('set_backup')}</h2><p>${OFFLINE ? t('backup_offline') : WEB ? t('web_backup') : t('backup_auto')}</p>${OFFLINE && S.backup ? `<p><b>${t('last_backup', { when: S.backup.lastExport ? fmtDate(S.backup.lastExport) : t('never') })}</b></p>` : ''}
-      <div class="actions"><button class="primary" id="bExp">${t('backup_export')}</button><button id="bImp">${t('backup_restore_file')}</button></div><br>
+      ${autoHtml}
+      <div class="actions"><button class="${A ? '' : 'primary'}" id="bExp">${t('backup_export')}</button><button id="bImp">${t('backup_restore_file')}</button></div><br>
       <table><tbody>${list.map((b) => `<tr><td>${esc(b.name)}</td><td class="num">${fmtNum(Math.round(b.size / 1024))} KB</td><td><button data-b="${esc(b.name)}">${t('backup_restore')}</button></td></tr>`).join('')}</tbody></table>`;
     $('#bExp').onclick = async () => { const p = await call('backup.export'); if (p) toast(t('saved')); if (OFFLINE) { S.backup = await fl.call('backup.status'); renderSettings(); renderBanners(); } };
     $('#bImp').onclick = () => call('backup.restore', {});
+    const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+    on('#aChoose', async () => { try { await fl.call('backup.auto.choose'); await refreshBackup(); toast(t('auto_done', { folder: S.backup.auto.folder })); } catch (e) { if (!/abort/i.test((e && (e.name + e.message)) || '')) toast(e.message, 'bad'); } });
+    on('#aNow', async () => { await call('backup.auto.run'); await refreshBackup(); toast(t('auto_done', { folder: S.backup.auto.folder })); });
+    on('#aResume', async () => { await call('backup.auto.resume'); await refreshBackup(); });
+    on('#aOff', async () => { await call('backup.auto.off'); await refreshBackup(); });
     $$('[data-b]', body).forEach((b) => (b.onclick = () => { if (confirm(t('backup_restore_confirm', { name: b.dataset.b }))) call('backup.restore', { name: b.dataset.b }); }));
   }
 
