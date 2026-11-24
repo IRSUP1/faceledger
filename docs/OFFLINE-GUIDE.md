@@ -78,7 +78,18 @@ You have two files:
 
 **Android:** Chrome on Android doesn't reliably open local .htm files, so sell the offline edition for **Windows or Linux PCs**. When you're ready, the same app runs on Android from the server edition, or from free static hosting with the same key system.
 
-## 6. Automatic backup (set it up at every shop)
+## 6. Privacy & data protection (Bangladesh law)
+
+Face data is **sensitive personal data** under Bangladesh's Personal Data Protection Ordinance 2025. FaceLedger has built-in controls to help shops comply. Point shop owners to them:
+
+- **Consent is required.** A face can only be saved when the staff tick the consent box, and the customer card shows the date consent was given. Print the included notice (`PRIVACY-NOTICE-bn.md`) for the shop wall.
+- **Automatic deletion.** In **Settings → Privacy & data**, the shop sets how long to keep a customer's face data after their last visit (default **12 months**). After that, FaceLedger erases the photo and face data automatically; the customer's name and account stay. The owner can also press **Delete inactive face data now**.
+- **On request.** Any customer can ask to be removed: **More → Remove face data** erases their biometric data at once, or **Delete customer** removes the whole record.
+- **Hide amounts.** **Settings → Privacy → Hide due amounts** (or the button on the counter) replaces amounts with ••• so customers waiting at the counter can't read each other's dues. Staff tap an amount to see it for a moment.
+
+One thing to tell owners plainly: the data on the PC is **not encrypted**, so anyone who can use the computer could read it with technical tools. Keep the PC in a staff-only place, use staff PINs, and keep backups on a secure USB. (At-rest encryption with a recovery code is planned.)
+
+## 7. Automatic backup (set it up at every shop)
 
 1. Go to **Settings → Backup → Choose backup folder…**.
 2. Pick a folder, for example `Documents\FaceLedger-backups`. A folder that **Google Drive or OneDrive** copies to the cloud is best.
@@ -94,7 +105,7 @@ From then on, FaceLedger writes `FaceLedger-auto-YYYY-MM-DD.db` there by itself:
 
 **Without a folder (for example in Firefox):** the app falls back to a weekly reminder to download a backup by hand.
 
-## 7. Protection against copying
+## 8. Protection against copying
 
 - **Scrambled code:** the rules, the key check and a hidden second copy of your key are scrambled inside the file, so they're hard to read or edit. Reformatting the code to study it makes it stop working.
 - **Swapped key is caught:** if someone replaces your key in the file with their own, home-made keys open the screen, but registering customers, selling and recognition all fail. The error is vague: *"Something went wrong (E17). Please contact your FaceLedger seller."*
@@ -102,7 +113,7 @@ From then on, FaceLedger writes `FaceLedger-auto-YYYY-MM-DD.db` there by itself:
 
 This makes copying much harder, but it can't make it impossible.
 
-## 8. Updating shops to a new version
+## 9. Updating shops to a new version
 
 Build or receive a new `FaceLedger-template.htm`, then personalise it again in the Key Generator. Your keys stay the same. Replace the shop's `FaceLedger.htm` with the new one and **keep the same file name and folder**. Their data and key stay, because they're stored in the browser, not in the file.
 

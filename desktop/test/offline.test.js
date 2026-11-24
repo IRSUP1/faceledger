@@ -22,7 +22,8 @@ test('install IDs and keys round-trip; typos and forgeries are caught', () => {
   const id = K.newInstallId(rb);
   assert.match(id, /^[0-9A-Z]{3}-[0-9A-Z]{3}-[0-9A-Z]{3}$/);
   assert.ok(K.parseInstallId(id.toLowerCase().replace(/-/g, ' ')));
-  const bad = id.slice(0, 4) + (id[4] === 'A' ? 'B' : 'A') + id.slice(5);
+  // corrupt the final (checksum) character to a definitely-different value -> must be rejected
+  const bad = id.slice(0, 10) + (id[10] === '2' ? '3' : '2');
   assert.equal(K.parseInstallId(bad), null, 'checksum catches a typo');
   const today = K.dayOf(Date.now());
   const key = K.makeKey(nacl, seller.secretKey, { installId: id, fromDay: today, untilDay: today + 29, serial: 12345 });
@@ -117,4 +118,44 @@ test('clock memory survives wiping one copy', () => {
   db.kvDel('clock.maxSeen');              // someone wipes the database copy...
   now -= 9 * DAY;                         // ...and sets the clock back to day 1
   assert.equal(lic.status().reason, 'clock', 'the second copy still catches it');
+});
+
+test('data-protection: old face data is auto-erased, ledger kept; off = keep', () => {
+  const db = freshDb();
+  let now = Date.UTC(2026, 10, 24, 6);
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365, now: () => now });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  const call = (n, a) => { const r = be.handlers[n] ? be.handlers[n](a) : null; return r; };
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const face = () => Array.from({ length: 128 }, () => Math.random() - 0.5);
+
+  const oldId = be.svc.createCustomer({ name: 'Old Regular', phone: '01711111111', openingDue: 50000, descriptors: [face(), face()], photo: 'data:image/jpeg;base64,AAA', consent: true }).id;
+  const newId = be.svc.createCustomer({ name: 'Recent', descriptors: [face()], photo: 'data:image/jpeg;base64,BBB', consent: true }).id;
+
+  // backdate EVERYTHING about the old customer by ~13 months
+  const old = now - 13 * 30 * 86400000;
+  for (const sql of ['UPDATE customers SET created_at = ?, consent_at = ? WHERE id = ?']) db.run(sql, old, old, oldId);
+  db.run('UPDATE visits SET at = ? WHERE customer_id = ?', old, oldId);
+  db.run('UPDATE entries SET created_at = ? WHERE customer_id = ?', old, oldId);
+
+  // retention 12 months on by default
+  const before = be.svc.getCustomer({ id: oldId });
+  assert.equal(before.customer.faces, 2);
+  const r = be.svc.purgeExpiredFaces(now);
+  assert.equal(r.purged, 1);
+  const after = be.svc.getCustomer({ id: oldId });
+  assert.equal(after.customer.faces, 0, 'face descriptors erased');
+  assert.equal(after.customer.photo || '', '', 'photo erased');
+  assert.equal(after.due, 50000, 'the money ledger is untouched');
+  assert.equal(be.svc.getCustomer({ id: newId }).customer.faces, 1, 'recent customer kept');
+  // audit recorded
+  assert.ok(be.svc.auditLog({ limit: 50 }).some((a) => a.action === 'privacy.face_purged'));
+
+  // turning retention off keeps everything
+  const oldId2 = be.svc.createCustomer({ name: 'Old 2', descriptors: [face()], photo: 'x', consent: true }).id;
+  db.run('UPDATE customers SET created_at = ?, consent_at = ? WHERE id = ?', old, old, oldId2);
+  db.run('UPDATE visits SET at = ? WHERE customer_id = ?', old, oldId2);
+  be.svc.saveSettings({ key: 'privacy', value: { faceRetentionMonths: '0' } });
+  assert.equal(be.svc.purgeExpiredFaces(now).purged, 0);
+  assert.equal(be.svc.getCustomer({ id: oldId2 }).customer.faces, 1, 'kept when retention is off');
 });

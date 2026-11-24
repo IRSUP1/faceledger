@@ -7,6 +7,9 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const fmt = (p, sym = true) => M.format(p || 0, { lang: I18N.getLang(), symbol: sym ? '৳' : '' });
+  const amountsHidden = () => !!(S.app && S.app.local && S.app.local.hideAmounts);
+  // masked money for lists (no per-row reveal); `reveal` lets the open customer card show the real figure
+  const fmtDue = (p, reveal) => (amountsHidden() && !reveal ? '•••' : fmt(p));
   const noteText = (n) => (n === 'Opening due' ? t('opening_due_note') : n === 'Adjustment' ? t('tx_adjust') : n);
   const visitsText = (n) => (n === 1 ? t('visit_one') : t('visits', { n }));
   const initials = (n) => (n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
@@ -19,7 +22,7 @@
     tab: 'counter', current: null, live: false, flash: false, detail: null,
     q: '', onlyDue: false, sort: 'due', unknown: null, faceCounts: {}, settingsTab: 'about',
     rep: { preset: 'today', from: null, to: null, data: null }, lastVisitCall: new Map(),
-    visionState: 'loading', update: null, screen: '',
+    visionState: 'loading', update: null, screen: '', revealDetail: false,
   };
   let vision = null;
 
@@ -434,7 +437,7 @@
         labelFor: (id) => {
           const c = S.byId.get(id);
           if (!c) return null;
-          return { name: c.name, due: c.due, label: c.name + (c.due > 0 ? '  •  ' + fmt(c.due) : '') };
+          return { name: c.name, due: c.due, label: c.name + (c.due > 0 && !amountsHidden() ? '  •  ' + fmt(c.due) : '') };
         },
         onFaceCount: (cam, n) => { S.faceCounts[cam] = n; },
         onRecognized,
@@ -513,7 +516,7 @@
             <button class="primary" id="unkReg">${t('register')}</button><button class="ghost" id="unkDis">${t('dismiss')}</button></div>
         </div>
         <section class="panel" style="display:flex;flex-direction:column;flex:1;min-height:0">
-          <div class="panel-h"><h3>${t('arrivals')}</h3></div>
+          <div class="panel-h"><h3>${t('arrivals')}</h3><span style="flex:1"></span><button class="ghost" id="hideAmtBtn" style="font-size:13px"></button></div>
           <div class="arrivals" id="arrivals"></div>
         </section>
       </div>
@@ -522,7 +525,14 @@
     const gc = $('#goCams'); if (gc) gc.onclick = () => { S.settingsTab = 'cameras'; setTab('settings'); };
     $('#unkReg').onclick = () => { const u = S.unknown; hideUnknown(); registerDialog(u); };
     $('#unkDis').onclick = hideUnknown;
+    wireHideAmtBtn();
     renderDetail();
+  }
+  function wireHideAmtBtn() {
+    const b = $('#hideAmtBtn');
+    if (!b) return;
+    b.textContent = amountsHidden() ? '👁 ' + t('show_amounts') : t('hide_amounts_short');
+    b.onclick = async () => { S.app.local = await fl.call('local.set', { hideAmounts: !amountsHidden() }); wireHideAmtBtn(); renderArrivals(); renderDetail(); renderCustomerList(); };
   }
 
   function renderArrivals() {
@@ -531,10 +541,11 @@
     const start = new Date(); start.setHours(0, 0, 0, 0);
     const list = S.customers.filter((c) => c.last_visit && c.last_visit >= start.getTime()).sort((a, b) => b.last_visit - a.last_visit).slice(0, 100);
     el.innerHTML = list.length ? list.map((c) => `<div class="arr" data-open="${esc(c.id)}"><small class="muted" style="width:64px">${fmtTime(c.last_visit)}</small>${avatar(c)}<span class="n">${esc(c.name)}</span>
-      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmt(c.due) : t('no_dues')}</span></div>`).join('') : `<div class="empty">${t('arrivals_empty')}</div>`;
+      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') : `<div class="empty">${t('arrivals_empty')}</div>`;
   }
 
   async function showCustomer(id, live, flash) {
+    if (S.current !== id) S.revealDetail = false;
     S.current = id; S.live = !!live; S.flash = !!flash;
     if (live) S.liveSince = Date.now(); else S.manualAt = Date.now();
     await reloadDetail();
@@ -582,10 +593,11 @@
           <div class="muted">${c.phone ? esc(c.phone) + ' · ' : ''}${visitsText(d.visits)} · ${t('last_seen', { ago: ago(d.lastVisit) })}</div>
           ${c.notes ? `<div class="muted"><small>${esc(c.notes)}</small></div>` : ''}
           ${!d.customer.faces ? `<div class="noface">${t('no_face')}</div>` : ''}
+          ${d.customer.faces && d.customer.consent_at ? `<div class="muted"><small>${t('consent_on', { date: fmtDate(d.customer.consent_at, { day: 'numeric', month: 'short', year: 'numeric' }) })}</small></div>` : ''}
         </div>
         <button class="ghost" data-act="close" title="${t('close')}">✕</button>
       </div>
-      <div class="due-box ${due > 0 ? 'owes' : 'clear'} ${S.flash ? 'flash' : ''}"><span>${due > 0 ? t('amount_due') : due < 0 ? t('advance') : t('no_dues')}</span><strong>${fmt(Math.abs(due))}</strong></div>
+      <div class="due-box ${due > 0 ? 'owes' : 'clear'} ${S.flash ? 'flash' : ''}" ${amountsHidden() ? `data-act="revealDue" title="${t('tap_to_show')}" style="cursor:pointer"` : ''}><span>${due > 0 ? t('amount_due') : due < 0 ? t('advance') : t('no_dues')}</span><strong>${fmtDue(Math.abs(due), S.revealDetail)}</strong></div>
       <div class="actions">
         ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}</button>` : ''}
         ${can('payment.create') ? `<button class="big" data-act="pay">${t('receive_payment')}</button>` : ''}
@@ -611,6 +623,7 @@
     const d = S.detail, c = d.customer;
     switch (b.dataset.act) {
       case 'menu': b.parentElement.classList.toggle('open'); break;
+      case 'revealDue': S.revealDetail = true; renderDetail(); setTimeout(() => { S.revealDetail = false; if (S.current) renderDetail(); }, 6000); break;
       case 'close': S.current = null; S.detail = null; S.live = false; renderDetail(); renderCustomerList(); break;
       case 'sale': saleDialog(c); break;
       case 'again': saleDialog(c, [{ name: b.dataset.name, price: +b.dataset.price }]); break;
@@ -656,7 +669,7 @@
     const shown = list.slice(0, 300);
     el.innerHTML = shown.length ? shown.map((c) => `<div class="row ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}">${avatar(c)}
       <div class="n"><div><b>${esc(c.name)}</b></div><div class="muted"><small>${esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
-      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmt(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
+      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
       : `<div class="empty">${all.length ? t('no_matches') : t('no_customers')}</div>`;
   }
 
@@ -1038,7 +1051,7 @@
 
   // ---------- settings ----------
   function settingsTabs() {
-    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')],
+    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')], ['privacy', 'set_privacy', true],
       ['staff', 'set_staff', can('staff.manage')], ['sms', 'set_sms', can('settings.manage')], ['printer', 'set_printer', can('cameras.manage')], ['backup', 'set_backup', can('backup.manage')], ['activity', 'set_activity', can('settings.manage')]];
     return tabs.filter((x) => x[2]);
   }
@@ -1048,7 +1061,7 @@
     $('#v-settings').innerHTML = `<div class="settings"><nav class="panel snav">${tabs.map(([k, l]) => `<button data-st="${k}" class="${k === S.settingsTab ? 'on' : ''}">${t(l)}</button>`).join('')}</nav><section class="panel sbody" id="sbody"></section></div>`;
     $$('[data-st]').forEach((b) => (b.onclick = () => { S.settingsTab = b.dataset.st; renderSettings(); }));
     const body = $('#sbody');
-    const fn = { about: setAbout, shop: setShop, cameras: setCameras, recognition: setRecognition, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
+    const fn = { about: setAbout, shop: setShop, cameras: setCameras, recognition: setRecognition, privacy: setPrivacy, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
     try { await fn(body); } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   }
   const saveLocal = async (patch) => { S.app.local = await call('local.set', patch); toast(t('saved')); };
@@ -1187,6 +1200,29 @@
       if (f.idle) patch.idleLockMin = Math.max(0, +f.idle.value || 0);
       await saveLocal(patch);
     };
+  }
+
+  async function setPrivacy(body) {
+    const retention = (S.settings && S.settings.privacy && S.settings.privacy.faceRetentionMonths) || '12';
+    const canManage = can('settings.manage');
+    const months = [['0', t('retention_off')], ['6', t('months_n', { n: 6 })], ['12', t('months_n', { n: 12 })], ['24', t('months_n', { n: 24 })]];
+    body.innerHTML = `<h2>${t('set_privacy')}</h2>
+      <div class="form">
+        <label class="check"><input type="checkbox" id="hideAmt" ${amountsHidden() ? 'checked' : ''}> ${t('hide_amounts')}</label>
+        <small class="muted" style="margin-top:-6px">${t('hide_amounts_hint')}</small>
+      </div>
+      <h3 style="margin-top:22px">${t('retention_title')}</h3>
+      <div class="form">
+        <label>${t('retention_label')}<select id="ret" ${canManage ? '' : 'disabled'}>${months.map(([v, l]) => `<option value="${v}" ${v === retention ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <small class="muted" style="margin-top:-6px">${t('retention_hint')}</small>
+        ${canManage ? `<div><button id="purgeNow">${t('purge_now')}</button></div>` : ''}
+      </div>
+      <p class="muted" style="margin-top:18px"><small>${t('privacy_law_note')}</small></p>`;
+    $('#hideAmt').onchange = async (e) => { await saveLocal({ hideAmounts: e.target.checked }); };
+    const ret = $('#ret');
+    if (ret && canManage) ret.onchange = async () => { S.settings = await call('svc.saveSettings', { key: 'privacy', value: { faceRetentionMonths: ret.value } }); toast(t('saved')); };
+    const pn = $('#purgeNow');
+    if (pn) pn.onclick = async () => { const r = await call('privacy.purgeNow'); toast(r.purged ? t('purged_toast', { n: r.purged }) : t('purged_none')); reloadCustomers(); reloadDetail(); };
   }
 
   async function setStaff(body) {

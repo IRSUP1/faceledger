@@ -100,6 +100,12 @@
     auto_paused: 'Automatic backup is paused until you allow it again (the browser asks after a restart).', auto_resume: 'Allow backup', auto_unsupported: 'This browser cannot save backups automatically. Use Chrome or Edge.',
     auto_failed: 'Automatic backup failed: {err}', auto_setup_banner: 'Turn on automatic backup so your data is safe even if the browser is cleared.', auto_setup: 'Set up automatic backup', auto_done: 'Backup saved to “{folder}”',
     visit_one: '1 visit', opening_due_note: 'Opening due',
+    set_privacy: 'Privacy & data', hide_amounts: 'Hide due amounts on screen', hide_amounts_hint: "Shows ••• instead of amounts, so customers waiting at the counter can't read each other's dues. Tap a hidden amount to show it for a moment.",
+    hide_amounts_short: 'Hide amounts', show_amounts: 'Show amounts', tap_to_show: 'Tap to show',
+    retention_title: 'Delete face data of inactive customers', retention_label: "Erase a customer's face data if they don't visit for", retention_off: 'Never (not recommended)', months_n: '{n} months',
+    retention_hint: "Face data is sensitive personal information. Erasing it for customers who stopped coming follows Bangladesh's data-protection rules. The customer's name and account stay; only the photo and face data are removed.",
+    purge_now: 'Delete inactive face data now', purged_toast: 'Face data erased for {n} customer(s)', purged_none: 'No inactive face data to delete',
+    consent_on: 'Face saved with the customer\'s consent on {date}', privacy_law_note: 'Only register faces with the customer\'s agreement, show a notice that cameras are used, and remove a customer\'s face data on request.',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -195,6 +201,12 @@
     auto_paused: 'আবার অনুমতি না দেওয়া পর্যন্ত স্বয়ংক্রিয় ব্যাকআপ বন্ধ আছে (ব্রাউজার বন্ধ করে খুললে অনুমতি চায়)।', auto_resume: 'ব্যাকআপের অনুমতি দিন', auto_unsupported: 'এই ব্রাউজার নিজে থেকে ব্যাকআপ রাখতে পারে না। Chrome বা Edge ব্যবহার করুন।',
     auto_failed: 'স্বয়ংক্রিয় ব্যাকআপ হয়নি: {err}', auto_setup_banner: 'ব্রাউজারের তথ্য মুছে গেলেও যেন হিসাব নিরাপদ থাকে, স্বয়ংক্রিয় ব্যাকআপ চালু করুন।', auto_setup: 'স্বয়ংক্রিয় ব্যাকআপ চালু করুন', auto_done: '“{folder}” ফোল্ডারে ব্যাকআপ রাখা হয়েছে',
     visit_one: '১ বার এসেছেন', opening_due_note: 'আগের বকেয়া',
+    set_privacy: 'গোপনীয়তা ও তথ্য', hide_amounts: 'স্ক্রিনে বকেয়ার অঙ্ক লুকান', hide_amounts_hint: 'অঙ্কের বদলে ••• দেখায়, যাতে কাউন্টারে অপেক্ষারত ক্রেতারা একে অপরের বকেয়া দেখতে না পারে। লুকানো অঙ্কে চাপ দিলে কিছুক্ষণের জন্য দেখা যাবে।',
+    hide_amounts_short: 'অঙ্ক লুকান', show_amounts: 'অঙ্ক দেখান', tap_to_show: 'দেখতে চাপুন',
+    retention_title: 'নিষ্ক্রিয় ক্রেতাদের মুখের তথ্য মুছুন', retention_label: 'এত সময় না এলে ক্রেতার মুখের তথ্য মুছে ফেলুন', retention_off: 'কখনও না (পরামর্শ নয়)', months_n: '{n} মাস',
+    retention_hint: 'মুখের তথ্য স্পর্শকাতর ব্যক্তিগত তথ্য। যে ক্রেতারা আর আসেন না তাদেরটি মুছে ফেলা বাংলাদেশের তথ্য সুরক্ষা নিয়ম অনুসরণ করে। ক্রেতার নাম ও হিসাব থাকবে; শুধু ছবি ও মুখের তথ্য মুছে যাবে।',
+    purge_now: 'নিষ্ক্রিয় মুখের তথ্য এখনই মুছুন', purged_toast: '{n} জন ক্রেতার মুখের তথ্য মুছে ফেলা হয়েছে', purged_none: 'মোছার মতো নিষ্ক্রিয় মুখের তথ্য নেই',
+    consent_on: 'ক্রেতার সম্মতিতে মুখ সংরক্ষিত হয়েছে {date}', privacy_law_note: 'শুধু ক্রেতার সম্মতিতে মুখ নিবন্ধন করুন, ক্যামেরা ব্যবহারের নোটিশ রাখুন, এবং অনুরোধে ক্রেতার মুখের তথ্য মুছে দিন।',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

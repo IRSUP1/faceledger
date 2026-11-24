@@ -16,6 +16,7 @@ const DEFAULT_LOCAL = {
   idleLockMin: 0,
   printer: { deviceName: '', silent: false, paper: '80mm', autoPrint: false },
   bridgeHost: { enabled: false }, // desktop only: share this PC's CCTV cameras with phones/tablets
+  hideAmounts: false, // device-only: don't show due amounts on screen, so onlookers can't read them
 };
 
 const QUIET_CODES = ['bad_pin', 'invalid', 'locked', 'consent', 'licence', 'forbidden', 'opt_out', 'not_logged_in', 'offline', 'bad_credentials', 'device_limit'];
@@ -34,7 +35,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
   const sess = new Session();
   if (!db.kvGet('device.localId')) db.kvSet('device.localId', newId());
   const deviceId = () => db.kvGet('device.id') || db.kvGet('device.localId');
-  let syncClient = null;
+  let syncClient = null, purgeTimer = null;
 
   const svc = new Service(db, {
     session: sess, deviceId, log,
@@ -113,6 +114,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
         if (k === 'idleLockMin') sess.require('settings.manage');
         cur[k] = a[k];
       }
+      cur.hideAmounts = !!cur.hideAmounts;
       if (Array.isArray(cur.cameras)) {
         cur.cameras = cur.cameras.slice(0, 8).map((c) => ({
           id: String(c.id || newId()), name: String(c.name || 'Camera').slice(0, 60), kind: c.kind === 'stream' ? 'stream' : 'webcam',
@@ -142,6 +144,16 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     handlers['licence.apply'] = ({ key }) => { const st = licenceProvider.apply(key); svc.audit('licence.apply', '', { until: st.validUntil }); pushState(); return st; };
     handlers['licence.info'] = () => licenceProvider.info();
   }
+  handlers['privacy.purgeNow'] = () => { const r = svc.purgeFacesNow(); pushState(); return r; };
+
+  function maybePurge() {
+    try {
+      if (svc.needsOwnerSetup()) return; // nothing set up yet
+      if (Date.now() - db.kvGet('privacy.lastPurge', 0) < 20 * 3600e3) return;
+      const r = svc.purgeExpiredFaces();
+      if (r.purged) { log.info(`[privacy] erased face data for ${r.purged} customer(s) not seen for ${r.months} months`); pushState(); }
+    } catch (e) { log.warn('[privacy] purge failed: ' + e.message); }
+  }
   const svcCalls = ['listStaff', 'saveStaff', 'listCustomers', 'photos', 'getCustomer', 'faces', 'createCustomer', 'updateCustomer', 'addFace', 'removeFace',
     'deleteCustomer', 'recordVisit', 'createSale', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
     'smsPreview', 'sendSms', 'smsBulkTargets', 'report', 'auditLog'];
@@ -162,8 +174,13 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
   return {
     db, svc, sess, handlers, invoke, appState, pushState, licenceStatus, localSettings,
     get sync() { return syncClient; },
-    start(intervalMs = 60000) { if (syncClient) syncClient.start(intervalMs); },
-    stop() { if (syncClient) syncClient.stop(); },
+    start(intervalMs = 60000) {
+      if (syncClient) syncClient.start(intervalMs);
+      setTimeout(maybePurge, 8000);
+      purgeTimer = setInterval(maybePurge, 12 * 3600e3);
+      if (purgeTimer.unref) purgeTimer.unref();
+    },
+    stop() { if (syncClient) syncClient.stop(); clearInterval(purgeTimer); },
   };
 }
 

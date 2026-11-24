@@ -12,7 +12,7 @@ Print this on A4 and put it up near the door and the counter. Replace the parts 
 - **কী সংরক্ষণ হয়:** একটি ছোট ছবি, মুখের গাণিতিক চিহ্ন (ভিডিও নয়), নাম, মোবাইল নম্বর ও কেনাকাটা/বকেয়ার হিসাব।
 - **কোথায় থাকে:** দোকানের ফোন/কম্পিউটারে এবং বাংলাদেশে অবস্থিত একটি সুরক্ষিত (এনক্রিপ্ট করা) সার্ভারে।
 - **কে দেখতে পারেন:** শুধু দোকানের কর্মীরা। অন্য কারো কাছে বিক্রি বা দেওয়া হয় না।
-- **মুছে ফেলা:** আপনি যেকোনো সময় কাউন্টারে বললে আপনার মুখের তথ্য **সাথে সাথে মুছে ফেলা হবে**।
+- **মুছে ফেলা:** আপনি যেকোনো সময় কাউন্টারে বললে আপনার মুখের তথ্য **সাথে সাথে মুছে ফেলা হবে**। এছাড়া দীর্ঘদিন না এলে তা নিজে থেকেই মুছে যায়।
 - **যোগাযোগ:** [মালিকের নাম], [মোবাইল নম্বর]
 
 ---
@@ -25,7 +25,7 @@ Print this on A4 and put it up near the door and the counter. Replace the parts 
 - **What is stored:** a small photo, a numeric face signature (not video), your name, mobile number, and your purchase and credit records.
 - **Where it is kept:** on the shop's devices and on an encrypted server located in Bangladesh.
 - **Who can see it:** shop staff only. It is never sold or shared.
-- **Removal:** ask at the counter at any time and your face data will be **deleted immediately**.
+- **Removal:** ask at the counter at any time and your face data will be **deleted immediately**. It is also deleted automatically if you don't visit for a long time.
 - **Contact:** [Owner name], [Mobile]
 
 ---

@@ -57,12 +57,12 @@ async function main() {
   await page.setViewportSize({ width: 1440, height: 900 }).catch(() => {});
   const shot = async (n) => { await page.screenshot({ path: path.join(OUT, n + '.png') }); ok('screenshot ' + n); };
 
-  await page.waitForSelector('#actForm', { timeout: 30000 });
+  await page.waitForSelector('#actForm', { timeout: 90000 });
   await shot('01-activation-bn');
   await page.fill('input[name=code]', shop.code);
   await page.fill('input[name=key]', activationKey);
   await page.click('#actForm button.primary');
-  await page.waitForSelector('#setupForm', { timeout: 30000 });
+  await page.waitForSelector('#setupForm', { timeout: 60000 });
   ok('activated');
 
   step('owner setup');

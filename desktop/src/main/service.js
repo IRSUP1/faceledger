@@ -22,7 +22,12 @@ const DEFAULT_SETTINGS = {
     template_en: 'Dear {name}, your due at {shop} is {due}. Please pay at your convenience. Thank you.',
     lang: 'bn',
   },
+  // Data-protection: face data (biometric) for customers not seen for this many months is
+  // erased automatically. '0' turns it off. Default 12 months, as a data-minimisation measure.
+  privacy: { faceRetentionMonths: '12' },
 };
+
+const RETENTION_CHOICES = ['0', '6', '12', '24'];
 
 class Service {
   /**
@@ -236,6 +241,46 @@ class Service {
   }
   entriesOf(id) { return this.db.all('SELECT * FROM entries WHERE customer_id = ? AND deleted = 0', id).map((e) => this.db.decode('entries', e)); }
 
+  retentionMonths() {
+    const m = Number((this.getSettings().privacy || {}).faceRetentionMonths);
+    return Number.isFinite(m) && m > 0 && m <= 120 ? m : 0;
+  }
+  /**
+   * Data-protection: erase the face data (photo + descriptors) of customers whose last
+   * activity is older than the retention window. The customer and the money ledger are kept;
+   * only the biometric data is removed. Runs automatically; needs no logged-in user.
+   */
+  purgeExpiredFaces(now = Date.now()) {
+    const months = this.retentionMonths();
+    if (!months) { this.db.kvSet('privacy.lastPurge', now); return { purged: 0, months: 0 }; }
+    const cut = new Date(now); cut.setMonth(cut.getMonth() - months);
+    const cutoff = cut.getTime();
+    const rows = this.db.all(`
+      SELECT c.id, MAX(
+        c.created_at,
+        COALESCE(c.consent_at, 0),
+        COALESCE((SELECT MAX(at) FROM visits v WHERE v.customer_id = c.id AND v.deleted = 0), 0),
+        COALESCE((SELECT MAX(created_at) FROM entries e WHERE e.customer_id = c.id AND e.deleted = 0), 0)
+      ) AS last_activity
+      FROM customers c
+      WHERE c.deleted = 0 AND ((c.descriptors IS NOT NULL AND c.descriptors NOT IN ('null', '[]')) OR (c.photo IS NOT NULL AND c.photo != ''))`);
+    let purged = 0;
+    this.db.tx(() => {
+      for (const r of rows) {
+        if (r.last_activity >= cutoff) continue;
+        const c = this.db.getRow('customers', r.id);
+        if (!c) continue;
+        this.save('customers', { ...c, descriptors: null, photo: '', consent_at: null });
+        this.audit('privacy.face_purged', r.id, { months, lastActivity: r.last_activity });
+        purged++;
+      }
+    });
+    this.db.kvSet('privacy.lastPurge', now);
+    if (purged) this.changed('customers');
+    return { purged, months };
+  }
+  purgeFacesNow() { this.session.require('settings.manage'); return this.purgeExpiredFaces(); }
+
   /** Called by the recogniser. Returns whether this counts as a new visit. */
   recordVisit({ id, camera, gapMinutes }) {
     this.session.require('customer.view');
@@ -329,10 +374,12 @@ class Service {
     if (!DEFAULT_SETTINGS[key]) throw err('Unknown setting', 'invalid');
     const clean = {};
     for (const k of Object.keys(DEFAULT_SETTINGS[key])) if (value && value[k] !== undefined) clean[k] = str(value[k], 1000);
+    if (key === 'privacy' && clean.faceRetentionMonths !== undefined && !RETENTION_CHOICES.includes(clean.faceRetentionMonths)) throw err('Invalid retention period', 'invalid');
     const cur = this.db.getRow('settings', key);
     this.save('settings', { id: key, created_at: cur ? cur.created_at : Date.now(), value: { ...((cur && cur.value) || {}), ...clean } });
     this.audit('settings.update', key);
     this.changed('settings');
+    if (key === 'privacy') this.purgeExpiredFaces(); // apply a shortened window straight away
     return this.getSettings();
   }
 
