@@ -15,6 +15,8 @@
     settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
   };
   const amountsHidden = () => !!(S.app && S.app.local && S.app.local.hideAmounts);
+  const highDueThreshold = () => Number((S.settings && S.settings.counter && S.settings.counter.highDue) || 0) || 0;
+  const tagChips = (tags) => (tags || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => `<span class="chip ${x === 'bad-debt' ? 'owes' : x === 'vip' ? 'vip' : 'tag'}">${x === 'vip' ? t('tag_vip') : x === 'bad-debt' ? t('tag_bad') : esc(x)}</span>`).join(' ');
   // masked money for lists (no per-row reveal); `reveal` lets the open customer card show the real figure
   const fmtDue = (p, reveal) => (amountsHidden() && !reveal ? '•••' : fmt(p));
   const noteText = (n) => (n === 'Opening due' ? t('opening_due_note') : n === 'Adjustment' ? t('tx_adjust') : n);
@@ -506,7 +508,8 @@
       try {
         const r = await fl.call('svc.recordVisit', { id, camera: cam.name, gapMinutes: S.app.local.recognition.visitGapMin });
         if (r.newVisit) {
-          chime(c.due > 0);
+          const hi = highDueThreshold() > 0 && c.due >= highDueThreshold();
+          chime(c.due > 0, hi);
           if (S.tab !== 'counter') toast(`${c.name} — ${c.due > 0 ? t('amount_due') + ' ' + fmt(c.due) : t('no_dues')}`);
           if (!$('#dlg').open && now - (S.manualAt || 0) > 60000) { showCustomer(id, true, true); return; }
         }
@@ -526,12 +529,13 @@
   function hideUnknown() { S.unknown = null; const b = $('#unkBar'); if (b) b.classList.add('hidden'); }
 
   let actx = null;
-  function chime(owes) {
+  function chime(owes, urgent) {
     if (!S.app.local.recognition.sound) return;
     try {
       actx = actx || new AudioContext();
       const t0 = actx.currentTime;
-      for (const [f, d] of owes ? [[659, 0], [440, 0.2]] : [[880, 0], [1175, 0.15]]) {
+      const notes = urgent ? [[622, 0], [466, 0.18], [622, 0.36]] : owes ? [[659, 0], [440, 0.2]] : [[880, 0], [1175, 0.15]];
+      for (const [f, d] of notes) {
         const o = actx.createOscillator(), g = actx.createGain();
         o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0 + d);
         g.gain.exponentialRampToValueAtTime(0.25, t0 + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.35);
@@ -662,11 +666,13 @@
           <h2>${esc(c.name)}</h2>
           <div class="muted">${c.phone ? esc(c.phone) + ' · ' : ''}${visitsText(d.visits)} · ${t('last_seen', { ago: ago(d.lastVisit) })}</div>
           ${c.notes ? `<div class="muted"><small>${esc(c.notes)}</small></div>` : ''}
+          ${c.tags ? `<div style="margin-top:4px">${tagChips(c.tags)}</div>` : ''}
           ${!d.customer.faces ? `<div class="noface">${t('no_face')}</div>` : ''}
           ${d.customer.faces && d.customer.consent_at ? `<div class="muted"><small>${t('consent_on', { date: fmtDate(d.customer.consent_at, { day: 'numeric', month: 'short', year: 'numeric' }) })}</small></div>` : ''}
         </div>
         <button class="ghost" data-act="close" title="${t('close')}">✕</button>
       </div>
+      ${highDueThreshold() > 0 && due >= highDueThreshold() ? `<div class="high-due-alert">${t('high_due_alert')}</div>` : ''}
       <div class="due-box ${due > 0 ? 'owes' : 'clear'} ${S.flash ? 'flash' : ''}" ${amountsHidden() ? `data-act="revealDue" title="${t('tap_to_show')}" style="cursor:pointer"` : ''}><span>${due > 0 ? t('amount_due') : due < 0 ? t('advance') : t('no_dues')}</span><strong>${fmtDue(Math.abs(due), S.revealDetail)}</strong></div>
       <div class="actions">
         ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}<kbd>S</kbd></button>` : ''}
@@ -881,6 +887,7 @@
         <div class="sumrow"><span><b>${t('total')}</b></span><b id="sTotal">${fmt(0)}</b></div>
         <label>${t('paid_now')}<div class="paidrow"><input name="paid" inputmode="decimal"><button type="button" id="pFull">${t('full')}</button><button type="button" id="pNone">${t('none')}</button></div></label>
         <div class="sumrow"><span>${t('added_to_due')}</span><b id="sDue" class="plus">${fmt(0)}</b></div>
+        <div id="creditWarn" style="color:var(--warn);font-size:13.5px"></div>
         <label>${t('note')}<input name="note" autocomplete="off"></label>
         <label class="check"><input type="checkbox" name="print" ${S.app.local.printer.autoPrint ? 'checked' : ''}> ${t('print_receipt')}</label>
         ${foot(t('save'))}`,
@@ -902,6 +909,10 @@
           $('#sGross').textContent = fmt(gross);
           $('#sTotal').textContent = fmt(net);
           $('#sDue').textContent = fmt(Math.max(0, net - paid));
+          const limit = c.credit_limit || 0;
+          const curDue = (S.detail && S.detail.customer && S.detail.customer.id === c.id) ? S.detail.due : 0;
+          const projected = curDue + Math.max(0, net - paid);
+          $('#creditWarn').textContent = limit > 0 && projected > limit ? t('credit_warn', { due: fmt(projected), limit: fmt(limit) }) : '';
         };
         const wire = (r) => {
           const nm = r.querySelector('.nm'), pr = r.querySelector('.pr');
@@ -1037,10 +1048,12 @@
       html: `<h2>${t('edit_title')}</h2>
         <div class="grid2"><label>${t('name')} *<input name="name" value="${esc(c.name)}"></label><label>${t('phone')}<input name="phone" value="${esc(c.phone || '')}"></label></div>
         <label>${t('notes')}<input name="notes" value="${esc(c.notes || '')}"></label>
+        <div class="grid2"><label>${t('credit_limit')}<input name="credit" inputmode="decimal" value="${c.credit_limit ? esc(M.toInputString(c.credit_limit)) : ''}" placeholder="0"></label>
+        <label>${t('tags_label')}<input name="tags" value="${esc(c.tags || '')}" placeholder="${t('tags_ph')}" autocomplete="off"></label></div>
         <label class="check"><input type="checkbox" name="optout" ${c.sms_opt_out ? 'checked' : ''}> ${t('sms_opt_out')}</label>${foot()}`,
       async onSubmit(f) {
         if (!f.name.value.trim()) fail(t('name_needed'));
-        await call('svc.updateCustomer', { id: c.id, name: f.name.value, phone: f.phone.value, notes: f.notes.value, smsOptOut: f.optout.checked }, { quiet: true });
+        await call('svc.updateCustomer', { id: c.id, name: f.name.value, phone: f.phone.value, notes: f.notes.value, smsOptOut: f.optout.checked, creditLimit: f.credit.value.trim() ? M.toPaisa(f.credit.value) : 0, tags: f.tags.value }, { quiet: true });
         toast(t('saved'));
       },
     });
@@ -1146,7 +1159,10 @@
           <tbody>${rep.days.map((d) => `<tr><td>${fmtDate(new Date(d.day + 'T00:00:00').getTime(), { day: 'numeric', month: 'short', weekday: 'short' })}</td><td class="num">${fmt(d.billed, false)}</td><td class="num">${fmt(d.collected, false)}</td><td class="num">${fmt(d.credit, false)}</td></tr>`).join('')}</tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('rep_items')}</h3></div><div class="scroll"><table><tbody>${rep.items.map((i) => `<tr><td>${esc(i.name)}<div class="bar"><i style="width:${(i.amount / maxItem) * 100}%"></i></div></td><td class="num">${fmtNum(i.qty)}</td><td class="num">${fmt(i.amount, false)}</td></tr>`).join('')}</tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('rep_debtors')}</h3>${can('sms.send') ? `<input id="minDue" inputmode="decimal" style="width:110px" placeholder="${t('min_due')}"><button id="smsAll">${t('rep_sms_all')}</button>` : ''}<button id="dCsv">CSV</button></div>
-          <div class="scroll"><table><tbody>${rep.debtors.map((d) => `<tr data-open="${esc(d.id)}" style="cursor:pointer"><td>${esc(d.name)}<br><small class="muted">${esc(d.phone || '')}</small></td><td><small class="muted">${t('last_seen', { ago: ago(d.lastVisit) })}</small></td><td class="num plus">${fmt(d.due)}</td></tr>`).join('')}</tbody></table></div></section>
+          <div class="scroll"><table><tbody>${rep.debtors.map((d) => `<tr data-open="${esc(d.id)}" style="cursor:pointer"><td>${esc(d.name)}<br><small class="muted">${esc(d.phone || '')}</small></td><td><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></td><td class="num plus">${fmt(d.due)}</td></tr>`).join('')}</tbody></table></div></section>
+        <section class="panel"><div class="panel-h"><h3>${t('due_aging')}</h3></div><div class="scroll"><table><tbody>
+          ${[['aging_0', 'd0', 'n0'], ['aging_30', 'd30', 'n30'], ['aging_60', 'd60', 'n60'], ['aging_90', 'd90', 'n90']].map(([lbl, dk, nk]) => `<tr><td>${t(lbl)} <small class="muted">(${fmtNum(rep.dueAging[nk])})</small></td><td class="num ${dk === 'd90' && rep.dueAging[dk] ? 'plus' : ''}">${fmt(rep.dueAging[dk], false)}</td></tr>`).join('')}
+        </tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('rep_staff')}</h3></div><div class="scroll"><table><thead><tr><th>${t('col_staff')}</th><th class="num">#</th><th class="num">${t('rep_billed')}</th><th class="num">${t('rep_collected')}</th></tr></thead>
           <tbody>${rep.staff.map((s) => `<tr><td>${esc(s.name)}</td><td class="num">${fmtNum(s.sales)}</td><td class="num">${fmt(s.billed, false)}</td><td class="num">${fmt(s.collected, false)}</td></tr>`).join('')}</tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('cash_book')}</h3></div><div class="scroll"><table><tbody>
@@ -1336,6 +1352,7 @@
       <label>${t('rec_mode')}<select name="mode"><option value="fast">${t('rec_fast')}</option><option value="accurate">${t('rec_accurate')}</option></select></label>
       <label>${t('rec_visit_gap')}<input name="gap" type="number" min="1" max="1440" value="${r.visitGapMin}"></label>
       <label class="check"><input type="checkbox" name="sound" ${r.sound ? 'checked' : ''}> ${t('rec_sound')}</label>
+      ${can('settings.manage') ? `<label>${t('high_due_setting')}<input name="highdue" inputmode="decimal" value="${highDueThreshold() ? esc(M.toInputString(highDueThreshold())) : ''}" placeholder="${t('high_due_off')}"></label>` : ''}
       ${can('settings.manage') ? `<label>${t('idle_lock')}<input name="idle" type="number" min="0" max="240" value="${S.app.local.idleLockMin || 0}"></label>` : ''}
       <div><button class="primary">${t('save')}</button></div></form>`;
     const f = $('#recForm');
@@ -1346,6 +1363,10 @@
       e.preventDefault();
       const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 10), sound: f.sound.checked } };
       if (f.idle) patch.idleLockMin = Math.max(0, +f.idle.value || 0);
+      if (f.highdue) {
+        const hd = String(f.highdue.value).trim() ? M.toPaisa(f.highdue.value) : 0;
+        try { S.settings = await call('svc.saveSettings', { key: 'counter', value: { highDue: String(hd) } }, { quiet: true }); } catch (e) {}
+      }
       await saveLocal(patch);
     };
   }

@@ -25,6 +25,8 @@ const DEFAULT_SETTINGS = {
   // Data-protection: face data (biometric) for customers not seen for this many months is
   // erased automatically. '0' turns it off. Default 12 months, as a data-minimisation measure.
   privacy: { faceRetentionMonths: '12' },
+  // Warn staff when a recognised customer owes at least this much (paisa). '0' turns it off.
+  counter: { highDue: '100000' },
 };
 
 const RETENTION_CHOICES = ['0', '6', '12', '24'];
@@ -127,12 +129,12 @@ class Service {
       WITH voided AS (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL),
       dues AS (
         SELECT customer_id,
-          SUM(CASE type WHEN 'sale' THEN total - paid WHEN 'payment' THEN -amount WHEN 'adjust' THEN amount ELSE 0 END) AS due,
+          SUM(CASE type WHEN 'sale' THEN total - paid WHEN 'payment' THEN -amount WHEN 'adjust' THEN amount WHEN 'return' THEN -(amount - COALESCE(refunded, 0)) ELSE 0 END) AS due,
           MAX(created_at) AS last_tx
         FROM entries WHERE deleted = 0 AND type != 'void' AND id NOT IN (SELECT ref_id FROM voided)
         GROUP BY customer_id),
       vis AS (SELECT customer_id, COUNT(*) AS n, MAX(at) AS last FROM visits WHERE deleted = 0 GROUP BY customer_id)
-      SELECT c.id, c.name, c.phone, c.notes, c.sms_opt_out, c.updated_at, c.created_at,
+      SELECT c.id, c.name, c.phone, c.notes, c.sms_opt_out, c.credit_limit, c.tags, c.updated_at, c.created_at,
         CASE WHEN c.descriptors IS NULL OR c.descriptors IN ('null', '[]') THEN 0 ELSE json_array_length(c.descriptors) END AS faces,
         CASE WHEN c.photo IS NULL OR c.photo = '' THEN 0 ELSE 1 END AS has_photo,
         COALESCE(d.due, 0) AS due, d.last_tx, COALESCE(v.n, 0) AS visits, v.last AS last_visit
@@ -200,10 +202,16 @@ class Service {
     this.changed('customers', 'entries', 'visits');
     return { id };
   }
-  updateCustomer({ id, name, phone, notes, smsOptOut }) {
+  updateCustomer({ id, name, phone, notes, smsOptOut, creditLimit, tags }) {
     this.session.require('customer.edit');
     const c = this.customerOrThrow(id);
-    const row = { ...c, name: name !== undefined ? str(name, 120) : c.name, phone: phone !== undefined ? str(phone, 30) : c.phone, notes: notes !== undefined ? str(notes, 500) : c.notes, sms_opt_out: smsOptOut !== undefined ? (smsOptOut ? 1 : 0) : c.sms_opt_out };
+    const cleanTags = tags !== undefined ? [...new Set(String(tags || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean))].slice(0, 6).join(',') : c.tags;
+    const row = {
+      ...c, name: name !== undefined ? str(name, 120) : c.name, phone: phone !== undefined ? str(phone, 30) : c.phone, notes: notes !== undefined ? str(notes, 500) : c.notes,
+      sms_opt_out: smsOptOut !== undefined ? (smsOptOut ? 1 : 0) : c.sms_opt_out,
+      credit_limit: creditLimit !== undefined ? Math.max(0, Number(creditLimit) || 0) : c.credit_limit,
+      tags: str(cleanTags, 120),
+    };
     if (!row.name) throw err('Name is required', 'invalid');
     this.save('customers', row);
     this.audit('customer.update', id, { name: row.name, phone: row.phone });
@@ -484,6 +492,17 @@ class Service {
       byStaff.set(e.staff_id, st); byDay.set(d.day, d);
     }
     const customers = this.listCustomers();
+    // due-aging: group outstanding by time since the customer's last payment (or since they were created)
+    const lastPay = Object.fromEntries(this.db.all("SELECT customer_id, MAX(created_at) p FROM entries WHERE deleted = 0 AND type = 'payment' GROUP BY customer_id").map((r) => [r.customer_id, r.p]));
+    const DAY = 86400000, nowTs = Date.now();
+    const aging = { d0: 0, d30: 0, d60: 0, d90: 0, n0: 0, n30: 0, n60: 0, n90: 0 };
+    for (const c of customers) {
+      if (c.due <= 0) continue;
+      const ref = lastPay[c.id] || c.created_at || nowTs;
+      const days = (nowTs - ref) / DAY;
+      const k = days <= 30 ? '0' : days <= 60 ? '30' : days <= 90 ? '60' : '90';
+      aging['d' + k] += c.due; aging['n' + k] += 1;
+    }
     const visitors = this.db.get('SELECT COUNT(DISTINCT customer_id) n, COUNT(*) v FROM visits WHERE deleted = 0 AND at >= ? AND at < ?', from, to);
     const expenseRows = this.db.all('SELECT id, amount, category, note, at, staff_id FROM expenses WHERE deleted = 0 AND at >= ? AND at < ? ORDER BY at DESC', from, to);
     const expensesTotal = expenseRows.reduce((s, x) => s + x.amount, 0);
@@ -498,7 +517,8 @@ class Service {
       expenses: expenseRows.map((x) => ({ id: x.id, amount: x.amount, category: x.category, note: x.note, at: x.at, staff: staffNames[x.staff_id] || '' })),
       expensesByCategory: [...expByCat.entries()].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
       outstanding: customers.reduce((s, c) => s + Math.max(0, c.due), 0),
-      debtors: customers.filter((c) => c.due > 0).sort((a, b) => b.due - a.due).slice(0, 50).map((c) => ({ id: c.id, name: c.name, phone: c.phone, due: c.due, lastVisit: c.last_visit, lastTx: c.last_tx })),
+      debtors: customers.filter((c) => c.due > 0).sort((a, b) => b.due - a.due).slice(0, 50).map((c) => ({ id: c.id, name: c.name, phone: c.phone, due: c.due, lastVisit: c.last_visit, lastTx: c.last_tx, lastPayment: lastPay[c.id] || null })),
+      dueAging: aging,
       newCustomers: customers.filter((c) => c.created_at >= from && c.created_at < to).length,
       visitors: visitors.n, visits: visitors.v,
       items: [...items.values()].sort((a, b) => b.amount - a.amount).slice(0, 30),

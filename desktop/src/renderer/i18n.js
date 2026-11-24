@@ -123,6 +123,9 @@
     edit_sale: 'Edit sale', edit_sale_confirm: 'Editing cancels this sale and opens it again so you can correct it. Continue?',
     add_expense: 'Expense', expense_title: 'Add expense', exp_amount: 'Amount', exp_category: 'Category', exp_note: 'Note', exp_cat_ph: 'e.g. transport, rent, tea', expense_added: 'Expense added', no_expenses: 'No expenses in this period.', exp_delete_confirm: 'Delete this expense?',
     cash_book: 'Cash book (this period)', rep_cash_in: 'Total cash in', rep_cash_net: 'Cash in hand', rep_from_sales: 'Cash from sales', rep_from_dues: 'Due payments', rep_refunds: 'Refunds', rep_expenses: 'Expenses', rep_discounts: 'Discounts given', rep_returns: 'Returns',
+    high_due_alert: '⚠ High due — take care before giving more credit', high_due_setting: 'Warn when a customer owes at least', high_due_off: 'Off',
+    credit_limit: 'Credit limit (0 = no limit)', credit_warn: 'This sale takes the due to {due}, above the {limit} credit limit.', tags_label: 'Tags', tags_ph: 'vip, bad-debt', tag_vip: 'VIP', tag_bad: 'bad debt',
+    due_aging: 'Due aging', aging_0: '0–30 days', aging_30: '31–60 days', aging_60: '61–90 days', aging_90: '90+ days', last_paid: 'last paid {ago}', never_paid: 'never paid',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -241,6 +244,9 @@
     edit_sale: 'বিক্রি সম্পাদনা', edit_sale_confirm: 'সম্পাদনা করলে এই বিক্রি বাতিল হয়ে আবার খুলবে, যাতে আপনি ঠিক করতে পারেন। চালিয়ে যাবেন?',
     add_expense: 'খরচ', expense_title: 'খরচ যোগ করুন', exp_amount: 'পরিমাণ', exp_category: 'খাত', exp_note: 'নোট', exp_cat_ph: 'যেমন যাতায়াত, ভাড়া, চা', expense_added: 'খরচ যোগ হয়েছে', no_expenses: 'এই সময়ে কোনো খরচ নেই।', exp_delete_confirm: 'এই খরচ মুছবেন?',
     cash_book: 'নগদ হিসাব (এই সময়ে)', rep_cash_in: 'মোট নগদ আয়', rep_cash_net: 'হাতে নগদ', rep_from_sales: 'বিক্রি থেকে নগদ', rep_from_dues: 'বকেয়া আদায়', rep_refunds: 'রিফান্ড', rep_expenses: 'খরচ', rep_discounts: 'দেওয়া ছাড়', rep_returns: 'ফেরত',
+    high_due_alert: '⚠ বড় বকেয়া — আরও বাকি দেওয়ার আগে সতর্ক হোন', high_due_setting: 'ক্রেতার বকেয়া এত হলে সতর্ক করুন', high_due_off: 'বন্ধ',
+    credit_limit: 'বাকির সীমা (০ = সীমা নেই)', credit_warn: 'এই বিক্রিতে বকেয়া {due} হবে, যা {limit} সীমার বেশি।', tags_label: 'ট্যাগ', tags_ph: 'vip, bad-debt', tag_vip: 'ভিআইপি', tag_bad: 'খারাপ বকেয়া',
+    due_aging: 'বকেয়ার বয়স', aging_0: '০–৩০ দিন', aging_30: '৩১–৬০ দিন', aging_60: '৬১–৯০ দিন', aging_90: '৯০+ দিন', last_paid: 'শেষ জমা {ago}', never_paid: 'কখনও জমা দেননি',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

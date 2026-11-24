@@ -203,6 +203,17 @@ test('billing core: discount, returns/refunds, expenses, daily cash close', () =
   assert.equal(rep.cash.out, 1300);
   assert.equal(rep.cash.net, 3700);
 
+  // Batch 2: credit limit + tags round-trip through updateCustomer
+  be.svc.updateCustomer({ id, creditLimit: 2500, tags: 'VIP, Bad-Debt, vip' });
+  const kc = be.svc.listCustomers().find((c) => c.id === id);
+  assert.equal(kc.credit_limit, 2500);
+  assert.equal(kc.tags, 'vip,bad-debt'); // lower-cased, de-duped, trimmed
+  // Batch 2: due-aging buckets present and the open due lands in a bucket (sums to outstanding)
+  assert.ok(rep.dueAging && typeof rep.dueAging.d0 === 'number');
+  const agingTotal = rep.dueAging.d0 + rep.dueAging.d30 + rep.dueAging.d60 + rep.dueAging.d90;
+  assert.equal(agingTotal, rep.outstanding);
+  assert.equal(rep.dueAging.d0, 2000); // Karim's 2000, paid today => 0–30 bucket
+
   // cashier can add an expense but cannot delete or make a return
   be.svc.saveStaff({ name: 'Rina', role: 'cashier', pin: '5555' });
   const rina = be.svc.staffForLogin().find((s) => s.name === 'Rina');

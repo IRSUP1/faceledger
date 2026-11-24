@@ -86,6 +86,46 @@ const dueText = async (p, scope) => (await p.textContent(`${scope} .due-box stro
   await p.waitForFunction(() => !document.querySelector('[data-delexp]'), null, { timeout: 8000 });
   ok('expense deleted');
 
+  // --- Batch 2: credit limit + tag + high-due + aging ---
+  await p.click('#nav [data-tab=customers]');
+  await p.click('#custList .row:has-text("Karim")');
+  await p.waitForSelector('#detail-customers [data-act=edit]');
+  await p.click('#detail-customers [data-act=edit]');
+  await p.fill('dialog input[name=credit]', '10');
+  await p.fill('dialog input[name=tags]', 'vip');
+  await p.click('dialog button.primary');
+  await p.waitForFunction(() => /VIP/i.test(document.querySelector('#detail-customers')?.textContent || ''), null, { timeout: 8000 });
+  ok('credit limit + VIP tag saved and chip shown');
+
+  // sale that pushes the due above the 10 limit => warning appears
+  await p.click('#detail-customers [data-act=sale]');
+  await p.fill('#rows .it:nth-child(1) .nm', 'Oil');
+  await p.fill('#rows .it:nth-child(1) .qt', '1');
+  await p.fill('#rows .it:nth-child(1) .pr', '100');
+  await p.fill('dialog input[name=paid]', '0');
+  await p.waitForFunction(() => (document.querySelector('#creditWarn')?.textContent || '').length > 0, null, { timeout: 4000 });
+  ok('over-credit-limit warning shown in the sale dialog');
+  await p.click('dialog button.primary');
+  await p.waitForSelector('#detail-customers .due-box');
+
+  // high-due threshold => red alert banner on the open customer
+  await p.click('#nav [data-tab=settings]');
+  await p.click('[data-st=recognition]');
+  await p.waitForSelector('#recForm input[name=highdue]');
+  await p.fill('#recForm input[name=highdue]', '20');
+  await p.click('#recForm button.primary');
+  await p.waitForTimeout(400);
+  await p.click('#nav [data-tab=customers]');
+  await p.click('#custList .row:has-text("Karim")');
+  await p.waitForFunction(() => !!document.querySelector('#detail-customers .high-due-alert'), null, { timeout: 8000 });
+  ok('high-due alert banner shown when due ≥ threshold');
+
+  // due-aging panel present in reports
+  await p.click('#nav [data-tab=reports]');
+  await p.waitForFunction(() => /0.?30 days/i.test(document.querySelector('#v-reports')?.textContent || ''), null, { timeout: 8000 });
+  ok('due-aging panel shown in reports');
+  await p.screenshot({ path: path.join(OUT, 'b02-aging.png') });
+
   const bad = errs.filter((e) => !/WebGL|swiftshader|GPU|favicon/i.test(e));
   if (bad.length) { console.log('  ! errors:', bad.slice(0, 6)); process.exit(1); }
   await b.close();

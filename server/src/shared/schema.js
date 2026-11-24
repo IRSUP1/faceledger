@@ -29,6 +29,8 @@
         descriptors: { type: 'json', max: 60000 }, // array of up to 12 x 128 floats
         consent_at: { type: 'int' },
         sms_opt_out: { type: 'int' },
+        credit_limit: { type: 'int' }, // 0 = no limit
+        tags: { type: 'text', max: 120 }, // comma-separated, e.g. "vip,bad-debt"
       },
     },
     entries: {
