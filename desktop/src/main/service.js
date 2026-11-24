@@ -5,7 +5,7 @@
  * the logged-in staff member, written to the audit log, and marked for sync.
  */
 const crypto = require('node:crypto');
-const { validateRow, validateEntry, validatePurchase, summarize, summarizePurchases, toQtyMilli, fromQtyMilli } = require('../shared/schema');
+const { validateRow, validateEntry, validatePurchase, summarize, summarizePurchases, dueDelta, toQtyMilli, fromQtyMilli } = require('../shared/schema');
 const { normalizeBD, fillTemplate, smsParts } = require('../shared/phone');
 const money = require('../shared/money');
 const { pruneDescriptors } = require('../shared/matcher');
@@ -249,6 +249,32 @@ class Service {
     return { ok: true };
   }
   entriesOf(id) { return this.db.all('SELECT * FROM entries WHERE customer_id = ? AND deleted = 0', id).map((e) => this.db.decode('entries', e)); }
+
+  // A statement for one customer over [from, to): opening balance, the period's rows, closing balance.
+  customerStatement({ id, from, to }) {
+    this.session.require('customer.view');
+    const c = this.customerOrThrow(id);
+    const rows = this.entriesOf(id);
+    const voided = new Set(rows.filter((e) => e.type === 'void').map((e) => e.ref_id));
+    const active = rows.filter((e) => e.type !== 'void' && !voided.has(e.id));
+    const opening = active.filter((e) => e.created_at < from).reduce((s, e) => s + dueDelta(e), 0);
+    const inRange = active.filter((e) => e.created_at >= from && e.created_at < to).sort((a, b) => a.created_at - b.created_at);
+    let billed = 0, paid = 0;
+    for (const e of inRange) { if (e.type === 'sale') { billed += e.total; paid += e.paid; } else if (e.type === 'payment') { paid += e.amount; } }
+    const closing = inRange.reduce((s, e) => s + dueDelta(e), opening);
+    return { customer: { id: c.id, name: c.name, phone: c.phone }, from, to, opening, closing, billed, paid, rows: inRange };
+  }
+
+  // A plain-data export of the shop's books (no biometrics), for the owner to keep or move elsewhere.
+  exportData() {
+    this.session.require('reports.view');
+    const customers = this.listCustomers().map((c) => ({ id: c.id, name: c.name, phone: c.phone || '', due: c.due, credit_limit: c.credit_limit || 0, tags: c.tags || '', notes: c.notes || '', last_visit: c.last_visit || null }));
+    const entries = this.db.all("SELECT * FROM entries WHERE deleted = 0 AND type != 'void' ORDER BY created_at").map((e) => this.db.decode('entries', e))
+      .map((e) => ({ id: e.id, customer_id: e.customer_id, type: e.type, at: e.created_at, total: e.total || 0, paid: e.paid || 0, amount: e.amount || 0, discount: e.discount || 0, items: e.items || null, note: e.note || '' }));
+    const products = this.listProducts({ includeArchived: true });
+    const suppliers = this.listSuppliers().map((s) => ({ id: s.id, name: s.name, phone: s.phone || '', owed: s.owed }));
+    return { exportedAt: Date.now(), shop: this.getSettings().shop || {}, customers, entries, products, suppliers };
+  }
 
   retentionMonths() {
     const m = Number((this.getSettings().privacy || {}).faceRetentionMonths);

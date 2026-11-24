@@ -223,6 +223,53 @@ const dueText = async (p, scope) => (await p.textContent(`${scope} .due-box stro
   ok('stock-alerts panel shown in reports');
   await p.screenshot({ path: path.join(OUT, 'b04-stock.png') });
 
+  // --- Batch 5: tag filter, monthly statement, enroll-from-photo button, greeting, export ---
+  await p.click('#nav [data-tab=customers]');
+  await p.waitForSelector('#tagFilter');
+  await p.selectOption('#tagFilter', 'vip');
+  await p.waitForFunction(() => { const rows = [...document.querySelectorAll('#custList .row')]; return rows.length === 1 && /Karim/.test(rows[0].textContent); }, null, { timeout: 6000 });
+  await p.waitForFunction(() => /VIP/.test(document.querySelector('#custList .row')?.textContent || ''), null, { timeout: 4000 });
+  ok('tag filter + VIP chip in the customer list');
+  await p.selectOption('#tagFilter', 'bad-debt');
+  await p.waitForFunction(() => document.querySelectorAll('#custList .row').length === 0, null, { timeout: 6000 });
+  await p.selectOption('#tagFilter', '');
+
+  // monthly statement dialog
+  await p.click('#custList .row:has-text("Karim")');
+  await p.click('#detail-customers [data-act=menu]');
+  await p.click('#detail-customers [data-act=stmt]');
+  await p.waitForSelector('dialog input[name=month]');
+  await p.waitForFunction(() => /Opening due/.test(document.querySelector('#stPreview')?.textContent || ''), null, { timeout: 6000 });
+  ok('monthly statement dialog loads with opening/closing summary');
+  await p.waitForSelector('dialog #stWa');
+  await p.click('dialog [data-close]');
+
+  // enroll-from-photo entry point exists in the register dialog
+  await p.click('#addCust');
+  await p.waitForSelector('dialog #fromPhoto');
+  ok('enroll-from-photo button present');
+  await p.click('dialog [data-close]');
+
+  // spoken greeting toggle saves
+  await p.click('#nav [data-tab=settings]');
+  await p.click('[data-st=recognition]');
+  await p.check('#recForm input[name=greet]');
+  await p.click('#recForm button.primary');
+  await p.waitForTimeout(400);
+  await p.click('[data-st=about]');
+  await p.click('[data-st=recognition]');
+  await p.waitForSelector('#recForm input[name=greet]');
+  if (!(await p.isChecked('#recForm input[name=greet]'))) throw new Error('greeting toggle did not persist');
+  ok('greeting toggle saved and persisted');
+
+  // data export writes a CSV without error
+  await p.click('[data-st=backup]');
+  await p.waitForSelector('#xCustCsv');
+  await p.click('#xCustCsv');
+  await p.waitForFunction(() => /Saved/.test(document.querySelector('#toasts')?.textContent || ''), null, { timeout: 6000 });
+  ok('customer CSV export runs');
+  await p.screenshot({ path: path.join(OUT, 'b05-statement.png') });
+
   const bad = errs.filter((e) => !/WebGL|swiftshader|GPU|favicon/i.test(e));
   if (bad.length) { console.log('  ! errors:', bad.slice(0, 6)); process.exit(1); }
   await b.close();

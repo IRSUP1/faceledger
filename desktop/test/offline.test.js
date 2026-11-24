@@ -351,3 +351,42 @@ test('migration: an older database gains new columns without losing data', () =>
   assert.ok(new Set(db2.db.prepare('PRAGMA table_info(products)').all().map((r) => r.name)).has('reorder'));
   assert.ok(db2.db.prepare('PRAGMA table_info(stock_moves)').all().length > 0, 'stock_moves table created');
 });
+
+test('statement & export: opening/closing balances and data export', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const id = be.svc.createCustomer({ name: 'Karim', phone: '0171' }).id;
+  const sale = be.svc.createSale({ customerId: id, items: [{ name: 'Rice', qty: 1, price: 100000 }], paid: 40000 }); // due 60000
+  be.svc.createPayment({ customerId: id, amount: 10000 }); // due 50000
+
+  const now = Date.now();
+  const mStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  const mEnd = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1).getTime();
+  let st = be.svc.customerStatement({ id, from: mStart, to: mEnd });
+  assert.equal(st.opening, 0);
+  assert.equal(st.billed, 100000);
+  assert.equal(st.paid, 50000);
+  assert.equal(st.closing, 50000);
+  assert.equal(st.rows.length, 2);
+
+  // backdate the sale into last month: it should become the opening balance, out of the period
+  const lastMonth = mStart - 5 * 86400e3;
+  db.db.prepare('UPDATE entries SET created_at = ? WHERE id = ?').run(lastMonth, sale.id);
+  st = be.svc.customerStatement({ id, from: mStart, to: mEnd });
+  assert.equal(st.opening, 60000); // the sale's due now sits in the opening balance
+  assert.equal(st.billed, 0); // sale no longer inside the period
+  assert.equal(st.paid, 10000); // only the payment remains in-period
+  assert.equal(st.closing, 50000); // unchanged overall
+
+  // export omits biometrics, carries dues, drops voids
+  const v = be.svc.createSale({ customerId: id, items: [{ name: 'X', qty: 1, price: 500 }], paid: 0 });
+  be.svc.voidEntry({ entryId: v.id, reason: 'test' });
+  const ex = be.svc.exportData();
+  assert.equal(ex.customers.length, 1);
+  assert.equal(ex.customers[0].due, 50000);
+  assert.ok(!('descriptors' in ex.customers[0]), 'no biometrics in export');
+  assert.ok(ex.entries.every((e) => e.type !== 'void'), 'voids excluded');
+  assert.ok(ex.entries.length >= 2);
+});

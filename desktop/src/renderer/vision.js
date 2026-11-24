@@ -147,6 +147,24 @@
       this.ready = true;
       this.backend = tf.getBackend();
     }
+    // Enroll from a still photo: detect one face in an <img> and return its descriptor + a square crop.
+    async describeImage(img) {
+      if (!this.ready) await this.init();
+      const area = (b) => b.width * b.height;
+      const useSsd = faceapi.nets.ssdMobilenetv1 && faceapi.nets.ssdMobilenetv1.isLoaded;
+      const opts = useSsd ? new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 }) : new faceapi.TinyFaceDetectorOptions({ inputSize: 512, scoreThreshold: 0.4 });
+      const dets = await faceapi.detectAllFaces(img, opts).withFaceLandmarks().withFaceDescriptors();
+      if (!dets.length) { const e = new Error('no_face'); e.code = 'no_face'; throw e; }
+      dets.sort((a, b) => area(b.detection.box) - area(a.detection.box));
+      if (dets.length > 1 && area(dets[1].detection.box) > area(dets[0].detection.box) * 0.6) { const e = new Error('many_faces'); e.code = 'many_faces'; throw e; }
+      const b = dets[0].detection.box, S = 160, pad = b.width * 0.2;
+      const sx = Math.max(0, b.x - pad), sy = Math.max(0, b.y - pad);
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      const sw = Math.min(iw - sx, b.width + pad * 2), sh = Math.min(ih - sy, b.height + pad * 2);
+      const cv = document.createElement('canvas'); cv.width = S; cv.height = S;
+      cv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, S, S);
+      return { descriptor: Array.from(dets[0].descriptor), photo: cv.toDataURL('image/jpeg', 0.82) };
+    }
     setIndex(faces) { this.index = FaceIndex.from(faces); }
     setCameras(cams, host) {
       const wanted = cams.filter((c) => c.enabled);

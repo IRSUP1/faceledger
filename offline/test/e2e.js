@@ -131,6 +131,21 @@ async function main() {
   await shot(page, 'o04-reminder');
   await page.click('dialog [data-close]');
   ok('due reminder opens WhatsApp / SMS app with the message ready');
+
+  step('enroll a customer from a photo file (no live capture)');
+  await page.click('#nav [data-tab=customers]');
+  await page.click('#addCust');
+  await page.fill('dialog input[name=name]', 'Jamal Uddin');
+  const [chooser0] = await Promise.all([page.waitForEvent('filechooser'), page.click('dialog #fromPhoto')]);
+  await chooser0.setFiles(path.join(__dirname, 'videos', 'face_a.png'));
+  await page.waitForFunction(() => /✓/.test(document.querySelector('#photoOk')?.textContent || ''), null, { timeout: 60000 });
+  await page.check('dialog input[name=consent]');
+  await page.click('dialog button.primary');
+  await page.waitForSelector('#detail-customers h2:has-text("Jamal Uddin")');
+  const jamalFaces = await page.evaluate(async () => { const c = (await window.fl.call('svc.listCustomers')).find((x) => x.name === 'Jamal Uddin'); return c && c.faces; });
+  if (!jamalFaces) throw new Error('photo-enrolled customer has no face stored');
+  ok('enrolled a face from a photo file; face stored for recognition');
+
   await page.evaluate(() => window.fl.flush());
   await page.reload();
   await page.waitForSelector('.staff-tiles', { timeout: 60000 });
@@ -212,8 +227,8 @@ async function main() {
   for (const d of '4321') await p2.click(`.pinpad [data-k="${d}"]`);
   await p2.click('.pinpad [data-k=ok]');
   await p2.waitForSelector('#nav');
-  const n2 = await p2.evaluate(async () => (await window.fl.call('svc.listCustomers')).map((c) => c.name + ':' + c.due).join(','));
-  if (n2 !== 'Shirin Akter:38000') throw new Error('restored data ' + n2);
+  const n2 = await p2.evaluate(async () => (await window.fl.call('svc.listCustomers')).map((c) => c.name + ':' + c.due).sort().join(','));
+  if (n2 !== 'Jamal Uddin:0,Shirin Akter:38000') throw new Error('restored data ' + n2);
   ok('owner PIN, customer and dues came across with the backup');
 
   step('seller register');

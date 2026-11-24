@@ -514,6 +514,7 @@
         if (r.newVisit) {
           const hi = highDueThreshold() > 0 && c.due >= highDueThreshold();
           chime(c.due > 0, hi);
+          greet(c);
           if (S.tab !== 'counter') toast(`${c.name} — ${c.due > 0 ? t('amount_due') + ' ' + fmt(c.due) : t('no_dues')}`);
           if (!$('#dlg').open && now - (S.manualAt || 0) > 60000) { showCustomer(id, true, true); return; }
         }
@@ -545,6 +546,22 @@
         g.gain.exponentialRampToValueAtTime(0.25, t0 + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.35);
         o.connect(g).connect(actx.destination); o.start(t0 + d); o.stop(t0 + d + 0.4);
       }
+    } catch (e) {}
+  }
+
+  // Speak a short greeting when a known customer is recognised, if the shop turned it on.
+  function greet(c) {
+    const r = S.app.local.recognition;
+    if (!r || !r.greet || !window.speechSynthesis) return;
+    try {
+      const bn = (S.lang || 'en') === 'bn';
+      let text = (bn ? 'স্বাগতম, ' : 'Welcome, ') + c.name;
+      if (c.due > 0 && r.greetDue) text += bn ? `। বকেয়া ${Math.round(c.due / 100)} টাকা।` : `. Due ${Math.round(c.due / 100)} taka.`;
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = bn ? 'bn-BD' : 'en-US'; u.rate = 0.95;
+      const v = speechSynthesis.getVoices().find((x) => x.lang === u.lang) || speechSynthesis.getVoices().find((x) => x.lang.startsWith(bn ? 'bn' : 'en'));
+      if (v) u.voice = v;
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
     } catch (e) {}
   }
 
@@ -717,7 +734,7 @@
       case 'adjust': adjustDialog(c); break;
       case 'return': returnDialog(c, d.due); break;
       case 'editsale': editSale(b.dataset.id); break;
-      case 'stmt': printHtml(Receipts.statement({ detail: d, shop: S.settings.shop, t, fmt, fmtDate }), 'A4'); break;
+      case 'stmt': statementDialog(c, d); break;
       case 'rmface': if (confirm(t('confirm_remove_face', { name: c.name }))) call('svc.removeFace', { id: c.id }).then(() => toast(t('saved'))); break;
       case 'delete': if (confirm(t('confirm_delete', { name: c.name }))) call('svc.deleteCustomer', { id: c.id }).then(() => { S.current = null; S.detail = null; renderDetail(); }); break;
       case 'void': voidDialog(b.dataset.id); break;
@@ -732,6 +749,7 @@
         <div class="tools"><input type="search" id="q" placeholder="${t('search')}">
           <select id="sort"><option value="due">${t('sort_due')}</option><option value="name">${t('sort_name')}</option><option value="recent">${t('sort_recent')}</option></select>
           <label><input type="checkbox" id="onlyDue"> ${t('with_dues')}</label>
+          <select id="tagFilter"><option value="">${t('all_tags')}</option><option value="vip" ${S.tagFilter === 'vip' ? 'selected' : ''}>${t('tag_vip')}</option><option value="bad-debt" ${S.tagFilter === 'bad-debt' ? 'selected' : ''}>${t('tag_bad')}</option></select>
           ${can('customer.create') ? `<button id="addCust">${t('add_customer')}</button>` : ''}</div>
         <div class="summary" id="custSummary"></div>
         <div class="list" id="custList"></div>
@@ -740,6 +758,7 @@
     $('#q').oninput = (e) => { S.q = e.target.value; renderCustomerList(); };
     $('#sort').onchange = (e) => { S.sort = e.target.value; renderCustomerList(); };
     $('#onlyDue').onchange = (e) => { S.onlyDue = e.target.checked; renderCustomerList(); };
+    $('#tagFilter').onchange = (e) => { S.tagFilter = e.target.value; renderCustomerList(); };
     const ac = $('#addCust'); if (ac) ac.onclick = () => registerDialog(null, true);
   }
   function renderCustomerList() {
@@ -749,11 +768,11 @@
     const all = S.customers;
     const total = all.reduce((s, c) => s + Math.max(0, c.due), 0);
     $('#custSummary').innerHTML = `${t('customers_count', { n: all.length })} · ${t('owing', { n: all.filter((c) => c.due > 0).length })} · ${t('total_outstanding')} <b>${fmt(total)}</b>`;
-    let list = all.filter((c) => (!q || (c.name + ' ' + (c.phone || '')).toLowerCase().includes(q)) && (!S.onlyDue || c.due > 0));
+    let list = all.filter((c) => (!q || (c.name + ' ' + (c.phone || '')).toLowerCase().includes(q)) && (!S.onlyDue || c.due > 0) && (!S.tagFilter || (c.tags || '').split(',').includes(S.tagFilter)));
     list.sort(S.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : S.sort === 'recent' ? (a, b) => (b.last_visit || 0) - (a.last_visit || 0) : (a, b) => b.due - a.due || a.name.localeCompare(b.name));
     const shown = list.slice(0, 300);
     el.innerHTML = shown.length ? shown.map((c) => `<div class="row ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}">${avatar(c)}
-      <div class="n"><div><b>${esc(c.name)}</b></div><div class="muted"><small>${esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
+      <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
       <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
       : `<div class="empty"><span class="ico">${all.length ? '🔍' : '👤'}</span>${all.length ? t('no_matches') : t('no_customers')}</div>`;
   }
@@ -796,11 +815,27 @@
   const foot = (label = t('save')) => `<div class="err"></div><div class="dlg-foot"><button type="button" data-close>${t('cancel')}</button><button class="primary" type="submit">${label}</button></div>`;
   const fail = (msg) => { const e = new Error(msg); throw e; };
 
+  const loadImage = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('load')); i.src = url; });
+  // Let the user enroll a face from a still photo file; calls onResult({descriptor, photo}).
+  function pickFacePhoto(onResult) {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = async () => {
+      const file = inp.files && inp.files[0]; if (!file) return;
+      const url = URL.createObjectURL(file);
+      try { toast(t('reading_photo')); const img = await loadImage(url); const r = await vision.describeImage(img); onResult(r); }
+      catch (e) { toast(e && e.code === 'many_faces' ? t('photo_many_faces') : e && e.code === 'no_face' ? t('photo_no_face') : t('photo_failed'), 'bad'); }
+      finally { URL.revokeObjectURL(url); }
+    };
+    inp.click();
+  }
+
   function registerDialog(unknown, manual) {
     const hasCams = vision && vision.ready && vision.cameraCount > 0;
     const enrolling = hasCams && !manual;
     const samples = unknown ? [unknown.descriptor] : [];
     let photo = unknown ? unknown.photo : '';
+    let photoUsed = false;
     const others = [...S.customers].sort((a, b) => a.name.localeCompare(b.name));
     openDialog({
       html: `<h2>${t('reg_title')}</h2>
@@ -813,10 +848,15 @@
           <label>${t('notes')}<input name="notes" autocomplete="off" placeholder="${t('notes_ph')}"></label>
           <label>${t('opening_due')}<input name="opening" inputmode="decimal" value="0"></label>
         </div>
-        ${enrolling ? `<label class="check"><input type="checkbox" name="consent"> ${t('consent')}</label>` : ''}
+        ${enrolling ? '' : `<div id="photoEnroll"><button type="button" class="ghost" id="fromPhoto">${t('enroll_from_photo')}</button><span id="photoOk" class="muted" style="margin-left:8px"></span></div>`}
+        ${enrolling ? `<label class="check"><input type="checkbox" name="consent"> ${t('consent')}</label>` : `<label class="check" id="consentRow" style="display:none"><input type="checkbox" name="consent"> ${t('consent')}</label>`}
         ${foot()}`,
       onOpen(f) {
-        if (!enrolling) return;
+        if (!enrolling) {
+          const fp = $('#fromPhoto');
+          if (fp) fp.onclick = () => pickFacePhoto((r) => { samples.length = 0; samples.push(r.descriptor); photo = r.photo; photoUsed = true; $('#photoOk').textContent = '✓ ' + t('face_captured'); $('#consentRow').style.display = ''; });
+          return;
+        }
         f.link.onchange = () => { $('#newFields').style.display = f.link.value ? 'none' : 'flex'; };
         vision.beginEnroll({
           max: 6 - samples.length,
@@ -828,7 +868,8 @@
       async onSubmit(f) {
         const link = enrolling ? f.link.value : '';
         if (enrolling && samples.length < (link ? 2 : 3)) fail(t('need_samples'));
-        if (enrolling && !f.consent.checked) fail(t('consent_needed'));
+        const biometric = enrolling || photoUsed;
+        if (biometric && (!f.consent || !f.consent.checked)) fail(t('consent_needed'));
         if (link) {
           await call('svc.addFace', { id: link, descriptors: samples, photo, consent: true }, { quiet: true });
           toast(t('face_added'));
@@ -838,7 +879,7 @@
         if (!f.name.value.trim()) fail(t('name_needed'));
         const opening = M.toPaisa(f.opening.value);
         if (Number.isNaN(opening) || opening < 0) fail(t('bad_number'));
-        const r = await call('svc.createCustomer', { name: f.name.value, phone: f.phone.value, notes: f.notes.value, openingDue: opening, descriptors: enrolling ? samples : null, photo, consent: enrolling && f.consent.checked }, { quiet: true });
+        const r = await call('svc.createCustomer', { name: f.name.value, phone: f.phone.value, notes: f.notes.value, openingDue: opening, descriptors: biometric ? samples : null, photo, consent: biometric && f.consent.checked }, { quiet: true });
         toast(t('registered', { name: f.name.value.trim() }));
         await reloadCustomers(); reloadFaces();
         showCustomer(r.id, false, true);
@@ -846,25 +887,106 @@
     });
   }
 
+  const waNumber = (phone) => { let d = String(phone || '').replace(/\D/g, ''); if (!d) return ''; if (d.startsWith('0')) d = '88' + d; else if (d.length === 10 && d.startsWith('1')) d = '880' + d; else if (!d.startsWith('88')) d = '88' + d; return d; };
+  function downloadBlob(blob, name) { const u = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
+
+  // Draw a shareable statement card to a PNG blob (works offline, no html2canvas).
+  function statementImage(st, shop) {
+    const W = 720, pad = 36, lh = 30; const rows = st.rows.slice(-16);
+    const H = 300 + rows.length * lh + 120;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const x = cv.getContext('2d');
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H);
+    x.fillStyle = '#1f272e'; x.fillRect(0, 0, W, 8);
+    let y = pad + 24;
+    x.fillStyle = '#1f272e'; x.font = '700 30px system-ui,Arial'; x.fillText(String(shop.name || 'FaceLedger').slice(0, 34), pad, y);
+    y += 30; x.fillStyle = '#6b7280'; x.font = '15px system-ui,Arial'; if (shop.phone) x.fillText(String(shop.phone), pad, y);
+    y += 34; x.fillStyle = '#111827'; x.font = '600 20px system-ui,Arial'; x.fillText(`${t('statement')} · ${esc(st.customer.name)}`, pad, y);
+    y += 24; x.fillStyle = '#6b7280'; x.font = '14px system-ui,Arial'; x.fillText(`${fmtDate(st.from)} – ${fmtDate(st.to - 1)}`, pad, y);
+    y += 28; x.strokeStyle = '#e5e7eb'; x.beginPath(); x.moveTo(pad, y); x.lineTo(W - pad, y); x.stroke();
+    y += 24; x.fillStyle = '#374151'; x.font = '14px system-ui,Arial';
+    x.fillText(`${t('opening')}: ${fmtPlain(st.opening)}`, pad, y); y += lh;
+    for (const e of rows) {
+      const det = e.type === 'sale' ? (e.items || []).map((i) => i.name).slice(0, 2).join(', ') || t('tx_sale') : e.type === 'payment' ? t('tx_payment') : e.type === 'return' ? t('tx_return') : t('tx_adjust');
+      const amt = e.type === 'sale' ? e.total : e.type === 'payment' ? -e.amount : dueDeltaUI(e);
+      x.fillStyle = '#6b7280'; x.font = '13px system-ui,Arial'; x.fillText(fmtDate(e.created_at, { day: 'numeric', month: 'short' }), pad, y);
+      x.fillStyle = '#111827'; x.fillText(String(det).slice(0, 40), pad + 90, y);
+      x.fillStyle = amt < 0 ? '#047857' : '#111827'; x.textAlign = 'right'; x.fillText((amt < 0 ? '−' : '') + fmtPlain(Math.abs(amt)), W - pad, y); x.textAlign = 'left';
+      y += lh;
+    }
+    y += 6; x.strokeStyle = '#e5e7eb'; x.beginPath(); x.moveTo(pad, y); x.lineTo(W - pad, y); x.stroke(); y += 30;
+    x.fillStyle = '#111827'; x.font = '700 22px system-ui,Arial'; x.fillText(t('amount_due'), pad, y);
+    x.textAlign = 'right'; x.fillStyle = st.closing > 0 ? '#b91c1c' : '#047857'; x.fillText(fmtPlain(st.closing), W - pad, y); x.textAlign = 'left';
+    y += 34; x.fillStyle = '#9ca3af'; x.font = '12px system-ui,Arial'; x.fillText('FaceLedger', pad, y);
+    return new Promise((res) => cv.toBlob((b) => res(b), 'image/png'));
+  }
+  const dueDeltaUI = (e) => e.type === 'sale' ? e.total - e.paid : e.type === 'payment' ? -e.amount : e.type === 'return' ? -((e.amount || 0) - (e.refunded || 0)) : (e.amount || 0);
+  const fmtPlain = (p) => '৳' + (p / 100).toLocaleString('en-US', { minimumFractionDigits: p % 100 ? 2 : 0, maximumFractionDigits: 2 });
+
+  function statementDialog(c, d) {
+    const now = new Date(); const monthVal = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    let st = null;
+    openDialog({
+      wide: true,
+      html: `<h2>${t('monthly_statement')}</h2>
+        <div class="grid2"><label>${t('month')}<input type="month" name="month" value="${monthVal(now)}" max="${monthVal(now)}"></label>
+        <label>${t('phone')}<input name="phone" value="${esc(c.phone || '')}" inputmode="tel" placeholder="01XXXXXXXXX"></label></div>
+        <div id="stPreview" class="st-preview"><div class="muted">${t('loading')}…</div></div>
+        <div class="dlg-foot"><button type="button" data-close>${t('close')}</button><div>
+          <button type="button" class="ghost" id="stPrint">${t('print')}</button>
+          <button type="button" class="ghost" id="stImg">${t('save_image')}</button>
+          <button type="button" class="primary" id="stWa">${t('send_whatsapp')}</button></div></div>`,
+      onOpen(f) {
+        const load = async () => {
+          const [y, m] = f.month.value.split('-').map(Number);
+          const from = new Date(y, m - 1, 1).getTime(), to = new Date(y, m, 1).getTime();
+          try { st = await call('svc.customerStatement', { id: c.id, from, to }, { quiet: true }); } catch (e) { $('#stPreview').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+          const line = (e) => { const amt = dueDeltaUI(e); const det = e.type === 'sale' ? (e.items || []).map((i) => `${i.name}×${fmtNum(i.qty)}`).join(', ') : e.type === 'payment' ? t('tx_payment') : e.type === 'return' ? t('tx_return') : (e.note || t('tx_adjust')); return `<tr><td>${fmtDate(e.created_at, { day: 'numeric', month: 'short' })}</td><td>${esc(det)}</td><td class="num ${amt < 0 ? 'plus' : ''}">${(amt < 0 ? '−' : '') + fmt(Math.abs(amt), false)}</td></tr>`; };
+          $('#stPreview').innerHTML = `<div class="st-sum"><span>${t('opening')}: <b>${fmt(st.opening)}</b></span><span>${t('rep_billed')}: <b>${fmt(st.billed)}</b></span><span>${t('rep_collected')}: <b>${fmt(st.paid)}</b></span><span class="${st.closing > 0 ? 'owes' : ''}">${t('amount_due')}: <b>${fmt(st.closing)}</b></span></div>
+            ${st.rows.length ? `<div class="scroll" style="max-height:220px"><table>${st.rows.map(line).join('')}</table></div>` : `<div class="empty">${t('no_tx_month')}</div>`}`;
+        };
+        f.month.onchange = load; load();
+        $('#stPrint').onclick = () => { if (st) printHtml(Receipts.statement({ detail: d, shop: S.settings.shop, t, fmt, fmtDate }), 'A4'); };
+        $('#stImg').onclick = async () => { if (!st) return; const blob = await statementImage(st, S.settings.shop || {}); downloadBlob(blob, `statement-${esc(c.name)}-${f.month.value}.png`); toast(t('image_saved')); };
+        $('#stWa').onclick = async () => {
+          if (!st) return;
+          const num = waNumber(f.phone.value);
+          const msg = `*${S.settings.shop && S.settings.shop.name ? S.settings.shop.name : 'FaceLedger'}*\n${t('statement')} — ${esc(c.name)}\n${f.month.value}\n\n${t('opening')}: ${fmtPlain(st.opening)}\n${t('rep_billed')}: ${fmtPlain(st.billed)}\n${t('rep_collected')}: ${fmtPlain(st.paid)}\n*${t('amount_due')}: ${fmtPlain(st.closing)}*`;
+          const blob = await statementImage(st, S.settings.shop || {});
+          const file = new File([blob], 'statement.png', { type: 'image/png' });
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            try { await navigator.share({ files: [file], text: msg }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+          }
+          downloadBlob(blob, `statement-${esc(c.name)}-${f.month.value}.png`);
+          window.open(`https://wa.me/${num}?text=${encodeURIComponent(msg)}`, '_blank');
+          toast(t('wa_image_hint'));
+        };
+      },
+    });
+  }
+
   function addFaceDialog(c) {
-    if (!vision || !vision.ready || !vision.cameraCount) { toast(t('cam_off'), 'bad'); return; }
-    const samples = []; let photo = '';
+    const cams = !!(vision && vision.ready && vision.cameraCount);
+    const samples = []; let photo = ''; let photoUsed = false;
+    const refresh = () => { $('#enCount').textContent = Math.min(5, samples.length); $('#enBar').style.width = Math.min(100, samples.length * 20) + '%'; if (photo) $('#enPhoto').src = photo; };
     openDialog({
       html: `<h2>${t('add_face_title', { name: esc(c.name) })}</h2>
         <div class="enroll"><img id="enPhoto" alt=""><div style="flex:1"><b>${t('samples')}: <span id="enCount">0</span>/5</b><div class="meter"><i id="enBar"></i></div>
-        <div class="hint" id="enHint"></div><small class="muted">${t('face_only_one', { name: esc(c.name) })}</small></div></div>
+        <div class="hint" id="enHint">${cams ? '' : t('no_cam_use_photo')}</div><small class="muted">${t('face_only_one', { name: esc(c.name) })}</small></div></div>
+        <div><button type="button" class="ghost" id="fromPhoto">${t('enroll_from_photo')}</button></div>
         ${c.consent_at ? '' : `<label class="check"><input type="checkbox" name="consent"> ${t('consent')}</label>`}
         <label class="check"><input type="checkbox" name="setPhoto" ${c.photo ? '' : 'checked'}> ${t('set_photo')}</label>${foot()}`,
       onOpen() {
-        vision.beginEnroll({
+        $('#fromPhoto').onclick = () => pickFacePhoto((r) => { samples.push(r.descriptor); photo = r.photo; photoUsed = true; refresh(); });
+        if (cams) vision.beginEnroll({
           max: 6,
-          onSample: (s) => { samples.push(s.descriptor); if (!photo) { photo = s.photo; $('#enPhoto').src = photo; } $('#enCount').textContent = Math.min(5, samples.length); $('#enBar').style.width = Math.min(100, samples.length * 20) + '%'; },
+          onSample: (s) => { samples.push(s.descriptor); if (!photo) { photo = s.photo; } refresh(); },
           onHint: (r) => { const h = $('#enHint'); if (h) h.textContent = r.map((x) => (x === 'face_only_one' ? t('face_only_one', { name: c.name }) : t('q_' + x))).join(' · '); },
         });
       },
-      onClose: () => vision.endEnroll(),
+      onClose: () => { if (cams) vision.endEnroll(); },
       async onSubmit(f) {
-        if (samples.length < 2) fail(t('need_samples'));
+        if (samples.length < (photoUsed ? 1 : 2)) fail(t('need_samples'));
         if (f.consent && !f.consent.checked) fail(t('consent_needed'));
         await call('svc.addFace', { id: c.id, descriptors: samples, photo, setPhoto: f.setPhoto.checked, consent: true }, { quiet: true });
         toast(t('face_added'));
@@ -1591,6 +1713,8 @@
       <label>${t('rec_mode')}<select name="mode"><option value="fast">${t('rec_fast')}</option><option value="accurate">${t('rec_accurate')}</option></select></label>
       <label>${t('rec_visit_gap')}<input name="gap" type="number" min="1" max="1440" value="${r.visitGapMin}"></label>
       <label class="check"><input type="checkbox" name="sound" ${r.sound ? 'checked' : ''}> ${t('rec_sound')}</label>
+      <label class="check"><input type="checkbox" name="greet" ${r.greet ? 'checked' : ''}> ${t('rec_greet')}</label>
+      <label class="check"><input type="checkbox" name="greetDue" ${r.greetDue !== false ? 'checked' : ''}> ${t('rec_greet_due')}</label>
       ${can('settings.manage') ? `<label>${t('high_due_setting')}<input name="highdue" inputmode="decimal" value="${highDueThreshold() ? esc(M.toInputString(highDueThreshold())) : ''}" placeholder="${t('high_due_off')}"></label>` : ''}
       ${can('settings.manage') ? `<label>${t('round_off_setting')}<select name="roundto">${[['0', t('round_off_none')], ['100', t('round_nearest', { n: '৳1' })], ['500', t('round_nearest', { n: '৳5' })], ['1000', t('round_nearest', { n: '৳10' })]].map(([v, l]) => `<option value="${v}" ${String((S.settings.counter || {}).roundTo || '0') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
       ${can('settings.manage') ? `<label>${t('idle_lock')}<input name="idle" type="number" min="0" max="240" value="${S.app.local.idleLockMin || 0}"></label>` : ''}
@@ -1601,7 +1725,7 @@
     f.threshold.oninput = thv; thv();
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 10), sound: f.sound.checked } };
+      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 10), sound: f.sound.checked, greet: f.greet.checked, greetDue: f.greetDue.checked } };
       if (f.idle) patch.idleLockMin = Math.max(0, +f.idle.value || 0);
       if (f.highdue || f.roundto) {
         const value = {};
@@ -1697,7 +1821,9 @@
     body.innerHTML = `<h2>${t('set_backup')}</h2><p>${OFFLINE ? t('backup_offline') : WEB ? t('web_backup') : t('backup_auto')}</p>${OFFLINE && S.backup ? `<p><b>${t('last_backup', { when: S.backup.lastExport ? fmtDate(S.backup.lastExport) : t('never') })}</b></p>` : ''}
       ${autoHtml}
       <div class="actions"><button class="${A ? '' : 'primary'}" id="bExp">${t('backup_export')}</button><button id="bImp">${t('backup_restore_file')}</button></div><br>
-      <table><tbody>${list.map((b) => `<tr><td>${esc(b.name)}</td><td class="num">${fmtNum(Math.round(b.size / 1024))} KB</td><td><button data-b="${esc(b.name)}">${t('backup_restore')}</button></td></tr>`).join('')}</tbody></table>`;
+      <table><tbody>${list.map((b) => `<tr><td>${esc(b.name)}</td><td class="num">${fmtNum(Math.round(b.size / 1024))} KB</td><td><button data-b="${esc(b.name)}">${t('backup_restore')}</button></td></tr>`).join('')}</tbody></table>
+      ${can('reports.view') ? `<div class="cam-cfg" style="margin-top:16px"><b>${t('export_data')}</b><p class="muted" style="margin:0">${t('export_hint')}</p>
+        <div class="actions"><button id="xJson">${t('export_json')}</button><button id="xCustCsv">${t('export_customers_csv')}</button><button id="xTxCsv">${t('export_tx_csv')}</button></div></div>` : ''}`;
     $('#bExp').onclick = async () => { const p = await call('backup.export'); if (p) toast(t('saved')); if (OFFLINE) { S.backup = await fl.call('backup.status'); renderSettings(); renderBanners(); } };
     $('#bImp').onclick = () => call('backup.restore', {});
     const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
@@ -1706,6 +1832,11 @@
     on('#aResume', async () => { await call('backup.auto.resume'); await refreshBackup(); });
     on('#aOff', async () => { await call('backup.auto.off'); await refreshBackup(); });
     $$('[data-b]', body).forEach((b) => (b.onclick = () => { if (confirm(t('backup_restore_confirm', { name: b.dataset.b }))) call('backup.restore', { name: b.dataset.b }); }));
+    const today = toDateInput(Date.now());
+    const saveText = (name, content, ext) => fl.call('file.saveText', { name, content, ext });
+    on('#xJson', async () => { const d = await call('svc.exportData'); await saveText(`faceledger-export-${today}.json`, JSON.stringify(d, null, 2), 'json'); toast(t('saved')); });
+    on('#xCustCsv', async () => { const d = await call('svc.exportData'); const rows = [['name', 'phone', 'due', 'credit_limit', 'tags', 'last_visit'], ...d.customers.map((c) => [c.name, c.phone, c.due / 100, c.credit_limit / 100, c.tags, c.last_visit ? toDateInput(c.last_visit) : ''])]; await saveText(`faceledger-customers-${today}.csv`, toCsv(rows), 'csv'); toast(t('saved')); });
+    on('#xTxCsv', async () => { const d = await call('svc.exportData'); const nm = Object.fromEntries(d.customers.map((c) => [c.id, c.name])); const rows = [['date', 'customer', 'type', 'bill', 'paid', 'note'], ...d.entries.map((e) => [toDateInput(e.at), nm[e.customer_id] || '', e.type, (e.total || e.amount || 0) / 100, (e.paid || 0) / 100, e.note])]; await saveText(`faceledger-transactions-${today}.csv`, toCsv(rows), 'csv'); toast(t('saved')); });
   }
 
   async function setActivity(body) {

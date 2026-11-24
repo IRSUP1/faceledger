@@ -135,6 +135,11 @@
     stock_on_hand: 'Stock on hand', reorder_at: 'Alert at', expiry_date: 'Expiry date', stock: 'Stock', low: 'low', stock_edit: 'Stock edit', optional: 'optional',
     stock_in: 'Stock-in', pay_supplier: 'Pay supplier', stock_in_saved: 'Stock added', added_to_owed: 'Added to what you owe', tx_purchase: 'Purchase', tx_paid_supplier: 'Paid to supplier', history: 'History', no_history: 'No transactions yet',
     stock_alerts: 'Stock alerts', stock_value: 'Stock value', expiring: 'expiring',
+    statement: 'Statement', monthly_statement: 'Monthly statement', month: 'Month', loading: 'Loading', opening: 'Opening due', tx_sale: 'Sale', no_tx_month: 'No transactions this month', save_image: 'Save image', send_whatsapp: 'WhatsApp', image_saved: 'Image saved', wa_image_hint: 'Image saved — attach it in WhatsApp',
+    enroll_from_photo: 'Enroll from photo', no_cam_use_photo: 'No camera — add a face from a photo', reading_photo: 'Reading photo…', photo_many_faces: 'More than one face in the photo — use a photo of just this person', photo_no_face: 'No face found in the photo', photo_failed: 'Could not read the photo', face_captured: 'Face captured',
+    export_data: 'Export data', export_hint: 'Download your books to keep or move elsewhere. Faces are not exported.', export_json: 'All data (JSON)', export_customers_csv: 'Customers (CSV)', export_tx_csv: 'Transactions (CSV)',
+    rec_greet: 'Speak a greeting when a customer is recognised', rec_greet_due: 'Also say the due amount',
+    all_tags: 'All tags',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -265,6 +270,11 @@
     stock_on_hand: 'মজুদ', reorder_at: 'সতর্কতা সীমা', expiry_date: 'মেয়াদ শেষ', stock: 'মজুদ', low: 'কম', stock_edit: 'মজুদ সংশোধন', optional: 'ঐচ্ছিক',
     stock_in: 'মাল তোলা', pay_supplier: 'সরবরাহকারীকে পরিশোধ', stock_in_saved: 'মাল যোগ হয়েছে', added_to_owed: 'আপনার দেনায় যোগ হলো', tx_purchase: 'ক্রয়', tx_paid_supplier: 'সরবরাহকারীকে পরিশোধ', history: 'ইতিহাস', no_history: 'এখনো কোনো লেনদেন নেই',
     stock_alerts: 'মজুদ সতর্কতা', stock_value: 'মজুদের মূল্য', expiring: 'মেয়াদ শেষ হচ্ছে',
+    statement: 'বিবরণী', monthly_statement: 'মাসিক বিবরণী', month: 'মাস', loading: 'লোড হচ্ছে', opening: 'প্রারম্ভিক বকেয়া', tx_sale: 'বিক্রয়', no_tx_month: 'এই মাসে কোনো লেনদেন নেই', save_image: 'ছবি সেভ', send_whatsapp: 'হোয়াটসঅ্যাপ', image_saved: 'ছবি সেভ হয়েছে', wa_image_hint: 'ছবি সেভ হয়েছে — হোয়াটসঅ্যাপে যুক্ত করুন',
+    enroll_from_photo: 'ছবি থেকে যোগ করুন', no_cam_use_photo: 'ক্যামেরা নেই — ছবি থেকে মুখ যোগ করুন', reading_photo: 'ছবি পড়া হচ্ছে…', photo_many_faces: 'ছবিতে একাধিক মুখ — শুধু এই ব্যক্তির ছবি দিন', photo_no_face: 'ছবিতে কোনো মুখ পাওয়া যায়নি', photo_failed: 'ছবি পড়া যায়নি', face_captured: 'মুখ নেওয়া হয়েছে',
+    export_data: 'ডেটা রপ্তানি', export_hint: 'আপনার হিসাব ডাউনলোড করে রাখুন বা অন্যত্র নিন। মুখের ছবি রপ্তানি হয় না।', export_json: 'সব ডেটা (JSON)', export_customers_csv: 'ক্রেতা (CSV)', export_tx_csv: 'লেনদেন (CSV)',
+    rec_greet: 'ক্রেতা শনাক্ত হলে অভ্যর্থনা বলুন', rec_greet_due: 'বকেয়ার পরিমাণও বলুন',
+    all_tags: 'সব ট্যাগ',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 
