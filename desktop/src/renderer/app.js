@@ -9,6 +9,7 @@
   const fmt = (p, sym = true) => M.format(p || 0, { lang: I18N.getLang(), symbol: sym ? '৳' : '' });
   const initials = (n) => (n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const DAY = 86400000;
+  const WEB = window.fl.platform === 'web';
 
   const S = {
     app: null, customers: [], byId: new Map(), photos: new Map(), products: [], settings: null,
@@ -224,9 +225,11 @@
     tabs.push(['settings', 'nav_settings']);
     $('#nav').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${t(l)}</button>`).join('');
     $$('#nav [data-tab]').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
-    $('#userBox').innerHTML = `<span>${esc(a.me.name)} · <small>${t('role_' + a.me.role)}</small></span><button id="lockBtn">${t('lock')}</button><button id="logoutBtn">${t('logout')}</button>`;
+    $('#userBox').innerHTML = (WEB ? '<button id="installTop" class="hidden">⬇ ' + t('install_app') + '</button>' : '') + `<span>${esc(a.me.name)} · <small>${t('role_' + a.me.role)}</small></span><button id="lockBtn">${t('lock')}</button><button id="logoutBtn">${t('logout')}</button>`;
     $('#lockBtn').onclick = () => fl.call('auth.lock').then(refreshState);
     $('#logoutBtn').onclick = () => fl.call('auth.logout').then(refreshState);
+    const it = $('#installTop');
+    if (it) fl.call('app.canInstall').then((ok) => { it.classList.toggle('hidden', !ok); it.onclick = () => fl.call('app.install').then(updateChrome); }).catch(() => {});
     renderSyncPill(); renderBanners(); renderLock();
     if (vision && S.camKey !== camKey()) applyCameras();
     setupIdleLock();
@@ -329,6 +332,8 @@
   fl.on('state', (st) => { const prevLang = S.app && S.app.local.lang; S.app = st; I18N.setLang(st.local.lang); if (prevLang && prevLang !== st.local.lang && S.screen === 'main') { S.screen = ''; } route(); });
   fl.on('sync-status', (s) => { if (S.app) { S.app.sync = s; renderSyncPill(); renderBanners(); } });
   fl.on('update', (u) => { S.update = u; renderBanners(); });
+  fl.on('bridges', () => { if (S.tab === 'settings' && S.settingsTab === 'cameras' && !$('#dlg').open && !document.activeElement.closest('.cam-cfg')) renderSettings(); });
+  fl.on('install-available', () => { if (S.screen === 'main') updateChrome(); });
   setInterval(() => { if (S.screen === 'main') { renderSyncPill(); renderArrivals(); } }, 30000);
 
   // ---------- vision ----------
@@ -446,6 +451,7 @@
     await reloadDetail();
     S.flash = false;
     renderCustomerList();
+    if (!live && window.innerWidth <= 820) { const d = $(S.tab === 'customers' ? '#detail-customers' : '#detail-counter'); if (d) d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   }
 
   function renderDetail() {
@@ -938,12 +944,14 @@
       <div>${t('pending')}</div><div>${fmtNum(s.pending || 0)}</div>
       ${a.smsUsage ? `<div>SMS</div><div>${t('sms_usage', { used: a.smsUsage.used, quota: a.smsUsage.quota })}</div>` : ''}
       <div>${t('about_version', { v: '' })}</div><div>${esc(a.version)} · ${esc(vision && vision.backend || '')}</div>
-      </div><br><div class="actions"><button class="primary" id="syncNow">${t('sync_now')}</button><button id="openLogs">${t('open_logs')}</button></div>
+      </div><br><div class="actions"><button class="primary" id="syncNow">${t('sync_now')}</button>${WEB ? '<button id="installApp" class="hidden">' + t('install_app') + '</button>' : `<button id="openLogs">${t('open_logs')}</button>`}</div>
       <br><div class="form"><label>${t('lang')}<select id="langSel"><option value="bn">বাংলা</option><option value="en">English</option></select></label></div>`;
     $('#langSel').value = a.local.lang;
     $('#langSel').onchange = async (e) => { await fl.call('local.set', { lang: e.target.value }); };
     $('#syncNow').onclick = async () => { await call('sync.now'); S.app = await fl.call('app.state'); renderSettings(); };
-    $('#openLogs').onclick = () => fl.call('app.openLogs');
+    const ol = $('#openLogs'); if (ol) ol.onclick = () => fl.call('app.openLogs');
+    const ia = $('#installApp');
+    if (ia) fl.call('app.canInstall').then((ok) => { ia.classList.toggle('hidden', !ok); ia.onclick = () => fl.call('app.install').then(() => renderSettings()); });
   }
 
   function setShop(body) {
@@ -963,31 +971,65 @@
       devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
       if (st) st.getTracks().forEach((x) => x.stop());
     } catch (e) {}
-    let cams = JSON.parse(JSON.stringify(S.app.local.cameras || []));
+    let bridgeList = [];
+    try { bridgeList = await fl.call('bridge.list'); } catch (e) {}
+    const local = S.app.local;
+    let cams = JSON.parse(JSON.stringify(local.cameras || []));
+    const bridgeOpts = (sel) => `<option value="">${t('bridge_choose')}</option>` + bridgeList.map((b) => `<option value="${esc(b.id)}" ${b.id === sel ? 'selected' : ''}>${esc(b.name)} — ${b.online ? t('bridge_online') : t('bridge_offline')}</option>`).join('');
     const draw = () => {
       body.innerHTML = `<h2>${t('set_cameras')}</h2><div id="camList">${cams.map((c, i) => `<div class="cam-cfg" data-i="${i}">
           <div class="head"><input class="cname" value="${esc(c.name)}" placeholder="${t('cam_name')}"><label class="check" style="display:flex;gap:6px;white-space:nowrap"><input type="checkbox" class="cen" ${c.enabled ? 'checked' : ''}> ${t('cam_enabled')}</label><button type="button" class="danger crm">${t('cam_remove')}</button></div>
           ${c.kind === 'webcam' ? `<label>${t('cam_device')}<select class="cdev"><option value="">${t('printer_default')}</option>${devices.map((d, j) => `<option value="${esc(d.deviceId)}" ${d.deviceId === c.deviceId ? 'selected' : ''}>${esc(d.label || 'Camera ' + (j + 1))}</option>`).join('')}</select></label>`
-            : `<label>${t('cam_url')}<input class="curl" value="${esc(c.url)}" placeholder="rtsp://"></label><small class="muted">${t('cam_url_hint')}</small>
+            : `${WEB ? `<label>${t('bridge')}<select class="cbr">${bridgeOpts(c.bridgeId)}</select></label>` : ''}
+               <label>${t('cam_url')}<input class="curl" value="${esc(c.url)}" placeholder="rtsp://" autocomplete="off"></label><small class="muted">${t('cam_url_hint')}</small>
                <div class="grid2"><label>${t('cam_fps')}<input class="cfps" type="number" min="1" max="10" value="${c.fps || 5}"></label><div style="align-self:end"><button type="button" class="ctest">${t('cam_test')}</button></div></div><div class="ctestres"></div>`}
         </div>`).join('')}</div>
-        <div class="actions"><button id="addWeb">${t('cam_add_webcam')}</button><button id="addStream">${t('cam_add_stream')}</button><span style="flex:1"></span><button class="primary" id="camSave">${t('save')}</button></div>`;
+        <div class="actions"><button id="addWeb">${t('cam_add_webcam')}</button><button id="addStream">${t('cam_add_stream')}</button><span style="flex:1"></span><button class="primary" id="camSave">${t('save')}</button></div>
+        <h2 style="margin-top:26px">${t('bridges')}</h2>
+        ${!WEB ? `<label class="check" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:4px"><input type="checkbox" id="hostBridge" ${local.bridgeHost && local.bridgeHost.enabled ? 'checked' : ''}> <span>${t('bridge_host')}<br><small class="muted">${t('bridge_host_hint')}</small></span></label>` : ''}
+        ${bridgeList.length ? `<table><tbody>${bridgeList.map((b) => `<tr><td><b>${esc(b.name)}</b><br><small class="muted">${esc(b.version || '')}</small></td><td><span class="chip ${b.online ? 'clear' : 'owes'}">${b.online ? t('bridge_online') : t('bridge_offline')}</span></td><td><button data-rmb="${esc(b.id)}" class="danger">${t('cam_remove')}</button></td></tr>`).join('')}</tbody></table>` : `<p class="muted">${t('bridge_none')}</p>`}
+        <div class="actions" style="margin-top:10px"><button id="pairBridge">${t('bridge_pair')}</button></div>`;
       const read = () => $$('.cam-cfg', body).forEach((el) => {
         const c = cams[+el.dataset.i];
         c.name = $('.cname', el).value; c.enabled = $('.cen', el).checked;
-        if (c.kind === 'webcam') c.deviceId = $('.cdev', el).value; else { c.url = $('.curl', el).value.trim(); c.fps = +$('.cfps', el).value || 5; }
+        if (c.kind === 'webcam') c.deviceId = $('.cdev', el).value;
+        else { c.url = $('.curl', el).value.trim(); c.fps = +$('.cfps', el).value || 5; const br = $('.cbr', el); if (br) c.bridgeId = br.value; }
       });
       $$('.crm', body).forEach((b) => (b.onclick = () => { read(); cams.splice(+b.closest('.cam-cfg').dataset.i, 1); draw(); }));
       $$('.ctest', body).forEach((b) => (b.onclick = async () => {
         read();
-        const el = b.closest('.cam-cfg'), res = $('.ctestres', el);
+        const el = b.closest('.cam-cfg'), res = $('.ctestres', el), c = cams[+el.dataset.i];
+        if (WEB && !c.bridgeId) { res.innerHTML = `<small class="err">${t('bridge_needed')}</small>`; return; }
         res.innerHTML = `<small>${t('cam_testing')}</small>`;
-        try { const img = await fl.call('camera.test', { url: cams[+el.dataset.i].url }); res.innerHTML = `<small class="minus">${t('cam_test_ok')}</small><br><img src="${img}">`; }
+        try { const img = await fl.call('camera.test', { url: c.url, bridgeId: c.bridgeId }); res.innerHTML = `<small class="minus">${t('cam_test_ok')}</small><br><img src="${img}">`; }
         catch (e) { res.innerHTML = `<small class="err">${esc(e.message)}</small>`; }
       }));
       $('#addWeb').onclick = () => { read(); cams.push({ id: crypto.randomUUID(), name: 'Camera ' + (cams.length + 1), kind: 'webcam', deviceId: (devices[0] || {}).deviceId || '', enabled: true }); draw(); };
-      $('#addStream').onclick = () => { read(); cams.push({ id: crypto.randomUUID(), name: 'CCTV ' + (cams.length + 1), kind: 'stream', url: '', fps: 5, enabled: true }); draw(); };
-      $('#camSave').onclick = async () => { read(); await saveLocal({ cameras: cams.slice(0, 4) }); applyCameras(); };
+      $('#addStream').onclick = () => {
+        read();
+        const online = bridgeList.find((b) => b.online) || bridgeList[0];
+        cams.push({ id: crypto.randomUUID(), name: 'CCTV ' + (cams.length + 1), kind: 'stream', url: '', fps: 5, enabled: true, bridgeId: WEB && online ? online.id : '' });
+        draw();
+      };
+      $('#camSave').onclick = async () => {
+        read();
+        if (WEB && cams.some((c) => c.kind === 'stream' && c.enabled && !c.bridgeId)) { toast(t('bridge_needed'), 'bad'); return; }
+        await saveLocal({ cameras: cams.slice(0, 4) }); applyCameras();
+      };
+      const hb = $('#hostBridge');
+      if (hb) hb.onchange = async () => { await saveLocal({ bridgeHost: { enabled: hb.checked } }); setTimeout(() => renderSettings(), 2500); };
+      $$('[data-rmb]', body).forEach((b) => (b.onclick = async () => {
+        const br = bridgeList.find((x) => x.id === b.dataset.rmb);
+        if (!confirm(t('bridge_remove_confirm', { name: br ? br.name : '' }))) return;
+        await call('bridge.remove', { id: b.dataset.rmb });
+        renderSettings();
+      }));
+      $('#pairBridge').onclick = async () => {
+        const r = await call('bridge.pairCode');
+        const pretty = r.code.slice(0, 4) + ' ' + r.code.slice(4);
+        openDialog({ html: `<h2>${t('bridge_code_title')}</h2><p>${t('bridge_code_help')}</p><div style="font:700 40px ui-monospace,Consolas,monospace;letter-spacing:4px;text-align:center;background:var(--soft);border-radius:12px;padding:16px">${pretty}</div>
+          <div class="dlg-foot"><button type="button" class="primary" data-close>${t('close')}</button></div>`, onClose: () => renderSettings() });
+      };
     };
     draw();
   }
@@ -1053,9 +1095,9 @@
     const p = S.app.local.printer;
     const printers = await fl.call('print.printers').catch(() => []);
     body.innerHTML = `<h2>${t('set_printer')}</h2><form class="form" id="prForm">
-      <label>${t('printer')}<select name="dev"><option value="">${t('printer_default')}</option>${printers.map((x) => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('')}</select></label>
+      <label class="${WEB ? 'hidden' : ''}">${t('printer')}<select name="dev"><option value="">${t('printer_default')}</option>${printers.map((x) => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('')}</select></label>
       <label>${t('paper')}<select name="paper"><option value="80mm">80 mm</option><option value="58mm">58 mm</option><option value="A4">A4</option></select></label>
-      <label class="check"><input type="checkbox" name="silent" ${p.silent ? 'checked' : ''}> ${t('silent_print')}</label>
+      <label class="check ${WEB ? 'hidden' : ''}"><input type="checkbox" name="silent" ${p.silent ? 'checked' : ''}> ${t('silent_print')}</label>
       <label class="check"><input type="checkbox" name="auto" ${p.autoPrint ? 'checked' : ''}> ${t('auto_print')}</label>
       <div><button class="primary">${t('save')}</button></div></form>`;
     const f = $('#prForm');
@@ -1065,7 +1107,7 @@
 
   async function setBackup(body) {
     const list = await call('backup.list');
-    body.innerHTML = `<h2>${t('set_backup')}</h2><p>${t('backup_auto')}</p>
+    body.innerHTML = `<h2>${t('set_backup')}</h2><p>${WEB ? t('web_backup') : t('backup_auto')}</p>
       <div class="actions"><button class="primary" id="bExp">${t('backup_export')}</button><button id="bImp">${t('backup_restore_file')}</button></div><br>
       <table><tbody>${list.map((b) => `<tr><td>${esc(b.name)}</td><td class="num">${fmtNum(Math.round(b.size / 1024))} KB</td><td><button data-b="${esc(b.name)}">${t('backup_restore')}</button></td></tr>`).join('')}</tbody></table>`;
     $('#bExp').onclick = async () => { const p = await call('backup.export'); if (p) toast(t('saved')); };

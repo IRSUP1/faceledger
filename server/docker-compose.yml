@@ -1,10 +1,13 @@
 # One-command deployment on a small VPS (1 vCPU / 1 GB RAM is plenty for hundreds of shops).
 #   cp .env.example .env   # fill in ADMIN_TOKEN, DOMAIN, SMS settings
 #   docker compose up -d
+# The image also builds and hosts the installable web app at https://$DOMAIN/app/
 # Caddy gets a free HTTPS certificate for $DOMAIN automatically (point the domain's DNS A record at the VPS first).
 services:
   faceledger:
-    build: .
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
     restart: unless-stopped
     env_file: .env
     environment:

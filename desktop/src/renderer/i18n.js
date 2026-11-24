@@ -80,6 +80,11 @@
     lang: 'Language',
     perm_denied: 'Your role cannot change this.',
     err_generic: 'Something went wrong',
+    bridges: 'Camera bridges', bridge: 'Camera bridge', bridge_choose: 'Choose a camera bridge', bridge_none: 'No camera bridge yet. A bridge is a small program on any PC in the shop that lets phones and tablets see your CCTV cameras.',
+    bridge_pair: '+ Pair a camera bridge', bridge_code_title: 'Pair a camera bridge', bridge_code_help: 'On the shop PC that can reach your CCTV cameras, start the FaceLedger Camera Bridge and type this code. The code works once, for 10 minutes.',
+    bridge_online: 'online', bridge_offline: 'offline', bridge_remove_confirm: 'Remove camera bridge {name}?', bridge_host: 'Share this PC’s CCTV cameras with the shop’s phones and tablets (act as a camera bridge)',
+    bridge_host_hint: 'Keep this PC switched on with FaceLedger open. Phones and tablets then add CCTV cameras through it.', bridge_needed: 'Pair a camera bridge first (below).',
+    install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
   const bn = {
@@ -154,6 +159,11 @@
     lang: 'ভাষা',
     perm_denied: 'আপনার পদে এটি বদলানো যায় না।',
     err_generic: 'কিছু একটা সমস্যা হয়েছে',
+    bridges: 'ক্যামেরা ব্রিজ', bridge: 'ক্যামেরা ব্রিজ', bridge_choose: 'ক্যামেরা ব্রিজ বাছুন', bridge_none: 'এখনও কোনো ক্যামেরা ব্রিজ নেই। ব্রিজ হলো দোকানের যেকোনো কম্পিউটারে চলা একটি ছোট প্রোগ্রাম, যার মাধ্যমে ফোন ও ট্যাবলেট সিসিটিভি ক্যামেরা দেখতে পায়।',
+    bridge_pair: '+ ক্যামেরা ব্রিজ যুক্ত করুন', bridge_code_title: 'ক্যামেরা ব্রিজ যুক্ত করুন', bridge_code_help: 'যে কম্পিউটার সিসিটিভি ক্যামেরার সাথে যুক্ত, সেখানে ফেসলেজার ক্যামেরা ব্রিজ চালু করে এই কোডটি লিখুন। কোডটি ১০ মিনিটের জন্য একবারই কাজ করবে।',
+    bridge_online: 'অনলাইন', bridge_offline: 'অফলাইন', bridge_remove_confirm: '{name} ক্যামেরা ব্রিজ সরাবেন?', bridge_host: 'এই কম্পিউটারের সিসিটিভি ক্যামেরা দোকানের ফোন ও ট্যাবলেটের সাথে শেয়ার করুন (ক্যামেরা ব্রিজ হিসেবে)',
+    bridge_host_hint: 'এই কম্পিউটার চালু ও ফেসলেজার খোলা রাখুন। তখন ফোন ও ট্যাবলেট এর মাধ্যমে সিসিটিভি ক্যামেরা যোগ করতে পারবে।', bridge_needed: 'আগে একটি ক্যামেরা ব্রিজ যুক্ত করুন (নিচে)।',
+    install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 
   const dict = { en, bn };

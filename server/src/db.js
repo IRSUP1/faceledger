@@ -76,6 +76,17 @@ const MIGRATIONS = [
   CREATE TABLE meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
   INSERT INTO meta(k, v) VALUES ('seq', 0);
   `,
+  // 2: camera bridges + pairing codes
+  `
+  ALTER TABLE devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'app';
+  CREATE TABLE pair_codes (
+    code_hash TEXT PRIMARY KEY,
+    shop_id TEXT NOT NULL,
+    created_by TEXT,
+    expires_at INTEGER NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+  );
+  `,
 ];
 
 function open(dataDir, file = 'faceledger.db') {

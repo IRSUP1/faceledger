@@ -15,3 +15,10 @@ for (const dest of ['server/src/shared', 'desktop/src/shared']) {
   }
   console.log('shared ->', dest);
 }
+// The camera bridge reuses the desktop app's camera reader and bridge code.
+const bdir = path.join(root, 'bridge', 'src');
+fs.mkdirSync(bdir, { recursive: true });
+for (const f of ['rtsp.js', 'bridge.js']) {
+  fs.writeFileSync(path.join(bdir, f), '// GENERATED from desktop/src/main/' + f + ' by scripts/sync-shared.js - edit the original.\n' + fs.readFileSync(path.join(root, 'desktop', 'src', 'main', f), 'utf8'));
+}
+console.log('bridge code -> bridge/src');

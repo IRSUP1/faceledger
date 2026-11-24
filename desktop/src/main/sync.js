@@ -9,7 +9,7 @@ const { SCHEMA_VERSION } = require('../shared/schema');
 class SyncClient {
   constructor({ db, serverUrl, publicKey, appVersion, log, onStatus, onChanged, onLicence, fetchImpl }) {
     Object.assign(this, { db, serverUrl: (serverUrl || '').replace(/\/+$/, ''), publicKey, appVersion, log, onStatus, onChanged, onLicence });
-    this.fetch = fetchImpl || fetch;
+    this.fetch = fetchImpl || ((...a) => fetch(...a)); // browsers reject fetch called as a method of another object
     this.timer = null;
     this.running = false;
     this.again = false;

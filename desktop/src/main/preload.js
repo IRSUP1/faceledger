@@ -3,9 +3,10 @@
 // actions (all permission-checked in the main process) and listen to events.
 const { contextBridge, ipcRenderer } = require('electron');
 
-const EVENTS = ['state', 'data-changed', 'sync-status', 'cam-frame', 'cam-status', 'update'];
+const EVENTS = ['state', 'data-changed', 'sync-status', 'cam-frame', 'cam-status', 'update', 'bridges', 'install-available'];
 
 contextBridge.exposeInMainWorld('fl', {
+  platform: 'desktop',
   call: async (name, args) => {
     const r = await ipcRenderer.invoke(String(name), args);
     if (!r || !r.ok) {

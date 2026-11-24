@@ -194,6 +194,19 @@ async function main() {
   if (denied !== 'forbidden') throw new Error('cashier report access: ' + denied);
   ok('cashier cannot open reports (UI and main process)');
 
+  step('this PC as a camera bridge for phones/tablets');
+  await page.click('#logoutBtn');
+  await page.waitForSelector('.staff-tiles');
+  await page.click('.staff-tiles button:has-text("Abdur")');
+  for (const d of '2468') await page.click(`.pinpad [data-k="${d}"]`);
+  await page.click('.pinpad [data-k=ok]');
+  await page.waitForSelector('#camGrid');
+  await page.evaluate(() => window.fl.call('local.set', { bridgeHost: { enabled: true } }));
+  let online = false;
+  for (let i = 0; i < 30 && !online; i++) { await sleep(1000); online = await page.evaluate(async () => (await window.fl.call('bridge.list')).some((b) => b.online)); }
+  if (!online) throw new Error('desktop bridge host did not come online');
+  ok('desktop app paired itself as a camera bridge and is online');
+
   step('final sync check on server');
   await page.evaluate(() => window.fl.call('sync.now'));
   const shops = await admin('GET', '/shops');

@@ -49,7 +49,9 @@ function createApp(ctx) {
     next();
   };
 
-  api.post('/sync', limiter(60e3, 120), deviceAuth, (req, res, next) => {
+  const appOnly = (req, res, next) => (req.device.kind === 'bridge' ? res.status(403).json({ error: 'Not allowed for camera bridges', code: 'forbidden' }) : next());
+
+  api.post('/sync', limiter(60e3, 120), deviceAuth, appOnly, (req, res, next) => {
     try {
       const body = req.body || {};
       if (body.schema && body.schema < MIN_APP_SCHEMA) return res.status(426).json({ error: 'Please update the FaceLedger app', code: 'upgrade_required' });
@@ -67,7 +69,27 @@ function createApp(ctx) {
     } catch (e) { next(e); }
   });
 
-  api.get('/licence', deviceAuth, (req, res) => res.json({ licence: shops.issueLicence(ctx, req.shop, req.device.id), serverTime: Date.now() }));
+  // ---- camera bridges ----
+  api.post('/bridge/pair-code', limiter(10 * 60e3, 20), deviceAuth, appOnly, (req, res, next) => {
+    try { res.json(shops.createPairCode(ctx, req.shop.id, req.device.id)); } catch (e) { next(e); }
+  });
+  api.post('/bridge/pair', limiter(15 * 60e3, 20), (req, res, next) => {
+    try {
+      const out = shops.pairBridge(ctx, req.body || {}, req.ip);
+      log.info(`[bridge] paired shop=${out.shop.code} bridge=${out.deviceId}`);
+      res.json(out);
+    } catch (e) { next(e); }
+  });
+  api.get('/bridges', deviceAuth, appOnly, (req, res) => res.json(ctx.signaling ? ctx.signaling.bridgeList(req.shop.id) : []));
+  api.post('/bridges/:id/remove', deviceAuth, appOnly, (req, res) => {
+    const d = db.prepare("SELECT id FROM devices WHERE id = ? AND shop_id = ? AND kind = 'bridge'").get(req.params.id, req.shop.id);
+    if (!d) return res.status(404).json({ error: 'Bridge not found' });
+    db.prepare('UPDATE devices SET revoked = 1 WHERE id = ?').run(d.id);
+    if (ctx.signaling) ctx.signaling.kick(d.id);
+    res.json({ ok: true });
+  });
+
+  api.get('/licence', deviceAuth, appOnly, (req, res) => res.json({ licence: shops.issueLicence(ctx, req.shop, req.device.id), serverTime: Date.now() }));
 
   app.use('/api/v1', api);
 
@@ -101,12 +123,13 @@ function createApp(ctx) {
     try { const key = shops.resetActivationKey(ctx, req.params.id); audit(req, 'reset_key', req.params.id); res.json({ activationKey: key }); } catch (e) { next(e); }
   });
   admin.get('/shops/:id/devices', (req, res) => {
-    res.json(db.prepare('SELECT id, name, app_version, created_at, last_seen, last_ip, revoked FROM devices WHERE shop_id = ? ORDER BY created_at').all(req.params.id));
+    res.json(db.prepare('SELECT id, name, kind, app_version, created_at, last_seen, last_ip, revoked FROM devices WHERE shop_id = ? ORDER BY created_at').all(req.params.id));
   });
   admin.post('/devices/:id/revoke', (req, res) => {
     const d = db.prepare('SELECT shop_id FROM devices WHERE id = ?').get(req.params.id);
     if (!d) return res.status(404).json({ error: 'Device not found' });
     db.prepare('UPDATE devices SET revoked = 1 WHERE id = ?').run(req.params.id);
+    if (ctx.signaling) ctx.signaling.kick(req.params.id);
     audit(req, 'revoke_device', d.shop_id, { device: req.params.id });
     res.json({ ok: true });
   });
@@ -128,12 +151,25 @@ function createApp(ctx) {
   admin.get('/audit', (req, res) => res.json(db.prepare('SELECT * FROM admin_audit ORDER BY id DESC LIMIT 300').all()));
   app.use('/api/admin', admin);
 
+  // ---------- the installable web app (PWA) ----------
+  if (cfg.webDir && fs.existsSync(path.join(cfg.webDir, 'index.html'))) {
+    const appCsp = ["default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "worker-src 'self' blob:", "connect-src 'self' wss: ws:", "img-src 'self' data: blob:",
+      "media-src 'self' blob: mediastream:", "style-src 'self' 'unsafe-inline'", "manifest-src 'self'", "frame-src 'self' blob: data:", "object-src 'none'", "base-uri 'self'"].join('; ');
+    app.use('/app', (req, res, next) => {
+      res.setHeader('Content-Security-Policy', appCsp);
+      res.setHeader('Permissions-Policy', 'camera=(self), microphone=()');
+      if (/\/(index\.html|sw\.js|manifest\.webmanifest|version\.json)?$/.test(req.path)) res.setHeader('Cache-Control', 'no-cache');
+      next();
+    }, express.static(cfg.webDir, { index: 'index.html', setHeaders: (res, p) => { if (p.endsWith('.wasm')) res.setHeader('Content-Type', 'application/wasm'); } }));
+    app.get('/app', (req, res) => res.redirect('/app/'));
+  }
+
   // ---------- static: admin panel + desktop app updates ----------
   app.use('/admin', express.static(path.join(__dirname, '..', 'public'), { index: 'admin.html' }));
   const updatesDir = path.join(cfg.dataDir, 'updates');
   fs.mkdirSync(updatesDir, { recursive: true });
   app.use('/updates', express.static(updatesDir, { fallthrough: false }));
-  app.get('/', (req, res) => res.redirect('/admin/'));
+  app.get('/', (req, res) => res.redirect(cfg.webDir && fs.existsSync(path.join(cfg.webDir, 'index.html')) ? '/app/' : '/admin/'));
 
   // ---------- errors ----------
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));

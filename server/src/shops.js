@@ -80,7 +80,7 @@ function activate(ctx, { shopCode, activationKey, deviceName, appVersion }, ip) 
   if (!shop || !safeEqual(shop.activation_key_hash, sha256(normKey(activationKey)))) throw httpError(401, 'Shop code or activation key is wrong', 'bad_credentials');
   if (shop.suspended) throw httpError(403, 'This shop account is suspended. Contact your provider.', 'suspended');
   return tx(ctx.db, () => {
-    const count = ctx.db.prepare('SELECT COUNT(*) n FROM devices WHERE shop_id = ? AND revoked = 0').get(shop.id).n;
+    const count = ctx.db.prepare("SELECT COUNT(*) n FROM devices WHERE shop_id = ? AND revoked = 0 AND kind = 'app'").get(shop.id).n;
     if (count >= shop.max_devices) throw httpError(403, `This shop already uses its ${shop.max_devices} allowed PC(s). Remove an old PC in the admin panel first.`, 'device_limit');
     const token = randomToken(32);
     const device = { id: crypto.randomUUID(), shop_id: shop.id, name: String(deviceName || 'Shop PC').slice(0, 80), token_hash: sha256(token), app_version: String(appVersion || '').slice(0, 20), created_at: Date.now(), last_seen: Date.now(), last_ip: ip || '' };
@@ -106,6 +106,41 @@ function authDevice(ctx, token, ip, appVersion) {
   return { device: d, shop: getShop(ctx, d.shop_id) };
 }
 
+const MAX_BRIDGES = 4;
+const PAIR_TTL_MS = 10 * 60 * 1000;
+
+/** A shop PC/phone asks for a short one-time code to pair a camera bridge. */
+function createPairCode(ctx, shopId, deviceId) {
+  const now = Date.now();
+  ctx.db.prepare('DELETE FROM pair_codes WHERE expires_at < ? OR used = 1').run(now);
+  if (ctx.db.prepare('SELECT COUNT(*) n FROM pair_codes WHERE shop_id = ?').get(shopId).n >= 5) throw httpError(429, 'Too many pairing codes - wait a few minutes', 'rate_limited');
+  let code;
+  for (let i = 0; i < 20; i++) {
+    code = String(crypto.randomInt(0, 100000000)).padStart(8, '0');
+    if (!ctx.db.prepare('SELECT 1 FROM pair_codes WHERE code_hash = ?').get(sha256(code))) break;
+  }
+  ctx.db.prepare('INSERT INTO pair_codes (code_hash, shop_id, created_by, expires_at) VALUES (?, ?, ?, ?)').run(sha256(code), shopId, deviceId, now + PAIR_TTL_MS);
+  return { code, expiresAt: now + PAIR_TTL_MS };
+}
+
+/** The bridge redeems the code and becomes a 'bridge' device of that shop. */
+function pairBridge(ctx, { code, name, appVersion }, ip) {
+  const clean = String(code || '').replace(/\D/g, '');
+  return tx(ctx.db, () => {
+    const row = ctx.db.prepare('SELECT * FROM pair_codes WHERE code_hash = ?').get(sha256(clean));
+    if (!row || row.used || row.expires_at < Date.now()) throw httpError(401, 'Pairing code is wrong or expired. Create a new code in the FaceLedger app.', 'bad_code');
+    ctx.db.prepare('UPDATE pair_codes SET used = 1 WHERE code_hash = ?').run(row.code_hash);
+    const shop = getShop(ctx, row.shop_id);
+    if (!shop || shop.suspended) throw httpError(403, 'Shop account is not active', 'suspended');
+    const n = ctx.db.prepare("SELECT COUNT(*) n FROM devices WHERE shop_id = ? AND revoked = 0 AND kind = 'bridge'").get(shop.id).n;
+    if (n >= MAX_BRIDGES) throw httpError(403, `A shop can have at most ${MAX_BRIDGES} camera bridges. Remove an old one first.`, 'bridge_limit');
+    const token = randomToken(32);
+    const device = { id: crypto.randomUUID(), shop_id: shop.id, name: String(name || 'Camera bridge').slice(0, 80), token_hash: sha256(token), app_version: String(appVersion || '').slice(0, 20), created_at: Date.now(), last_seen: Date.now(), last_ip: ip || '', kind: 'bridge' };
+    ctx.db.prepare('INSERT INTO devices (id, shop_id, name, token_hash, app_version, created_at, last_seen, last_ip, kind) VALUES (:id, :shop_id, :name, :token_hash, :app_version, :created_at, :last_seen, :last_ip, :kind)').run(device);
+    return { deviceId: device.id, token, shop: { id: shop.id, code: shop.code, name: shop.name } };
+  });
+}
+
 function issueLicence(ctx, shop, deviceId) {
   return sign({
     v: 1, shopId: shop.id, shopCode: shop.code, shopName: shop.name, deviceId, plan: shop.plan,
@@ -116,4 +151,4 @@ function issueLicence(ctx, shop, deviceId) {
 function clampInt(v, min, max) { const n = parseInt(v, 10); return isFinite(n) ? Math.min(max, Math.max(min, n)) : min; }
 function httpError(status, message, code) { const e = new Error(message); e.status = status; e.code = code || 'error'; return e; }
 
-module.exports = { createShop, updateShop, resetActivationKey, getShop, publicShop, activate, authDevice, issueLicence, httpError, addMonths };
+module.exports = { createPairCode, pairBridge, createShop, updateShop, resetActivationKey, getShop, publicShop, activate, authDevice, issueLicence, httpError, addMonths };

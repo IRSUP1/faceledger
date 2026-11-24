@@ -1,7 +1,7 @@
 {
   "name": "faceledger",
   "productName": "FaceLedger",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Recognise shop customers by face and see their dues and purchase history",
   "main": "src/main/main.js",
   "author": "FaceLedger",
@@ -18,7 +18,9 @@
   "dependencies": {
     "electron-log": "^5.2.4",
     "electron-updater": "^6.3.9",
-    "ffmpeg-static": "^5.2.0"
+    "ffmpeg-static": "^5.2.0",
+    "werift": "^0.28.0",
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@vladmandic/face-api": "1.7.15",
@@ -65,6 +67,15 @@
         "provider": "generic",
         "url": "https://REPLACE-WITH-YOUR-SERVER/updates"
       }
-    ]
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "icon": "build/icon.png",
+      "maintainer": "FaceLedger"
+    }
   }
 }

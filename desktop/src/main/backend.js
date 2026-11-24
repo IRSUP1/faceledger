@@ -1,0 +1,164 @@
+'use strict';
+/*
+ * The app "backend": everything except windows, cameras-from-ffmpeg, printing
+ * and files. The Electron main process and the web app's background worker
+ * both run exactly this code, so a shop behaves the same on every platform.
+ */
+const { Session } = require('./auth');
+const { Service } = require('./service');
+const { SyncClient } = require('./sync');
+const licence = require('../shared/licence');
+
+const DEFAULT_LOCAL = {
+  lang: 'bn',
+  cameras: [], // {id, name, kind:'webcam'|'stream', deviceId, url, bridgeId, enabled, fps}
+  recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 250, visitGapMin: 10, sound: true, minFace: 60 },
+  idleLockMin: 0,
+  printer: { deviceName: '', silent: false, paper: '80mm', autoPrint: false },
+  bridgeHost: { enabled: false }, // desktop only: share this PC's CCTV cameras with phones/tablets
+};
+
+const QUIET_CODES = ['bad_pin', 'invalid', 'locked', 'consent', 'licence', 'forbidden', 'opt_out', 'not_logged_in', 'offline', 'bad_credentials', 'device_limit'];
+
+/**
+ * @param {object} o
+ * @param {LocalDB} o.db
+ * @param {{serverUrl, licencePublicKey}} o.config
+ * @param {string} o.appVersion
+ * @param {'desktop'|'web'} o.platform
+ * @param {(event:string, ...args)=>void} o.emit   send an event to the UI
+ * @param {object} o.log
+ * @param {object} [o.fetchImpl]
+ */
+function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl, newId }) {
+  const sess = new Session();
+  if (!db.kvGet('device.localId')) db.kvSet('device.localId', newId());
+  const deviceId = () => db.kvGet('device.id') || db.kvGet('device.localId');
+  let syncClient = null;
+
+  const svc = new Service(db, {
+    session: sess, deviceId, log,
+    licenceState: () => licenceStatus().state,
+    onChange: (tables) => { emit('data-changed', tables); if (syncClient) syncClient.poke(); },
+  });
+
+  function licenceStatus() {
+    if (db.kvGet('device.revoked')) return { state: 'readonly', reason: 'revoked' };
+    const lic = db.kvGet('licence');
+    if (!lic) return { state: 'none' };
+    const key = config.licencePublicKey || db.kvGet('licence.publicKey');
+    if (!licence.verify(lic, key)) return { state: 'readonly', reason: 'invalid' };
+    return { ...licence.status(lic), shopName: lic.payload.shopName, plan: lic.payload.plan };
+  }
+
+  function localSettings() {
+    const s = db.kvGet('local.settings', {});
+    return {
+      ...DEFAULT_LOCAL, ...s,
+      recognition: { ...DEFAULT_LOCAL.recognition, ...(s.recognition || {}) },
+      printer: { ...DEFAULT_LOCAL.printer, ...(s.printer || {}) },
+      bridgeHost: { ...DEFAULT_LOCAL.bridgeHost, ...(s.bridgeHost || {}) },
+    };
+  }
+
+  function appState() {
+    return {
+      version: appVersion, platform,
+      activated: !!db.kvGet('device.token'),
+      deviceId: deviceId(),
+      shop: db.kvGet('shop'),
+      licence: licenceStatus(),
+      sync: syncClient ? { ...syncClient.state, pending: db.dirtyCount() } : null,
+      me: sess.staff, locked: !!sess.locked,
+      permissions: sess.permissions(),
+      ownerSetup: svc.needsOwnerSetup(),
+      smsUsage: db.kvGet('sms.usage'),
+      local: localSettings(),
+      serverUrl: config.serverUrl || '',
+    };
+  }
+  const pushState = () => emit('state', appState());
+
+  syncClient = new SyncClient({
+    db, serverUrl: config.serverUrl, publicKey: config.licencePublicKey, appVersion, log, fetchImpl,
+    onStatus: (s) => emit('sync-status', s),
+    onChanged: (tables) => { emit('data-changed', tables); if (tables.includes('staff')) pushState(); },
+    onLicence: () => pushState(),
+  });
+
+  const handlers = {
+    'app.state': () => appState(),
+    'activation.activate': async (a) => {
+      const shop = await syncClient.activate({ shopCode: String(a.shopCode || '').trim(), activationKey: String(a.activationKey || ''), deviceName: String(a.deviceName || 'Shop device').slice(0, 80) });
+      db.kvDel('device.revoked');
+      await syncClient.syncNow(); // pull existing staff/customers if this shop already has data
+      pushState();
+      return shop;
+    },
+    'auth.staff': () => svc.staffForLogin(),
+    'auth.setupOwner': (a) => { const r = svc.setupOwner(a); pushState(); return r; },
+    'auth.login': (a) => { const r = svc.login(a); pushState(); return r; },
+    'auth.unlock': (a) => { const r = svc.unlock(a); pushState(); return r; },
+    'auth.lock': () => { sess.lock(); pushState(); return true; },
+    'auth.logout': () => { svc.logout(); pushState(); return true; },
+    'local.get': () => localSettings(),
+    'local.set': (a) => {
+      const cur = localSettings();
+      const adminOnly = ['cameras', 'recognition', 'printer', 'bridgeHost'];
+      for (const k of Object.keys(a || {})) {
+        if (!(k in DEFAULT_LOCAL)) continue;
+        if (adminOnly.includes(k)) sess.require('cameras.manage');
+        if (k === 'idleLockMin') sess.require('settings.manage');
+        cur[k] = a[k];
+      }
+      if (Array.isArray(cur.cameras)) {
+        cur.cameras = cur.cameras.slice(0, 8).map((c) => ({
+          id: String(c.id || newId()), name: String(c.name || 'Camera').slice(0, 60), kind: c.kind === 'stream' ? 'stream' : 'webcam',
+          deviceId: String(c.deviceId || ''), url: String(c.url || '').slice(0, 500), bridgeId: String(c.bridgeId || ''), enabled: !!c.enabled,
+          fps: Math.min(10, Math.max(1, +c.fps || 5)),
+        }));
+      }
+      cur.bridgeHost = { enabled: !!(cur.bridgeHost && cur.bridgeHost.enabled) };
+      db.kvSet('local.settings', cur);
+      pushState();
+      return cur;
+    },
+    'sync.now': async () => { await syncClient.syncNow(); return syncClient.state; },
+    'sync.errors': () => db.all('SELECT * FROM sync_errors ORDER BY id DESC LIMIT 100'),
+    // camera bridges (pairing + list go through the server)
+    'bridge.pairCode': async () => { sess.require('cameras.manage'); return syncClient.request('/api/v1/bridge/pair-code', {}); },
+    'bridge.remove': async ({ id }) => { sess.require('cameras.manage'); return syncClient.request(`/api/v1/bridges/${encodeURIComponent(id)}/remove`, {}); },
+    'bridge.list': async () => {
+      sess.require('customer.view');
+      const res = await (fetchImpl || fetch)(config.serverUrl.replace(/\/+$/, '') + '/api/v1/bridges', { headers: { authorization: 'Bearer ' + db.kvGet('device.token') }, signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw Object.assign(new Error('Could not load camera bridges'), { code: 'offline' });
+      return res.json();
+    },
+    'bridge.token': () => { sess.require('customer.view'); return { token: db.kvGet('device.token'), serverUrl: config.serverUrl }; },
+  };
+  const svcCalls = ['listStaff', 'saveStaff', 'listCustomers', 'photos', 'getCustomer', 'faces', 'createCustomer', 'updateCustomer', 'addFace', 'removeFace',
+    'deleteCustomer', 'recordVisit', 'createSale', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
+    'smsPreview', 'sendSms', 'smsBulkTargets', 'report', 'auditLog'];
+  for (const m of svcCalls) handlers['svc.' + m] = (a) => svc[m](a || {});
+
+  /** Run a handler and wrap the result the way the UI expects. */
+  async function invoke(name, args) {
+    const fn = handlers[name];
+    if (!fn) return { ok: false, error: 'Unknown action ' + name, code: 'unknown' };
+    try {
+      return { ok: true, data: await fn(args || {}) };
+    } catch (e) {
+      if (!QUIET_CODES.includes(e.code)) log.error(`[action] ${name}`, e);
+      return { ok: false, error: e.message || String(e), code: e.code || 'error' };
+    }
+  }
+
+  return {
+    db, svc, sess, handlers, invoke, appState, pushState, licenceStatus, localSettings,
+    get sync() { return syncClient; },
+    start(intervalMs = 60000) { syncClient.start(intervalMs); },
+    stop() { syncClient.stop(); },
+  };
+}
+
+module.exports = { createBackend, DEFAULT_LOCAL };

@@ -7,6 +7,7 @@ function load(env = process.env) {
     port: parseInt(env.PORT || '8080', 10),
     host: env.HOST || '0.0.0.0',
     dataDir,
+    webDir: path.resolve(env.WEB_DIR || path.join(__dirname, '..', '..', 'web', 'dist')),
     adminToken: env.ADMIN_TOKEN || '',
     dataKey: env.DATA_KEY || '', // 64 hex chars; generated into DATA_DIR if empty
     trustProxy: env.TRUST_PROXY ? env.TRUST_PROXY === 'true' || env.TRUST_PROXY : 'loopback',

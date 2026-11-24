@@ -5,9 +5,6 @@
  * sync client pushes dirty rows and clears the flag only if the row was not
  * edited again in the meantime.
  */
-const { DatabaseSync } = require('node:sqlite');
-const fs = require('fs');
-const path = require('path');
 const { TABLES, columnsOf, wins } = require('../shared/schema');
 
 const JSON_COLS = {};
@@ -31,11 +28,23 @@ function ddl() {
 }
 
 class LocalDB {
-  constructor(file) {
-    if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
-    this.file = file;
-    this.db = new DatabaseSync(file);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+  /**
+   * @param {string|object} fileOrDriver  a file path (Node/Electron, uses node:sqlite) or a driver
+   *   object with the same shape as node:sqlite's DatabaseSync: { prepare(sql) -> {get, all, run}, exec(sql), close() }
+   *   (the web app passes an adapter around SQLite-WASM).
+   */
+  constructor(fileOrDriver) {
+    if (typeof fileOrDriver === 'string') {
+      const fs = require('fs'), path = require('path');
+      const { DatabaseSync } = require('node:sqlite');
+      if (fileOrDriver !== ':memory:') fs.mkdirSync(path.dirname(fileOrDriver), { recursive: true });
+      this.file = fileOrDriver;
+      this.db = new DatabaseSync(fileOrDriver);
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+    } else {
+      this.file = null;
+      this.db = fileOrDriver;
+    }
     const check = this.db.prepare('PRAGMA quick_check').get();
     if (check && Object.values(check)[0] !== 'ok') throw Object.assign(new Error('Database is damaged: ' + Object.values(check)[0]), { code: 'db_corrupt' });
     for (const s of ddl()) this.db.exec(s);
@@ -123,6 +132,7 @@ class LocalDB {
 
   /** Consistent copy of the database (safe while the app is running). */
   backupTo(file) {
+    const fs = require('fs'), path = require('path');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (fs.existsSync(file)) fs.unlinkSync(file);
     this.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);

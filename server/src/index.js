@@ -23,6 +23,7 @@ function main() {
   const app = createApp(ctx);
   const server = app.listen(cfg.port, cfg.host, () => log.info(`[http] FaceLedger server listening on ${cfg.host}:${cfg.port}`));
   server.requestTimeout = 120000;
+  ctx.signaling = require('./signaling').attachSignaling(server, ctx);
   const worker = startWorker(ctx, log);
 
   // Daily online backup of the database next to it (keeps 14 days).
@@ -34,6 +35,7 @@ function main() {
   const shutdown = (sig) => {
     log.info(`[http] ${sig} received, shutting down`);
     worker.stop();
+    ctx.signaling.close();
     server.close(() => {
       try { ctx.db.close(); } catch (e) {}
       process.exit(0);

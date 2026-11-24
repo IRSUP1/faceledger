@@ -10,7 +10,7 @@ Print this on A4 and put it up near the door and the counter. Replace the parts 
 
 - **শুধু সম্মতিতে:** শুধুমাত্র যারা **নিজে সম্মতি দেন** তাদের মুখের তথ্য সংরক্ষণ করা হয়। সম্মতি না দিলেও আপনি আগের মতোই কেনাকাটা করতে পারবেন।
 - **কী সংরক্ষণ হয়:** একটি ছোট ছবি, মুখের গাণিতিক চিহ্ন (ভিডিও নয়), নাম, মোবাইল নম্বর ও কেনাকাটা/বকেয়ার হিসাব।
-- **কোথায় থাকে:** দোকানের কম্পিউটারে এবং বাংলাদেশে অবস্থিত একটি সুরক্ষিত (এনক্রিপ্ট করা) সার্ভারে।
+- **কোথায় থাকে:** দোকানের ফোন/কম্পিউটারে এবং বাংলাদেশে অবস্থিত একটি সুরক্ষিত (এনক্রিপ্ট করা) সার্ভারে।
 - **কে দেখতে পারেন:** শুধু দোকানের কর্মীরা। অন্য কারো কাছে বিক্রি বা দেওয়া হয় না।
 - **মুছে ফেলা:** আপনি যেকোনো সময় কাউন্টারে বললে আপনার মুখের তথ্য **সাথে সাথে মুছে ফেলা হবে**।
 - **যোগাযোগ:** [মালিকের নাম], [মোবাইল নম্বর]
@@ -23,7 +23,7 @@ Print this on A4 and put it up near the door and the counter. Replace the parts 
 
 - **Only with your consent:** face data is saved only for customers who **agree**. You can shop as usual if you don't agree.
 - **What is stored:** a small photo, a numeric face signature (not video), your name, mobile number, and your purchase and credit records.
-- **Where it is kept:** on the shop's computer and on an encrypted server located in Bangladesh.
+- **Where it is kept:** on the shop's devices and on an encrypted server located in Bangladesh.
 - **Who can see it:** shop staff only. It is never sold or shared.
 - **Removal:** ask at the counter at any time and your face data will be **deleted immediately**.
 - **Contact:** [Owner name], [Mobile]
