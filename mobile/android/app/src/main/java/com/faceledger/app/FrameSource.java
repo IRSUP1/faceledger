@@ -24,7 +24,9 @@ abstract class FrameSource {
     final int fps;
     final int width;
     final Sink sink;
-    private volatile boolean busy;
+    // pictures sent but not yet acknowledged by the page: two may be on the way at once, so the
+    // round trip to the page does not halve the picture rate
+    private final java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
     private volatile long lastSent;
 
     FrameSource(String url, int fps, int width, Sink sink) {
@@ -38,18 +40,20 @@ abstract class FrameSource {
     boolean wantFrame() {
         long now = SystemClock.elapsedRealtime();
         // a picture the page never acknowledged (reload, crash) must not stall the feed for ever
-        if (busy && now - lastSent < 5000) return false;
+        if (inFlight.get() >= 2) { if (now - lastSent < 5000) return false; inFlight.set(0); }
         int f = background ? Math.min(fps, backgroundFps) : fps;
         return now - lastSent >= 1000L / f;
     }
 
     void send(byte[] jpeg) {
-        busy = true;
+        inFlight.incrementAndGet();
         lastSent = SystemClock.elapsedRealtime();
         sink.frame(jpeg);
     }
 
-    void ack() { busy = false; }
+    void ack() {
+        for (;;) { int n = inFlight.get(); if (n <= 0 || inFlight.compareAndSet(n, n - 1)) return; } // (updateAndGet needs Android 7)
+    }
 
     abstract void start();
 

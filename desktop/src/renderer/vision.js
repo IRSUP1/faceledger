@@ -185,7 +185,7 @@
       this.el.prepend(this.display);
       host.appendChild(this.el);
       this.voter = new TemporalVoter({ window: 5, need: 3 });
-      this.ready = false; this.stopped = false; this.fresh = false;
+      this.ready = false; this.stopped = false; this.fresh = false; this.seq = 0; this.drawnSeq = 0;
       this.unknownSince = 0; this.lastFaceAt = 0; this.unknownReported = false;
       this.setStatus('connecting');
     }
@@ -222,12 +222,15 @@
       // in the background nothing is shown: keep only the newest picture and decode it when it is checked
       if (hidden()) { this.pending = bytes; this.ready = true; this.fresh = true; if (this.status !== 'live') this.setStatus('live'); return; }
       this.pending = null;
-      return this.decode(bytes);
+      return this.decode(bytes, ++this.seq);
     }
     async decodePending() { if (this.pending) { const b = this.pending; this.pending = null; await this.decode(b); this.fresh = true; } }
-    async decode(bytes) {
+    async decode(bytes, seq) {
       try {
         const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+        // two pictures can be decoding at once: never draw an older one over a newer one
+        if (seq && seq < (this.drawnSeq || 0)) { bmp.close(); return; }
+        if (seq) this.drawnSeq = seq;
         if (this.display.width !== bmp.width || this.display.height !== bmp.height) { this.display.width = bmp.width; this.display.height = bmp.height; }
         this.dctx.drawImage(bmp, 0, 0);
         bmp.close();
