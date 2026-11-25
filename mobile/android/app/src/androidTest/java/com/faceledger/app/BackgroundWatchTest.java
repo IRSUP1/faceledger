@@ -42,7 +42,8 @@ public class BackgroundWatchTest {
         final AtomicReference<String> out = new AtomicReference<>();
         final CountDownLatch done = new CountDownLatch(1);
         inst.runOnMainSync(() -> web.evaluateJavascript(code, (r) -> { out.set(r); done.countDown(); }));
-        if (!done.await(30, TimeUnit.SECONDS)) throw new AssertionError("page did not answer: " + code);
+        // the emulator has no real GPU: one face check can keep the page busy for a long time
+        if (!done.await(240, TimeUnit.SECONDS)) throw new AssertionError("page did not answer: " + code);
         return out.get();
     }
 
@@ -101,10 +102,11 @@ public class BackgroundWatchTest {
                 + "recognition:{threshold:0.5,margin:0.04,mode:'fast',intervalMs:300,visitGapMin:10,sound:false,minFace:40}})");
         long tv = SystemClock.elapsedRealtime();
         waitFor("window.__fl.vision && window.__fl.vision.ready", 240, "face models loaded");
-        Log.i(TAG, "STARTUP face models ready in " + (SystemClock.elapsedRealtime() - tv) + " ms");
+        Log.i(TAG, "STARTUP face models ready in " + (SystemClock.elapsedRealtime() - tv) + " ms, engine " + js("window.__fl.vision.backend"));
         long tf = SystemClock.elapsedRealtime();
         waitFor("window.__fl.vision.stats.faces > 0", 300, "a face seen on screen");
-        Log.i(TAG, "FIRST FACE seen " + (SystemClock.elapsedRealtime() - tf) + " ms after the models were ready");
+        Log.i(TAG, "FIRST FACE seen " + (SystemClock.elapsedRealtime() - tf) + " ms after the models were ready; engine "
+                + js("window.__fl.vision.backend") + ", one check " + js("window.__fl.vision.stats.lastMs") + " ms");
         assertTrue("watch service running", FLWatchService.running);
 
         // 2. home screen: the app is in the background

@@ -249,6 +249,10 @@
     }
 
     async detect(v, s, background) {
+      const t0 = performance.now();
+      try { await this.detectOnce(v, s, background); } finally { this.stats.lastMs = Math.round(performance.now() - t0); }
+    }
+    async detectOnce(v, s, background) {
       await v.decodePending();
       v.fresh = false;
       this.stats.detections++;
