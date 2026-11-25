@@ -88,13 +88,27 @@ public class BackgroundWatchTest {
     @Test
     public void keepsWatchingInBackgroundAndWithScreenOff() throws Exception {
         String camera = InstrumentationRegistry.getArguments().getString("faceRtsp", "rtsp://shop:L2AB34@10.0.2.2:8554/face");
-        inst.getUiAutomation().grantRuntimePermission(inst.getTargetContext().getPackageName(), Manifest.permission.CAMERA);
+        String pkg = inst.getTargetContext().getPackageName();
+        inst.getUiAutomation().grantRuntimePermission(pkg, Manifest.permission.CAMERA);
+        // the owner allows notifications (the app asks for this the first time it starts watching)
+        if (android.os.Build.VERSION.SDK_INT >= 33) inst.getUiAutomation().grantRuntimePermission(pkg, Manifest.permission.POST_NOTIFICATIONS);
         shell("input keyevent KEYCODE_WAKEUP");
         shell("wm dismiss-keyguard");
 
         long t0 = SystemClock.elapsedRealtime();
         ActivityScenario<MainActivity> sc = ActivityScenario.launch(MainActivity.class);
         sc.onActivity((a) -> web = a.getBridge().getWebView());
+        try {
+            run(camera, t0);
+        } finally {
+            // always leave the emulator clean, so a failure cannot keep the test run waiting
+            shell("input keyevent KEYCODE_WAKEUP");
+            inst.getTargetContext().stopService(new android.content.Intent(inst.getTargetContext(), FLWatchService.class));
+            sc.close();
+        }
+    }
+
+    private void run(String camera, long t0) throws Exception {
 
         // first start: create the owner straight through the app's own API
         waitFor("window.fl && document.querySelector('#setupForm')", 120, "first-run screen");
@@ -137,7 +151,5 @@ public class BackgroundWatchTest {
         Log.i(TAG, "SCREEN OFF detections in 90 s: " + offDet);
         assertTrue("recognition kept running with the screen off (" + offDet + " in 90 s)", offDet >= 5);
 
-        shell("input keyevent KEYCODE_WAKEUP");
-        sc.close();
     }
 }

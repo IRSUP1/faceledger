@@ -48,6 +48,19 @@ export function createBackground({ backend, emit }) {
       resumeTitle: tr('bg_resume_title'), resumeText: tr('bg_resume_text'),
       chWatch: tr('bg_channel_watch'), chAlert: tr('bg_channel_alerts'),
     }).catch(() => { lastKey = ''; });
+    if (on) askNotificationsOnce();
+  }
+
+  // Android 13+: notifications are off until the owner allows them; without them no alerts arrive.
+  // Ask once, the first time background watching starts (the "Keep running" screen can ask again).
+  async function askNotificationsOnce() {
+    try {
+      if (localStorage.getItem('fl.askedNotif')) return;
+      const st = await status();
+      if (!st || st.notifications || (st.sdk || 0) < 33) return;
+      localStorage.setItem('fl.askedNotif', '1');
+      await openSettings('notifications');
+    } catch (e) { /* the screen can still ask */ }
   }
 
   function onVisibility() {
