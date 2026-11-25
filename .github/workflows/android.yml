@@ -34,6 +34,7 @@ jobs:
       FL_SELLER_NAME: ${{ vars.FL_SELLER_NAME }}
       FL_SELLER_PHONE: ${{ vars.FL_SELLER_PHONE }}
       FL_TRIAL_DAYS: ${{ github.event.inputs.trial_days || '30' }}
+      FL_BUILD: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v5
 
@@ -175,17 +176,36 @@ jobs:
     needs: [apk, camera-test]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # tags and history, for "what's new since the last build"
       - uses: actions/download-artifact@v4
         with:
           name: faceledger-debug-apk
-      # Publish the APK as a release, so it is a single tap to download and install on a phone
+      # Publish the APK as a release, named so the builds sort in order:
+      #   FaceLedger-b018-v1.2.0-2026-11-25.apk  (b = build number, zero-padded)
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          cp app-debug.apk FaceLedger.apk
-          gh release create "build-${{ github.run_number }}" FaceLedger.apk \
-            --title "FaceLedger for Android (build ${{ github.run_number }})" \
-            --notes "Open this page on the phone, tap FaceLedger.apk to download, then open it to install. Supports the phone's own camera and Wi-Fi cameras (Imou, Hikvision/Ezviz, Tapo, Reolink, IP Webcam, DroidCam, any RTSP/MJPEG)." \
-            --latest
+          N=${{ github.run_number }}
+          B=$(printf 'b%03d' "$N")
+          V=$(node -p "require('./offline/package.json').version")
+          D=$(TZ=Asia/Dhaka date +%Y-%m-%d)
+          WHEN=$(TZ=Asia/Dhaka date '+%-d %b %Y, %-I:%M %p')
+          NAME="FaceLedger-$B-v$V-$D.apk"
+          cp app-debug.apk "$NAME"
+          NOTE=$(node -e "const n=require('./.github/release-notes.json');process.stdout.write(n['$N']||'')")
+          PREV=$(git tag -l 'build-*' | sed 's/build-//' | sort -n | awk -v n="$N" '$1<n' | tail -1)
+          {
+            if [ -n "$NOTE" ]; then echo "$NOTE"; echo; fi
+            if [ -n "$PREV" ]; then
+              echo "Changes since b$(printf '%03d' "$PREV"):"
+              git log --pretty='- %s' "build-$PREV..${{ github.sha }}" | grep -vE '^- (CI|web e2e|Diagnostics)' || true
+              echo
+            fi
+            echo "Install: open this page on the phone, tap $NAME, then open it. It installs over older versions and keeps your data."
+          } > notes.md
+          gh release create "build-$N" "$NAME" --target "${{ github.sha }}" \
+            --title "FaceLedger $B · v$V · $WHEN" --notes-file notes.md --latest

@@ -1,5 +1,8 @@
 apply plugin: 'com.android.application'
 
+def flBuild = Integer.parseInt(System.getenv("FL_BUILD") ?: "1")
+def flVersion = new groovy.json.JsonSlurper().parse(rootProject.file("../../offline/package.json")).version
+
 android {
     namespace "com.faceledger.app"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +10,10 @@ android {
         applicationId "com.faceledger.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Android's version = the build number (FL_BUILD, set by the build workflow), so a newer
+        // build always installs over an older one; name like "1.2.0 · b018", same as the APK file
+        versionCode flBuild
+        versionName "${flVersion} · b${String.format('%03d', flBuild)}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

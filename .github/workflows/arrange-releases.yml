@@ -1,0 +1,26 @@
+name: Arrange releases
+
+# Renames every Android release (file + title + notes) to the sortable scheme
+#   FaceLedger-b017-v1.2.0-2026-11-25.apk
+# Runs when the notes or this script change, or by hand from the Actions tab. Never deletes anything.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/release-notes.json'
+      - '.github/scripts/arrange-releases.py'
+      - '.github/workflows/arrange-releases.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  arrange:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rename releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/arrange-releases.py

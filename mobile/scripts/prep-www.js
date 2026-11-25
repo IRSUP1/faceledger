@@ -51,7 +51,14 @@ const slot = Array.from(publicKey, (b, i) => (b ^ MASK[i]).toString(16).padStart
 const out = html.replace('window.FL_SELLER = null; /*__FL_SELLER__*/', () => `window.FL_SELLER = ${seller}; /*__FL_SELLER__*/`).replace(SLOT, () => slot);
 if (out === html || out.includes(SLOT)) throw new Error('personalise: markers not found in template');
 
+// show the build number in the app (Settings > About), e.g. "1.2.0 · b018", to match the APK file name
+let page = out;
+if (process.env.FL_BUILD) {
+  const b = 'b' + String(parseInt(process.env.FL_BUILD, 10)).padStart(3, '0');
+  page = out.replace(/window\.FL_VERSION = "([^"]+)";/, (m, v) => `window.FL_VERSION = "${v} · ${b}";`);
+}
+
 fs.rmSync(WWW, { recursive: true, force: true });
 fs.mkdirSync(WWW, { recursive: true });
-fs.writeFileSync(path.join(WWW, 'index.html'), out);
+fs.writeFileSync(path.join(WWW, 'index.html'), page);
 console.log(`www/index.html ready — ${mode}; trial ${trialDays} days; contact "${name} ${phone}".`);
