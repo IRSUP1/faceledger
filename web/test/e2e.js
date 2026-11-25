@@ -167,6 +167,10 @@ async function main() {
   await mp.waitForSelector('.staff-tiles', { timeout: 60000 });
   ok('second device activated and downloaded staff from the server');
   await mp.click('[data-lang=bn]').catch(() => {});
+  // the language switch re-renders the screen; wait for the Bangla version before tapping,
+  // otherwise the redraw can land mid-PIN and wipe the digits
+  await mp.waitForFunction(() => /কে আছেন/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+  await sleep(400);
   await mp.waitForSelector('.staff-tiles');
   await mp.click('.staff-tiles button');
   for (const d of '1357') await mp.click(`.pinpad [data-k="${d}"]`);
