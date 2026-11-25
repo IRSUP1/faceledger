@@ -263,12 +263,26 @@ function promptUnlock(vault) {
 }
 
 // ---------- things the browser does ----------
+// Inside the Android app a web download goes nowhere: hand the file to Android's share sheet
+// (Files, Google Drive, WhatsApp...) and print through Android printing instead.
+function nativeDevice() {
+  const cap = window.Capacitor;
+  return cap && cap.isNativePlatform && cap.isNativePlatform() && cap.Plugins && cap.Plugins.FLDevice ? cap : null;
+}
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || ''); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
+}
 function download(blob, name) {
+  const cap = nativeDevice();
+  if (cap) {
+    return blobToBase64(blob).then((b64) => cap.nativePromise('FLDevice', 'share', { name, base64: b64, mime: blob.type || 'application/octet-stream' }));
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+window.flSaveFile = download;
 function pickFile(accept) {
   return new Promise((resolve) => {
     const inp = document.createElement('input');
@@ -286,14 +300,14 @@ function platformHandlers() {
     'app.canInstall': () => false,
     'app.install': () => false,
     'print.printers': () => [],
-    'print.html': ({ html }) => new Promise((resolve) => {
+    'print.html': ({ html }) => (nativeDevice() ? nativeDevice().nativePromise('FLDevice', 'print', { html: String(html), name: 'FaceLedger' }).then(() => true) : new Promise((resolve) => {
       const f = document.createElement('iframe');
       f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
       f.srcdoc = String(html);
       f.onload = () => setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) {} setTimeout(() => { f.remove(); resolve(true); }, 1500); }, 150);
       document.body.appendChild(f);
-    }),
-    'file.saveText': ({ name, content, ext }) => { download(new Blob([(ext === 'csv' ? '﻿' : '') + String(content)], { type: 'text/plain' }), name || 'export.' + (ext || 'txt')); return name; },
+    })),
+    'file.saveText': ({ name, content, ext }) => { download(new Blob([(ext === 'csv' ? '﻿' : '') + String(content)], { type: ext === 'csv' ? 'text/csv' : 'text/plain' }), name || 'export.' + (ext || 'txt')); return name; },
     'camera.test': async ({ url }) => { backend.sess.require('cameras.manage'); return cams.snapshot(String(url || '')); },
     'camera.status': () => (cams ? cams.status() : {}),
     'camera.scan': async () => { backend.sess.require('cameras.manage'); return cams.scan(); },

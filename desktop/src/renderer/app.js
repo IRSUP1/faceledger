@@ -26,6 +26,15 @@
   const OFFLINE = window.fl.platform === 'offline';
   const WEB = window.fl.platform === 'web' || OFFLINE;
   const ONLINE_WEB = window.fl.platform === 'web'; // only the web app reads CCTV through a paired bridge
+  // Phone layout (the Android app, or any phone browser): bottom tabs in portrait, a side rail in landscape.
+  const PHONE = !!((window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())
+    || (/Android|iPhone|iPod/i.test(navigator.userAgent) && Math.min(screen.width, screen.height) < 600));
+  document.documentElement.classList.toggle('phone', PHONE);
+  const ICON = {
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+    logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>',
+    back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+  };
 
   const S = {
     app: null, customers: [], byId: new Map(), photos: new Map(), products: [], settings: null,
@@ -273,7 +282,7 @@
       <aside class="sidebar" id="sidebar">
         <div class="side-brand">Face<span>Ledger</span><div class="shopname" id="shopName"></div></div>
         <nav class="nav" id="nav"></nav>
-        <div class="side-foot"><button class="pill" id="syncPill"><i></i><span></span></button></div>
+        ${PHONE ? '' : '<div class="side-foot"><button class="pill" id="syncPill"><i></i><span></span></button></div>'}
       </aside>
       <div class="sidebar-scrim" id="scrim"></div>
       <div class="mainarea">
@@ -281,6 +290,7 @@
           <button class="menu-toggle" id="menuToggle" aria-label="Menu">☰</button>
           <div class="crumbs"><span id="crumbPage"></span></div>
           <div class="spacer"></div>
+          ${PHONE ? '<button class="pill" id="syncPill"><i></i><span></span></button>' : ''}
           <div class="userbox" id="userBox"></div>
         </header>
         <div id="banners"></div>
@@ -290,7 +300,7 @@
         <div class="view hidden" id="v-settings"></div>
       </div>
     </div><div id="lockLayer"></div>`;
-    $('#syncPill').onclick = () => { S.settingsTab = 'about'; setTab('settings'); };
+    $('#syncPill').onclick = () => { S.settingsTab = 'about'; S.settingsOpen = true; setTab('settings'); };
     $('#menuToggle').onclick = () => $('#sidebar').classList.toggle('open');
     $('#scrim').onclick = () => $('#sidebar').classList.remove('open');
     buildCounter();
@@ -312,10 +322,15 @@
     if (can('reports.view')) tabs.push(['reports', 'nav_reports']);
     tabs.push(['settings', 'nav_settings']);
     $('#nav').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span class="ni">${NAV_ICONS[k] || ''}</span><span class="nl">${t(l)}</span></button>`).join('');
-    $$('#nav [data-tab]').forEach((b) => (b.onclick = () => { setTab(b.dataset.tab); $('#sidebar').classList.remove('open'); }));
+    $$('#nav [data-tab]').forEach((b) => (b.onclick = () => {
+      if (b.dataset.tab === 'settings') S.settingsOpen = false; // phones: start from the list of settings
+      if (b.dataset.tab === 'customers') S.custOpen = false; // phones: the Customers tab starts at the list
+      setTab(b.dataset.tab); $('#sidebar').classList.remove('open');
+    }));
     const cur = tabs.find((x) => x[0] === S.tab) || tabs[0];
     if ($('#crumbPage')) $('#crumbPage').textContent = t(cur[1]);
-    $('#userBox').innerHTML = `<button class="helpbtn" id="helpBtn" title="${t('help')}">?</button>` + (WEB ? '<button id="installTop" class="hidden">⬇ ' + t('install_app') + '</button>' : '') + `<span>${esc(a.me.name)} · <small>${t('role_' + a.me.role)}</small></span><button id="lockBtn">${t('lock')}</button><button id="logoutBtn">${t('logout')}</button>`;
+    $('#userBox').innerHTML = `<button class="helpbtn" id="helpBtn" title="${t('help')}">?</button>` + (WEB ? '<button id="installTop" class="hidden">⬇ ' + t('install_app') + '</button>' : '') + (PHONE ? `<button class="iconbtn" id="lockBtn" title="${t('lock')}" aria-label="${t('lock')}">${ICON.lock}</button><button class="iconbtn" id="logoutBtn" title="${t('logout')}" aria-label="${t('logout')}">${ICON.logout}</button>`
+        : `<span>${esc(a.me.name)} · <small>${t('role_' + a.me.role)}</small></span><button id="lockBtn">${t('lock')}</button><button id="logoutBtn">${t('logout')}</button>`);
     $('#helpBtn').onclick = openHelp;
     $('#lockBtn').onclick = () => fl.call('auth.lock').then(refreshState);
     $('#logoutBtn').onclick = () => fl.call('auth.logout').then(refreshState);
@@ -335,7 +350,28 @@
     if (tab === 'reports') renderReports();
     if (tab === 'settings') renderSettings();
     if (tab === 'customers') { renderCustomerList(); renderDetail(); }
+    if (PHONE) { const v = $('#v-' + tab); if (v) v.scrollTop = 0; backGuard(); }
   }
+
+  // ---------- Android back button / browser back: close what is open instead of leaving the app ----------
+  function phoneHasOpen() {
+    return !!(($('#dlg') && $('#dlg').open) || S.tab !== 'counter');
+  }
+  function backGuard() {
+    if (!PHONE || !phoneHasOpen()) return;
+    try { if (!(history.state && history.state.flGuard)) history.pushState({ flGuard: 1 }, ''); } catch (e) { /* file:// in some browsers */ }
+  }
+  window.addEventListener('popstate', () => {
+    if (!PHONE || !S.app || !$('#nav')) return;
+    if ($('#lockLayer') && $('#lockLayer').innerHTML.trim()) return;
+    const menuOpen = $('.menu.open');
+    if ($('#dlg') && $('#dlg').open) closeDialog();
+    else if (menuOpen) menuOpen.classList.remove('open');
+    else if (S.tab === 'customers' && S.custOpen) { S.custOpen = false; renderDetail(); renderCustomerList(); }
+    else if (S.tab === 'settings' && S.settingsOpen && matchMedia('(orientation: portrait)').matches) { S.settingsOpen = false; renderSettings(); }
+    else if (S.tab !== 'counter') setTab('counter');
+    backGuard();
+  });
 
   function renderSyncPill() {
     const s = S.app.sync || { state: 'idle' };
@@ -344,7 +380,10 @@
     if (OFFLINE) {
       const L = S.app.licence || {};
       el.className = 'pill ' + (L.state === 'active' && L.daysLeft > 5 ? 'ok' : L.state === 'active' || L.state === 'grace' ? 'syncing' : 'error');
-      el.querySelector('span').textContent = L.state === 'readonly' || L.state === 'grace' ? t('key_pill_expired') : (L.trial ? t('key_pill_trial', { n: L.daysLeft }) : t('key_pill', { n: L.daysLeft }));
+      const full = L.state === 'readonly' || L.state === 'grace' ? t('key_pill_expired') : (L.trial ? t('key_pill_trial', { n: L.daysLeft }) : t('key_pill', { n: L.daysLeft }));
+      // phones: a short label so the page title keeps its room; the full text stays as the tooltip
+      el.querySelector('span').textContent = PHONE && !(L.state === 'readonly' || L.state === 'grace') ? t(L.trial ? 'key_pill_trial_short' : 'key_pill_short', { n: L.daysLeft }) : full;
+      el.title = full;
       return;
     }
     el.className = 'pill ' + s.state;
@@ -581,7 +620,7 @@
       <div class="counter-left">
         <div class="cams-wrap">
           <div class="cam-grid" id="camGrid" data-n="1"></div>
-          <div class="cams-empty" id="camsEmpty"><b>${t('cam_off')}</b><span>${t('cam_off_hint')}</span>${can('cameras.manage') ? `<button id="goCams">${t('set_cameras')}</button>` : ''}</div>
+          <div class="cams-empty" id="camsEmpty"><b>${t('cam_off')}</b><span>${t(PHONE ? 'cam_off_hint_phone' : 'cam_off_hint')}</span>${can('cameras.manage') ? `<div class="row-btns">${PHONE ? `<button class="primary" id="usePhoneCam">${t('cam_use_phone')}</button>` : ''}<button id="goCams">${t(PHONE ? 'cam_add_wifi_short' : 'set_cameras')}</button></div>` : ''}</div>
           <div class="vision-msg hidden" id="visionMsg"></div>
           <div class="unknown-bar hidden" id="unkBar"><img id="unkImg" alt=""><div class="t">${t('new_face')}</div>
             <button class="primary" id="unkReg">${t('register')}</button><button class="ghost" id="unkDis">${t('dismiss')}</button></div>
@@ -593,7 +632,13 @@
       </div>
       <aside class="panel detail" id="detail-counter"></aside>
     </div>`;
-    const gc = $('#goCams'); if (gc) gc.onclick = () => { S.settingsTab = 'cameras'; setTab('settings'); };
+    const gc = $('#goCams'); if (gc) gc.onclick = () => { S.settingsTab = 'cameras'; S.settingsOpen = true; setTab('settings'); };
+    const pc = $('#usePhoneCam');
+    if (pc) pc.onclick = async () => {
+      const cams = (S.app.local.cameras || []).slice();
+      cams.push({ id: crypto.randomUUID(), name: t('cam_phone_name'), kind: 'webcam', deviceId: '', facing: 'environment', enabled: true });
+      await saveLocal({ cameras: cams }); applyCameras(); renderDetail();
+    };
     $('#unkReg').onclick = () => { const u = S.unknown; hideUnknown(); registerDialog(u); };
     $('#unkDis').onclick = hideUnknown;
     wireHideAmtBtn();
@@ -618,15 +663,20 @@
   async function showCustomer(id, live, flash) {
     if (S.current !== id) S.revealDetail = false;
     S.current = id; S.live = !!live; S.flash = !!flash;
+    if (S.tab === 'customers' && !live) S.custOpen = true;
     if (live) S.liveSince = Date.now(); else S.manualAt = Date.now();
     await reloadDetail();
     S.flash = false;
     renderCustomerList();
-    if (!live && window.innerWidth <= 820) { const d = $(S.tab === 'customers' ? '#detail-customers' : '#detail-counter'); if (d) d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    if (PHONE) { const v = $('#v-' + S.tab); if (v && !live) v.scrollTop = 0; backGuard(); }
+    else if (!live && window.innerWidth <= 820) { const d = $(S.tab === 'customers' ? '#detail-customers' : '#detail-counter'); if (d) d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   }
 
   function renderDetail() {
     for (const el of [$('#detail-counter'), $('#detail-customers')]) if (el) el.innerHTML = detailHtml();
+    const cur = !!(S.current && S.detail);
+    const g1 = $('#v-counter .counter-grid'); if (g1) g1.classList.toggle('has-cur', cur);
+    const g2 = $('#v-customers .split'); if (g2) g2.classList.toggle('has-cur', cur && (!PHONE || !!S.custOpen));
   }
   function counterIdleHtml() {
     const hasShop = !!(S.settings && S.settings.shop && S.settings.shop.name);
@@ -637,7 +687,7 @@
         <div class="b"><b>${title}</b><small>${sub}</small></div>${done ? `<span class="chip clear">${t('gs_done_lbl')}</span>` : goto ? `<button data-goto="${goto}">${t('gs_open')}</button>` : ''}</div>`;
       return `<div class="gs"><div style="text-align:center"><span class="ico">👋</span><h2>${t('gs_title')}</h2><p class="sub">${t('gs_sub')}</p></div>
         ${step(hasShop, 1, t('gs_shop'), t('gs_shop_s'), can('settings.manage') ? 'shop' : '')}
-        ${step(hasCam, 2, t('gs_camera'), t('gs_camera_s'), can('cameras.manage') ? 'cameras' : '')}
+        ${step(hasCam, 2, t('gs_camera'), t(PHONE ? 'gs_camera_s_phone' : 'gs_camera_s'), can('cameras.manage') ? 'cameras' : '')}
         ${step(hasCust, 3, t('gs_first'), t('gs_first_s'), '')}
         <div class="gs-hide"><button data-gs-dismiss>${t('gs_hide')}</button></div></div>`;
     }
@@ -679,7 +729,7 @@
       const acts = (e.type === 'sale' || e.type === 'payment' ? `<button class="x" data-act="print" data-id="${esc(e.id)}" title="${t('print')}">🖨</button>` : '')
         + (canEdit ? `<button class="x" data-act="editsale" data-id="${esc(e.id)}" title="${t('edit_sale')}">✎</button>` : '')
         + (!e.voided && can('entry.void') ? `<button class="x" data-act="void" data-id="${esc(e.id)}" title="${t('cancel_entry')}">✕</button>` : '');
-      return `<tr class="${e.voided ? 'void' : ''}"><td style="white-space:nowrap">${fmtDate(e.created_at)}</td><td>${det}</td><td class="num">${bill}</td><td class="num">${paid}</td>
+      return `<tr class="${e.voided ? 'void' : ''}"><td style="white-space:nowrap">${fmtDate(e.created_at)}</td><td>${det}</td><td class="num" data-label="${t('col_bill')}">${bill}</td><td class="num" data-label="${t('col_paid')}">${paid}</td>
         <td class="num ${chg > 0 ? 'plus' : chg < 0 ? 'minus' : ''}">${chg > 0 ? '+' : chg < 0 ? '−' : ''}${fmt(Math.abs(chg), false)}</td><td class="acts" style="white-space:nowrap">${acts}</td></tr>`;
     }).join('');
     const ro = S.app.licence.state === 'readonly';
@@ -690,7 +740,9 @@
       can('face.remove') && d.customer.faces ? `<button data-act="rmface">${t('remove_face')}</button>` : '',
       can('customer.delete') ? `<button data-act="delete" style="color:var(--due)">${t('delete_customer')}</button>` : '',
     ].join('');
+    const back = PHONE && S.tab === 'customers';
     return `<div class="cust">
+      ${back ? `<button class="backbtn" data-act="back">${ICON.back}<span>${t('nav_customers')}</span></button>` : ''}
       <div class="cust-head">${avatar(c)}
         <div style="flex:1;min-width:0">
           ${S.live ? `<span class="badge-live">${t('recognised')}</span>` : ''}
@@ -701,7 +753,7 @@
           ${!d.customer.faces ? `<div class="noface">${t('no_face')}</div>` : ''}
           ${d.customer.faces && d.customer.consent_at ? `<div class="muted"><small>${t('consent_on', { date: fmtDate(d.customer.consent_at, { day: 'numeric', month: 'short', year: 'numeric' }) })}</small></div>` : ''}
         </div>
-        <button class="ghost" data-act="close" title="${t('close')}">✕</button>
+        ${back ? '' : `<button class="ghost closebtn" data-act="close" title="${t('close')}" aria-label="${t('close')}">✕</button>`}
       </div>
       ${highDueThreshold() > 0 && due >= highDueThreshold() ? `<div class="high-due-alert">${t('high_due_alert')}</div>` : ''}
       <div class="due-box ${due > 0 ? 'owes' : 'clear'} ${S.flash ? 'flash' : ''}" ${amountsHidden() ? `data-act="revealDue" title="${t('tap_to_show')}" style="cursor:pointer"` : ''}><span>${due > 0 ? t('amount_due') : due < 0 ? t('advance') : t('no_dues')}</span><strong>${fmtDue(Math.abs(due), S.revealDetail)}</strong></div>
@@ -714,7 +766,7 @@
         <div class="menu"><button data-act="menu">${t('more')} ▾</button><div class="menu-list">${more}</div></div>
       </div>
       <div class="sec"><h4>${t('usually_buys')}</h4>${d.topItems.length ? `<div class="chips">${d.topItems.map((i) => `<button data-act="again" data-name="${esc(i.name)}" data-price="${i.price}">${esc(i.name)} · ${esc(fmtNum(i.qty))}</button>`).join('')}</div>` : `<small class="muted">${t('no_purchases')}</small>`}</div>
-      <div class="sec"><h4>${t('history')}</h4>${rows ? `<table><thead><tr><th>${t('col_date')}</th><th>${t('col_details')}</th><th class="num">${t('col_bill')}</th><th class="num">${t('col_paid')}</th><th class="num">${t('col_change')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<small class="muted">${t('no_tx')}</small>`}</div>
+      <div class="sec"><h4>${t('history')}</h4>${rows ? `<table class="hist"><thead><tr><th>${t('col_date')}</th><th>${t('col_details')}</th><th class="num">${t('col_bill')}</th><th class="num">${t('col_paid')}</th><th class="num">${t('col_change')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<small class="muted">${t('no_tx')}</small>`}</div>
       ${d.sms.length ? `<div class="sec"><h4>${t('sms_history')}</h4><div class="sms-list">${d.sms.map((s) => `<div>${fmtDate(s.created_at)} — <b>${t('sms_status_' + s.status)}</b>${s.error ? ' · ' + esc(s.error) : ''}</div>`).join('')}</div></div>` : ''}
     </div>`;
   }
@@ -722,7 +774,7 @@
   // one listener for all customer actions
   document.addEventListener('click', (e) => {
     const goto = e.target.closest('[data-goto]');
-    if (goto) { S.settingsTab = goto.dataset.goto; setTab('settings'); return; }
+    if (goto) { S.settingsTab = goto.dataset.goto; S.settingsOpen = true; setTab('settings'); return; }
     if (e.target.closest('[data-gs-dismiss]')) { S.hideGettingStarted = true; renderDetail(); return; }
     const open = e.target.closest('[data-open]');
     if (open) { if (S.tab === 'reports') setTab('customers'); showCustomer(open.dataset.open, false, false); return; }
@@ -734,6 +786,7 @@
     switch (b.dataset.act) {
       case 'menu': b.parentElement.classList.toggle('open'); break;
       case 'revealDue': S.revealDetail = true; renderDetail(); setTimeout(() => { S.revealDetail = false; if (S.current) renderDetail(); }, 6000); break;
+      case 'back': S.custOpen = false; renderDetail(); renderCustomerList(); if (PHONE) { const v = $('#v-customers'); if (v) v.scrollTop = 0; } break;
       case 'close': S.current = null; S.detail = null; S.live = false; renderDetail(); renderCustomerList(); break;
       case 'sale': saleDialog(c); break;
       case 'again': saleDialog(c, [{ name: b.dataset.name, price: +b.dataset.price }]); break;
@@ -845,6 +898,7 @@
       } finally { if (btn) btn.disabled = false; }
     });
     dlg.showModal();
+    if (PHONE) backGuard();
     $$('[data-close]', f).forEach((b) => (b.onclick = () => closeDialog()));
     if (onOpen) onOpen(f);
     const first = f.querySelector('[autofocus]') || f.querySelector('input:not([type=hidden]):not([type=checkbox]):not([readonly]),select,textarea');
@@ -934,7 +988,7 @@
   }
 
   const waNumber = (phone) => { let d = String(phone || '').replace(/\D/g, ''); if (!d) return ''; if (d.startsWith('0')) d = '88' + d; else if (d.length === 10 && d.startsWith('1')) d = '880' + d; else if (!d.startsWith('88')) d = '88' + d; return d; };
-  function downloadBlob(blob, name) { const u = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
+  function downloadBlob(blob, name) { if (window.flSaveFile) return window.flSaveFile(blob, name); const u = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
 
   // Draw a shareable statement card to a PNG blob (works offline, no html2canvas).
   function statementImage(st, shop) {
@@ -1469,9 +1523,16 @@
   async function renderSettings() {
     const tabs = settingsTabs();
     if (!tabs.find((x) => x[0] === S.settingsTab)) S.settingsTab = 'about';
-    $('#v-settings').innerHTML = `<div class="settings"><nav class="panel snav">${tabs.map(([k, l]) => `<button data-st="${k}" class="${k === S.settingsTab ? 'on' : ''}">${t(l)}</button>`).join('')}</nav><section class="panel sbody" id="sbody"></section></div>`;
-    $$('[data-st]').forEach((b) => (b.onclick = () => { S.settingsTab = b.dataset.st; renderSettings(); }));
+    $('#v-settings').innerHTML = `<div class="settings ${S.settingsOpen ? 'open' : ''}"><nav class="panel snav">${tabs.map(([k, l]) => `<button data-st="${k}" class="${k === S.settingsTab ? 'on' : ''}">${t(l)}</button>`).join('')}</nav><section class="panel sbody" id="sbody"></section></div>`;
+    $$('[data-st]').forEach((b) => (b.onclick = () => { S.settingsTab = b.dataset.st; S.settingsOpen = true; renderSettings(); backGuard(); }));
     const body = $('#sbody');
+    if (PHONE) {
+      const bar = document.createElement('button');
+      bar.className = 'backbtn sback';
+      bar.innerHTML = `${ICON.back}<span>${t('nav_settings')}</span>`;
+      bar.onclick = () => { S.settingsOpen = false; renderSettings(); };
+      body.before(bar);
+    }
     const fn = { about: setAbout, shop: setShop, products: setProducts, suppliers: setSuppliers, cameras: setCameras, recognition: setRecognition, privacy: setPrivacy, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
     try { await fn(body); } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   }

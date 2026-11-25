@@ -164,6 +164,8 @@
     cam_guess_rtsp: 'IP camera (RTSP)', cam_guess_ipwebcam: 'Phone with IP Webcam', cam_guess_http: 'Device with a web page', cam_ports: 'ports', cam_use: 'Use this',
     cam_none_found: 'No cameras found. Check the camera is on the same Wi-Fi, or type its IP from your router or the camera app.',
     cam_err_auth: 'wrong username or password', cam_err_path: 'the camera answered but gave no video at this address — check the brand', cam_err_unreachable: 'nothing answers at this IP address — check the IP and that the camera is on the same Wi-Fi', cam_err_decoder: 'this phone cannot decode the camera video — choose the sub-stream or H.264 in the camera app', cam_need_url: 'type the camera IP address first',
+    cam_off_hint_phone: 'Use this phone’s camera, or connect a Wi-Fi camera (Imou, Hikvision, Tapo…).', cam_use_phone: 'Use this phone’s camera', cam_add_wifi_short: 'Wi-Fi camera', gs_camera_s_phone: 'This phone’s camera or a Wi-Fi camera',
+    key_pill_trial_short: 'Trial · {n}d', key_pill_short: '{n}d left',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -323,6 +325,8 @@
     cam_guess_rtsp: 'আইপি ক্যামেরা (RTSP)', cam_guess_ipwebcam: 'IP Webcam চালানো ফোন', cam_guess_http: 'ওয়েব পেজ থাকা ডিভাইস', cam_ports: 'পোর্ট', cam_use: 'এটি নিন',
     cam_none_found: 'কোনো ক্যামেরা পাওয়া যায়নি। ক্যামেরা একই ওয়াই-ফাইতে আছে কিনা দেখুন, অথবা রাউটার বা ক্যামেরার অ্যাপ থেকে IP লিখুন।',
     cam_err_auth: 'ইউজারনেম বা পাসওয়ার্ড ভুল', cam_err_path: 'ক্যামেরা সাড়া দিয়েছে কিন্তু এই ঠিকানায় ভিডিও নেই — ব্র্যান্ড ঠিক আছে কিনা দেখুন', cam_err_unreachable: 'এই IP ঠিকানায় কেউ সাড়া দিচ্ছে না — IP এবং ক্যামেরা একই ওয়াই-ফাইতে আছে কিনা দেখুন', cam_err_decoder: 'এই ফোন ক্যামেরার ভিডিও চালাতে পারছে না — সাব-স্ট্রিম বা ক্যামেরার অ্যাপে H.264 বেছে নিন', cam_need_url: 'আগে ক্যামেরার IP ঠিকানা লিখুন',
+    cam_off_hint_phone: 'এই ফোনের ক্যামেরা ব্যবহার করুন, অথবা একটি ওয়াই-ফাই ক্যামেরা যুক্ত করুন (Imou, Hikvision, Tapo…)।', cam_use_phone: 'এই ফোনের ক্যামেরা ব্যবহার করুন', cam_add_wifi_short: 'ওয়াই-ফাই ক্যামেরা', gs_camera_s_phone: 'এই ফোনের ক্যামেরা বা একটি ওয়াই-ফাই ক্যামেরা',
+    key_pill_trial_short: 'ট্রায়াল · {n} দিন', key_pill_short: '{n} দিন বাকি',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 
