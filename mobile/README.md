@@ -33,7 +33,7 @@ machine. The easy path is CI.
    optionally the repository **variables** `FL_SELLER_NAME` / `FL_SELLER_PHONE`
    (shown to shops as who to contact for a new key).
    - To get your public key: open your `FaceLedger-KeyGenerator.htm`, your vault
-     already holds it; export/copy the public key (base64).
+     go to **Backup** and click **Copy public key**.
    - With no secret set, CI still builds, but in **demo/trial-only** mode — the
      app runs on the free trial and will not accept real keys.
 3. Run the **Build Android APK** workflow (Actions tab → Run workflow), or just

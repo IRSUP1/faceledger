@@ -226,11 +226,15 @@
       <p><b>Important:</b> if this browser's data is cleared or this PC breaks, you can no longer make keys for the shops that already have your FaceLedger.htm — unless you have this backup. The backup is locked with your password. Keep a copy on a USB stick and in your email or Google Drive.</p>
       <div class="row"><button class="primary" id="exp">Download backup</button><button id="imp">Restore from backup…</button></div>
       <p class="muted"><small>Public key fingerprint: <code>${esc(v.pk.slice(0, 12))}…</code> · created ${new Date(v.created || Date.now()).toLocaleDateString('en-GB')}</small></p></div>
+      <div class="card"><h2>Public key (for the Android app)</h2>
+      <p class="muted">Paste this into GitHub as the secret <b>FL_SELLER_PUBKEY</b> so the Android app accepts the keys you make here. It is safe to share — it can only check keys, not make them.</p>
+      <div class="row"><input id="pkFull" readonly value="${esc(v.pk)}" style="flex:1;font-family:monospace"><button id="pkCopy">Copy public key</button></div></div>
       <div class="card"><h2>Change password</h2><form class="form" id="pw"><div class="g2"><label>New password<input name="p1" type="password" minlength="8" required autocomplete="new-password"></label><label>Repeat<input name="p2" type="password" required autocomplete="new-password"></label></div><div class="err" id="pe"></div><div class="row"><button>Change password</button></div></form></div>`;
     const lb = load(META, {}).lastBackup;
     $('#exp').insertAdjacentHTML('afterend', `<span class="muted"> Last backup: ${lb ? new Date(lb).toLocaleString('en-GB') : 'never'}</span>`);
     $('#exp').onclick = () => { downloadBackup(); render(); };
     $('#imp').onclick = importBackup;
+    $('#pkCopy').onclick = () => { const i = $('#pkFull'); i.select(); (navigator.clipboard ? navigator.clipboard.writeText(i.value) : Promise.resolve(document.execCommand('copy'))).then(() => { $('#pkCopy').textContent = 'Copied ✓'; }); };
     $('#pw').onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
