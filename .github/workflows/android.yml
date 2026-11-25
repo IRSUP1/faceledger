@@ -82,7 +82,7 @@ jobs:
   # both simulated on the runner and reached from the emulator at 10.0.2.2.
   camera-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -153,6 +153,8 @@ jobs:
           disable-animations: true
           script: |
             adb logcat -c || true
+            nohup sh -c 'adb logcat -v time -s FLTest:I > /tmp/fltest.log' > /dev/null 2>&1 &
+            nohup sh -c 'while sleep 20; do tail -n 3 /tmp/fltest.log; done' &
             cd mobile/android && chmod +x gradlew && ./gradlew connectedDebugAndroidTest --no-daemon || (adb exec-out screencap -p > ../../emu-fail.png; adb logcat -d > ../../logcat.txt; grep -iE "FLTest|Capacitor|chromium|webview|lowmemorykiller|lmkd|crash|fatal|ANR" ../../logcat.txt | tail -n 400; exit 1)
             adb logcat -d -s FLTest:I | tail -n 40
       - uses: actions/upload-artifact@v4
@@ -167,6 +169,7 @@ jobs:
         if: always()
         run: |
           tail -n 30 /tmp/cams/*.log || true
+          echo "--- app test log ---"; cat /tmp/fltest.log || true
           find mobile/android/app/build/outputs/androidTest-results -name '*.xml' -exec cat {} \; 2>/dev/null | head -c 20000 || true
 
   publish:

@@ -50,8 +50,13 @@ public class BackgroundWatchTest {
     private boolean jsTrue(String expr) throws Exception { return "true".equals(js("!!(" + expr + ")")); }
 
     private void waitFor(String expr, long seconds, String what) throws Exception {
-        long end = SystemClock.elapsedRealtime() + seconds * 1000;
+        long end = SystemClock.elapsedRealtime() + seconds * 1000, nextLog = 0;
         while (SystemClock.elapsedRealtime() < end) {
+            if (SystemClock.elapsedRealtime() > nextLog) {
+                nextLog = SystemClock.elapsedRealtime() + 15000;
+                try { Log.i(TAG, "waiting for " + what + " · " + js("JSON.stringify({hidden:document.hidden,stats:window.__fl&&window.__fl.vision&&window.__fl.vision.stats,backend:window.__fl&&window.__fl.vision&&window.__fl.vision.backend})")); }
+                catch (Throwable busy) { Log.i(TAG, "waiting for " + what + " · page busy"); }
+            }
             try { if (jsTrue(expr)) return; } catch (Throwable busy) { Log.i(TAG, "page busy: " + busy.getMessage()); }
             SystemClock.sleep(1000);
         }
