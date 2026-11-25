@@ -60,9 +60,11 @@ async function main() {
   await page.waitForSelector('.staff-tiles');
   for (const d of '2580') await page.click(`.pinpad [data-k="${d}"]`);
   await page.click('.pinpad [data-k=ok]');
-  await page.waitForSelector('[data-auto-setup]', { timeout: 20000 });
-  ok('app suggests turning on automatic backup');
-  await page.click('[data-auto-setup]');
+  await page.waitForSelector('#setupOpen', { timeout: 20000 });
+  ok('app suggests turning on automatic backup ("Finish setup" line)');
+  await page.click('#setupOpen');
+  await page.waitForSelector('#dlg [data-task=backup]');
+  await page.click('#dlg [data-task=backup]');
   if (!(await waitWindow('Select where this site'))) throw new Error('folder dialog did not open');
   await sleep(800); grab('a1-folder-dialog');
   click(400, 84); await sleep(700);           // first row: Documents

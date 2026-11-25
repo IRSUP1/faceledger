@@ -405,6 +405,47 @@
     el.querySelector('span').textContent = txt;
     el.title = s.error || '';
   }
+  // ---------- one-time setup checklist ----------
+  function setupTasks() {
+    const out = [];
+    if (OFFLINE && S.backup && can('backup.manage') && S.backup.auto && S.backup.auto.supported && S.backup.customers > 0) {
+      out.push({ id: 'backup', done: !!S.backup.auto.folder, title: t('fin_backup'), sub: t(NATIVE ? 'auto_setup_banner_phone' : 'auto_setup_banner'), btn: t('fin_choose_folder') });
+    }
+    if (NATIVE && S.bgStatus && keepWatching() && can('cameras.manage')) {
+      out.push({ id: 'background', done: !!(S.bgStatus.battery && S.bgStatus.notifications), title: t('fin_background'), sub: t('bg_banner'), btn: t('bg_setup') });
+    }
+    return out;
+  }
+  function setupSheet() {
+    const draw = () => {
+      const tasks = setupTasks(), left = tasks.filter((x) => !x.done).length;
+      return `<h2>${t('fin_title')}</h2><p class="muted" style="margin-top:-4px">${left ? t(left === 1 ? 'fin_left_1' : 'fin_left', { n: left }) : t('fin_all_done')}</p>
+        <div class="setup-list">${tasks.map((x) => `<div class="bg-row ${x.done ? 'ok' : ''}"><span class="bg-ic">${x.done ? '✓' : '!'}</span><div class="b"><b>${x.title}</b><small>${x.sub}</small></div>
+          ${x.done ? `<span class="chip clear">${t('bg_ok')}</span>` : `<button type="button" class="primary" data-task="${x.id}">${x.btn}</button>`}</div>`).join('')}</div>
+        <div class="dlg-foot">${left ? `<button type="button" id="setupLater">${t('fin_later')}</button>` : ''}<button type="button" data-close>${t('close')}</button></div>`;
+    };
+    openDialog({
+      html: draw(),
+      onOpen() {
+        const wire = () => {
+          const l = $('#setupLater');
+          if (l) l.onclick = () => { try { localStorage.setItem('fl.setupSnooze', String(Date.now() + 3 * DAY)); } catch (e) { /* storage off */ } closeDialog(); renderBanners(); };
+          $$('#dlg [data-close]').forEach((b) => (b.onclick = () => closeDialog()));
+          $$('#dlg [data-task]').forEach((b) => (b.onclick = async () => {
+            if (b.dataset.task === 'background') { closeDialog(); S.settingsTab = 'background'; S.settingsOpen = true; setTab('settings'); return; }
+            try {
+              await fl.call('backup.auto.choose'); await refreshBackup();
+              if (S.backup.auto.folder) toast(t('auto_done', { folder: S.backup.auto.folder }));
+            } catch (e) { if (e && e.name !== 'AbortError' && !/abort/i.test(e.message || '')) toast(e.message, 'bad'); }
+            if (!setupTasks().some((x) => !x.done)) { closeDialog(); renderBanners(); return; } // all done
+            const f = $('#dlg form') || $('#dlg'); if (f && $('#dlg').open) { f.innerHTML = draw(); wire(); }
+          }));
+        };
+        wire();
+      },
+    });
+  }
+
   function renderBanners() {
     const el = $('#banners');
     if (!el) return;
@@ -420,19 +461,23 @@
     else if (L.state === 'grace') out.push(['warn', L.reason === 'offline_soon' ? t('lic_offline_soon') : t('lic_grace', { n: L.daysLeft })]);
     const skew = S.app.sync && S.app.sync.clockSkew;
     if (skew && Math.abs(skew) > 5 * 60000) out.push(['warn', t('clock_wrong', { n: Math.round(Math.abs(skew) / 60000) })]);
-    if (NATIVE && S.bgStatus && keepWatching() && can('cameras.manage') && (!S.bgStatus.battery || !S.bgStatus.notifications)) {
-      out.push(['info', `${t('bg_banner')} <button data-goto="background">${t('bg_setup')}</button>`]);
-    }
     if (OFFLINE && S.backup && can('backup.manage')) {
       const A = S.backup.auto || {};
       const lastAny = Math.max(S.backup.lastExport || 0, A.last || 0);
       if (A.folder && A.permission !== 'granted') out.push(['warn', `${t(NATIVE ? 'auto_paused_phone' : 'auto_paused')} <button data-auto-resume>${t('auto_resume')}</button>`]);
       else if (A.folder && A.error && Date.now() - (A.last || 0) > 2 * DAY) out.push(['bad', `${t('auto_failed', { err: esc(A.error) })} <button data-auto-setup>${t('auto_change')}</button>`]);
-      else if (!A.folder && S.backup.customers > 0 && A.supported) out.push(['warn', `${t(NATIVE ? 'auto_setup_banner_phone' : 'auto_setup_banner')} <button data-auto-setup>${t('auto_setup')}</button>`]);
-      else if (S.backup.customers > 0 && Date.now() - lastAny > 7 * DAY) out.push(['warn', `${t('backup_reminder', { when: lastAny ? ago(lastAny) : t('never') })} <button data-backup-now>${t('backup_now')}</button>`]);
+      // not set up yet: that is a setup task (the "Finish setup" line), not a banner
+      else if (A.folder && S.backup.customers > 0 && Date.now() - lastAny > 7 * DAY) out.push(['warn', `${t('backup_reminder', { when: lastAny ? ago(lastAny) : t('never') })} <button data-backup-now>${t('backup_now')}</button>`]);
     }
     if (S.update) out.push(['info', `${t('update_ready', { v: S.update.version })} <button id="updBtn">${t('restart_update')}</button>`]);
-    el.innerHTML = out.map(([k, h]) => `<div class="banner ${k}">${h}</div>`).join('');
+    // one-time setup tasks: one small line, not a banner each (real problems above stay banners)
+    const tasks = setupTasks(), left = tasks.filter((x) => !x.done).length;
+    const nb = $('#nav [data-tab=settings]'); if (nb) nb.classList.toggle('dot', left > 0);
+    let snoozed = 0; try { snoozed = +localStorage.getItem('fl.setupSnooze') || 0; } catch (e) { /* storage off */ }
+    const strip = left && Date.now() > snoozed
+      ? `<button type="button" class="setup-strip" id="setupOpen"><span class="ring">${left}</span><span class="tx">${t(left === 1 ? 'fin_left_1' : 'fin_left', { n: left })}</span><span class="chev">›</span></button>` : '';
+    el.innerHTML = out.map(([k, h]) => `<div class="banner ${k}">${h}</div>`).join('') + strip;
+    const so = $('#setupOpen'); if (so) so.onclick = setupSheet;
     const ub = $('#updBtn'); if (ub) ub.onclick = () => fl.call('app.installUpdate');
     $$('[data-renew]', el).forEach((b) => (b.onclick = keyDialog));
     $$('[data-backup-now]', el).forEach((b) => (b.onclick = async () => { await call('backup.export'); S.backup = await fl.call('backup.status'); renderBanners(); }));

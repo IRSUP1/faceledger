@@ -185,6 +185,8 @@
     auto_backup_hint_phone: 'Choose a folder once — on an SD card, or in Google Drive so the backup also leaves the phone. FaceLedger then saves a backup there by itself every day and keeps the last 30.',
     auto_setup_banner_phone: 'Turn on automatic backup so your data is safe even if this phone is lost or broken.',
     auto_paused_phone: 'Automatic backup is paused: the backup folder can no longer be used. Choose it again.',
+    fin_left: '{n} more steps to finish setting up', fin_left_1: '1 more step to finish setting up', fin_title: 'Finish setting up', fin_all_done: 'All done — FaceLedger is fully set up.', fin_later: 'Remind me later',
+    fin_backup: 'Automatic backup', fin_background: 'Keep watching when the screen is off', fin_choose_folder: 'Choose folder',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -365,6 +367,8 @@
     auto_backup_hint_phone: 'একবার একটি ফোল্ডার বেছে নিন — SD কার্ডে, অথবা Google Drive-এ যাতে ব্যাকআপ ফোনের বাইরেও থাকে। এরপর FaceLedger প্রতিদিন নিজে থেকে সেখানে ব্যাকআপ রাখবে এবং শেষ ৩০টি রাখবে।',
     auto_setup_banner_phone: 'ফোন হারালে বা নষ্ট হলেও যেন তথ্য নিরাপদ থাকে, স্বয়ংক্রিয় ব্যাকআপ চালু করুন।',
     auto_paused_phone: 'স্বয়ংক্রিয় ব্যাকআপ বন্ধ আছে: ব্যাকআপ ফোল্ডারটি আর ব্যবহার করা যাচ্ছে না। আবার বেছে নিন।',
+    fin_left: 'সেট আপ শেষ করতে আরও {n}টি ধাপ', fin_left_1: 'সেট আপ শেষ করতে আরও ১টি ধাপ', fin_title: 'সেট আপ শেষ করুন', fin_all_done: 'সব শেষ — FaceLedger পুরোপুরি সেট আপ হয়েছে।', fin_later: 'পরে মনে করিয়ে দিন',
+    fin_backup: 'স্বয়ংক্রিয় ব্যাকআপ', fin_background: 'স্ক্রিন বন্ধ থাকলেও দেখতে থাকা', fin_choose_folder: 'ফোল্ডার বেছে নিন',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

@@ -137,14 +137,30 @@ const FAKE_CAPACITOR = () => {
 
     // automatic backup on the phone: Android's folder picker, then a real backup written there
     await show();
-    await page.waitForSelector('[data-auto-setup]', { timeout: 15000 });
-    await page.click('[data-auto-setup]');
+    // one slim "Finish setup" line (not banners), a dot on Settings, a checklist sheet
+    await page.waitForSelector('#setupOpen', { timeout: 15000 });
+    if (await page.locator('.banner').count()) throw new Error('setup tasks should not be banners: ' + await page.locator('.banner').first().innerText());
+    if (!(await page.locator('#nav [data-tab=settings].dot').count())) throw new Error('no dot on Settings while setup is unfinished');
+    await page.screenshot({ path: path.join(OUT, 'bg-setup-strip.png') });
+    await page.click('#setupOpen');
+    await page.waitForSelector('#dlg [data-task=backup]');
+    await page.screenshot({ path: path.join(OUT, 'bg-setup-sheet.png') });
+    await page.click('#dlg [data-task=backup]');
     await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'backupWrite'), null, { timeout: 15000, polling: 250 });
     const bw = (await calls('backupWrite'))[0];
     const head = Buffer.from(bw.o.base64.slice(0, 24), 'base64').toString('latin1');
     if (!/^FaceLedger-auto-\d{4}-\d{2}-\d{2}\.db$/.test(bw.o.name) || !head.startsWith('SQLite format 3')) throw new Error('bad backup: ' + bw.o.name + ' ' + head);
     await page.waitForSelector('text=Backup saved to', { timeout: 10000 });
-    if (await page.isVisible('[data-auto-setup]')) throw new Error('backup banner still asks to set up');
+    await page.waitForSelector('#dlg .bg-row.ok', { timeout: 10000 });   // one step left: the sheet shows the done one
+    await page.screenshot({ path: path.join(OUT, 'bg-setup-sheet-done.png') });
+    await page.click('#dlg [data-close]');
+    // "Remind me later" hides the line for 3 days; the Settings dot stays
+    if (await page.locator('#setupOpen').count()) {
+      await page.click('#setupOpen'); await page.click('#setupLater');
+      await page.waitForFunction(() => !document.querySelector('#setupOpen'), null, { timeout: 5000, polling: 250 });
+      if (!(await page.locator('#nav [data-tab=settings].dot').count())) throw new Error('Settings dot gone after Remind me later');
+    }
+    ok('setup: one slim line + checklist sheet, Remind me later hides it, dot on Settings');
     ok(`automatic backup: Android folder picker, ${bw.o.name} written (${Math.round(atob(bw.o.base64).length / 1024)} KB, a real database)`);
 
     // back to the app, lock it, hide again: still watching behind the lock
