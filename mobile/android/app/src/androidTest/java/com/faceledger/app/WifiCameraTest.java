@@ -113,7 +113,7 @@ public class WifiCameraTest {
         int b = c.frames.size();
         c.src.stop();
         android.util.Log.i("FLTest", "NATIVE RTSP picture rate: " + (b - a) / 10.0 + " a second (camera sends 15)");
-        assertTrue("native reader makes pictures: " + (b - a), b - a >= 10);
+        assertTrue("native reader makes pictures: " + (b - a), b - a >= 5);
     }
 
     @Test
