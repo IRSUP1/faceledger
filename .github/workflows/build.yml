@@ -167,4 +167,8 @@ jobs:
           gh release view camera-helper >/dev/null 2>&1 || gh release create camera-helper --latest=false \
             --title "FaceLedger Camera Helper (Wi-Fi cameras for the offline PC edition)" \
             --notes "Windows: download the .zip, extract it, run faceledger-bridge.exe and keep it open (run it once with --install-startup to start with Windows). The offline FaceLedger.htm on the same PC then reads Wi-Fi cameras: Imou, Hikvision/Ezviz, Tapo, Reolink, IP Webcam, DroidCam, any RTSP camera."
-          gh release upload camera-helper FaceLedger-Camera-Helper-Windows.zip FaceLedger-Camera-Helper-Linux.tar.gz --clobber
+          for try in 1 2 3 4 5; do
+            gh release upload camera-helper FaceLedger-Camera-Helper-Windows.zip FaceLedger-Camera-Helper-Linux.tar.gz --clobber && break
+            [ "$try" = 5 ] && exit 1
+            echo "upload failed (try $try), retrying"; sleep $((try * 20))
+          done
