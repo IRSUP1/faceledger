@@ -8,10 +8,142 @@
 (function (root) {
   'use strict';
   const { FaceIndex, TemporalVoter, enrollmentQuality, distance } = root.FLMatcher;
-  // Android app: the phone's own camera also arrives as JPEG frames from the native reader
-  const framed = (cam) => cam.kind !== 'webcam' || !!(root.fl && root.fl.nativeWebcam);
+  // Wi-Fi cameras arrive as JPEG frames. The phone's own camera is live video while the app is on screen
+  // (smooth); only in the background (Android app, watching) does the native reader send it as frames.
+  const framed = (cam) => cam.kind !== 'webcam' || !!(root.fl && root.fl.nativeWebcam && hidden() && bgWatch());
   const hidden = () => typeof document !== 'undefined' && document.hidden;
   const bgWatch = () => !!(root.fl && root.fl.watchInBackground && root.fl.watchInBackground());
+
+  // ---------------------------------------------------------------------------------------------
+  // Face engines. Both give plain results: [{ box:{x,y,width,height}, score, landmarks:[{x,y}], descriptor }]
+  //  - MainEngine: the face library on this page, GPU (WebGL). PCs and the web app.
+  //  - WorkerEngine: the same library in a background worker on the CPU (WebAssembly). The Android app:
+  //    Android's web view runs no GPU work in the background, and a CPU engine on the page would freeze
+  //    the live picture during each check; in a worker the picture stays smooth.
+  // ---------------------------------------------------------------------------------------------
+  const plain = (dets) => dets.map((d) => ({
+    box: { x: d.detection.box.x, y: d.detection.box.y, width: d.detection.box.width, height: d.detection.box.height },
+    score: d.detection.score, landmarks: d.landmarks.positions.map((p) => ({ x: p.x, y: p.y })), descriptor: d.descriptor,
+  }));
+  function detectorOptions(spec, hasSsd) {
+    if (spec.accurate && hasSsd) return new faceapi.SsdMobilenetv1Options({ minConfidence: spec.minConfidence || 0.5 });
+    return new faceapi.TinyFaceDetectorOptions({ inputSize: spec.inputSize || 416, scoreThreshold: spec.scoreThreshold || 0.5 });
+  }
+
+  class MainEngine {
+    async init() {
+      const tf = faceapi.tf;
+      try { await tf.setBackend('webgl'); } catch (e) { /* falls back to cpu */ }
+      await tf.ready();
+      const embedded = root.FL_EMBEDDED_MODELS; // single-file build: models are inside the page
+      if (embedded) {
+        const load = async (net, name) => {
+          const m = embedded[name];
+          const bin = Uint8Array.from(atob(m.bin), (c) => c.charCodeAt(0));
+          const specs = m.manifest.reduce((all, g) => all.concat(g.weights), []);
+          await net.loadFromWeightMap(faceapi.tf.io.decodeWeights(bin.buffer, specs));
+        };
+        await load(faceapi.nets.tinyFaceDetector, 'tiny_face_detector');
+        await load(faceapi.nets.faceLandmark68Net, 'face_landmark_68');
+        await load(faceapi.nets.faceRecognitionNet, 'face_recognition');
+        if (embedded.ssd_mobilenetv1) await load(faceapi.nets.ssdMobilenetv1, 'ssd_mobilenetv1');
+      } else {
+        const url = './vendor/models';
+        await Promise.all([faceapi.nets.tinyFaceDetector.loadFromUri(url), faceapi.nets.ssdMobilenetv1.loadFromUri(url),
+          faceapi.nets.faceLandmark68Net.loadFromUri(url), faceapi.nets.faceRecognitionNet.loadFromUri(url)]);
+      }
+      // warm up: the first run prepares the GPU programs; do it now, while "loading" is shown
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 160;
+        const g = c.getContext('2d'); g.fillStyle = '#888'; g.fillRect(0, 0, 160, 160);
+        await faceapi.detectAllFaces(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }));
+        await faceapi.nets.faceLandmark68Net.detectLandmarks(c);
+        await faceapi.computeFaceDescriptor(c);
+      } catch (e) { /* warm-up is only an optimisation */ }
+      this.hasSsd = !!(faceapi.nets.ssdMobilenetv1 && faceapi.nets.ssdMobilenetv1.isLoaded);
+      this.backend = tf.getBackend();
+    }
+    async detect(source, spec) {
+      return plain(await faceapi.detectAllFaces(source, detectorOptions(spec, this.hasSsd)).withFaceLandmarks().withFaceDescriptors());
+    }
+  }
+
+  // runs inside the worker, after the face library's own code
+  const WORKER_MAIN = `
+    var OC = self.OffscreenCanvas;
+    // no window/document here: give the library a worker environment (canvases are OffscreenCanvas)
+    faceapi.env.setEnv({ Canvas: OC, CanvasRenderingContext2D: self.OffscreenCanvasRenderingContext2D, Image: function(){}, ImageData: self.ImageData,
+      Video: function(){}, createCanvasElement: function(){ return new OC(1, 1); }, createImageElement: function(){ return {}; },
+      fetch: self.fetch ? self.fetch.bind(self) : undefined, readFile: function(){ throw new Error('readFile'); } });
+    var hasSsd = false, canvas = null, ctx = null;
+    function plain(dets){ return dets.map(function(d){ var b = d.detection.box; return { box: { x: b.x, y: b.y, width: b.width, height: b.height }, score: d.detection.score,
+      landmarks: d.landmarks.positions.map(function(p){ return { x: p.x, y: p.y }; }), descriptor: new Float32Array(d.descriptor) }; }); }
+    function opts(spec){ return spec.accurate && hasSsd ? new faceapi.SsdMobilenetv1Options({ minConfidence: spec.minConfidence || 0.5 })
+      : new faceapi.TinyFaceDetectorOptions({ inputSize: spec.inputSize || 416, scoreThreshold: spec.scoreThreshold || 0.5 }); }
+    async function run(bitmap, spec){
+      if (!canvas || canvas.width !== bitmap.width || canvas.height !== bitmap.height) { canvas = new OC(bitmap.width, bitmap.height); ctx = canvas.getContext('2d', { willReadFrequently: true }); }
+      ctx.drawImage(bitmap, 0, 0); bitmap.close();
+      var t = faceapi.tf.browser.fromPixels(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      try { return plain(await faceapi.detectAllFaces(t, opts(spec)).withFaceLandmarks().withFaceDescriptors()); } finally { t.dispose(); }
+    }
+    async function load(net, m){ var bin = Uint8Array.from(atob(m.bin), function(c){ return c.charCodeAt(0); });
+      var specs = m.manifest.reduce(function(all, g){ return all.concat(g.weights); }, []);
+      await net.loadFromWeightMap(faceapi.tf.io.decodeWeights(bin.buffer, specs)); }
+    self.onmessage = async function(e){
+      var m = e.data;
+      try {
+        if (m.type === 'init') {
+          var tf = faceapi.tf, backend = 'cpu';
+          if (m.wasm && tf.setWasmPaths) {
+            var simd = 'data:application/wasm;base64,' + m.wasm.simd, pl = 'data:application/wasm;base64,' + m.wasm.plain;
+            tf.setWasmPaths({ 'tfjs-backend-wasm.wasm': pl, 'tfjs-backend-wasm-simd.wasm': simd, 'tfjs-backend-wasm-threaded-simd.wasm': simd });
+            try { if (await tf.setBackend('wasm')) backend = 'wasm'; } catch (x) {}
+          }
+          if (backend !== 'wasm') await tf.setBackend('cpu');
+          await tf.ready();
+          await load(faceapi.nets.tinyFaceDetector, m.models.tiny_face_detector);
+          await load(faceapi.nets.faceLandmark68Net, m.models.face_landmark_68);
+          await load(faceapi.nets.faceRecognitionNet, m.models.face_recognition);
+          if (m.models.ssd_mobilenetv1) { await load(faceapi.nets.ssdMobilenetv1, m.models.ssd_mobilenetv1); hasSsd = true; }
+          var w = new OC(160, 160), g = w.getContext('2d'); g.fillStyle = '#888'; g.fillRect(0, 0, 160, 160);
+          await run(await createImageBitmap(w), { inputSize: 416 });   // warm-up
+          self.postMessage({ type: 'ready', backend: tf.getBackend(), hasSsd: hasSsd });
+        } else if (m.type === 'detect') {
+          var faces = await run(m.bitmap, m.spec);
+          self.postMessage({ type: 'result', id: m.id, faces: faces }, faces.map(function(f){ return f.descriptor.buffer; }));
+        }
+      } catch (err) { self.postMessage({ type: m.type === 'init' ? 'failed' : 'result', id: m.id, error: String(err && err.message || err) }); }
+    };`;
+
+  class WorkerEngine {
+    async init() {
+      const src = document.getElementById('fl-faceapi');
+      const models = root.FL_EMBEDDED_MODELS;
+      if (!src || !models || typeof OffscreenCanvas === 'undefined') throw new Error('worker engine not available');
+      const url = URL.createObjectURL(new Blob([src.textContent, '\n;', WORKER_MAIN], { type: 'text/javascript' }));
+      this.w = new Worker(url);
+      this.pending = new Map(); this.seq = 0;
+      const ready = new Promise((resolve, reject) => {
+        this.w.onmessage = (e) => {
+          const m = e.data;
+          if (m.type === 'ready') { this.backend = m.backend + ' (worker)'; this.hasSsd = m.hasSsd; resolve(); }
+          else if (m.type === 'failed') reject(new Error(m.error));
+          else if (m.type === 'result') { const p = this.pending.get(m.id); this.pending.delete(m.id); if (p) (m.error ? p.reject(new Error(m.error)) : p.resolve(m.faces)); }
+        };
+        this.w.onerror = (e) => reject(new Error(e.message || 'face worker failed'));
+      });
+      this.w.postMessage({ type: 'init', models, wasm: root.FL_TF_WASM || null });
+      await ready;
+    }
+    async detect(source, spec) {
+      const bitmap = await createImageBitmap(source);
+      const id = ++this.seq;
+      return new Promise((resolve, reject) => {
+        this.pending.set(id, { resolve, reject });
+        this.w.postMessage({ type: 'detect', id, bitmap, spec }, [bitmap]);
+      });
+    }
+  }
 
   // Timers in a hidden page are slowed to once a minute by the browser; a worker's are not.
   // While watching in the background the recogniser's pauses come from this worker.
@@ -40,7 +172,9 @@
       this.statusEl = this.el.querySelector('.cam-status');
       this.overlay = this.el.querySelector('.overlay');
       this.octx = this.overlay.getContext('2d');
-      if (!framed(cam)) {
+      this.framed = framed(cam);
+      this.quickRetries = 6; // the phone camera may still be closing after a hand-over: retry fast at first
+      if (!this.framed) {
         this.display = document.createElement('video');
         this.display.muted = true; this.display.playsInline = true;
       } else {
@@ -64,7 +198,7 @@
       this.statusEl.classList.toggle('show', s !== 'live');
     }
     async start() {
-      if (framed(this.cam)) return; // frames arrive via onFrame
+      if (this.framed) return; // frames arrive via onFrame
       try {
         // with a chosen camera use it; otherwise hint a facing direction so phones pick a sensible lens
         const video = this.cam.deviceId ? { deviceId: { exact: this.cam.deviceId } } : { facingMode: { ideal: this.cam.facing || 'environment' } };
@@ -82,7 +216,7 @@
       this.ready = false;
       this.setStatus('error', why);
       if (this.stream) this.stream.getTracks().forEach((tr) => tr.stop());
-      if (!this.stopped) this.retryTimer = setTimeout(() => this.start(), 5000);
+      if (!this.stopped) this.retryTimer = setTimeout(() => this.start(), this.quickRetries-- > 0 ? 800 : 5000);
     }
     async onFrame(bytes) {
       // in the background nothing is shown: keep only the newest picture and decode it when it is checked
@@ -97,13 +231,14 @@
         if (this.display.width !== bmp.width || this.display.height !== bmp.height) { this.display.width = bmp.width; this.display.height = bmp.height; }
         this.dctx.drawImage(bmp, 0, 0);
         bmp.close();
+        this.shown = (this.shown || 0) + 1; // pictures shown, for tests and diagnostics
         this.ready = true; this.fresh = true;
         if (this.status !== 'live') this.setStatus('live');
       } catch (e) { /* corrupt frame - skip */ }
     }
-    get width() { return framed(this.cam) ? this.display.width : this.display.videoWidth; }
-    get height() { return framed(this.cam) ? this.display.height : this.display.videoHeight; }
-    canDetect() { return this.ready && this.width > 0 && (framed(this.cam) ? this.fresh : this.display.readyState >= 2); }
+    get width() { return this.framed ? this.display.width : this.display.videoWidth; }
+    get height() { return this.framed ? this.display.height : this.display.videoHeight; }
+    canDetect() { return this.ready && this.width > 0 && (this.framed ? this.fresh : this.display.readyState >= 2); }
     crop(box) {
       const side = Math.min(Math.max(box.width, box.height) * 1.7, this.width, this.height);
       const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
@@ -151,68 +286,33 @@
         const done = () => root.fl.ackFrame(id);
         if (v) v.onFrame(bytes).finally(done); else done();
       });
+      // Android app: the phone camera switches between live video (on screen) and native frames (background)
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+        let changed = false;
+        for (const [id, v] of this.views) if (v.cam.kind === 'webcam' && v.framed !== framed(v.cam)) { v.destroy(); this.views.delete(id); changed = true; }
+        if (changed && this.lastCams) this.setCameras(this.lastCams, this.host);
+      });
       root.fl.on('cam-status', (id, st, detail) => { const v = this.views.get(id); if (v) v.setStatus(st === 'live' ? (v.ready ? 'live' : 'connecting') : st, detail); });
     }
     async init() {
-      const tf = faceapi.tf;
-      // Android app: use the CPU (WebAssembly) engine. Android's web view only runs GPU work while the
-      // app is on screen, so the GPU engine would stop recognising in the background.
-      // Everywhere else the GPU engine (WebGL) is used: faster on PCs.
-      let backend = 'webgl';
-      const W = root.FL_TF_WASM;
-      if (root.fl && root.fl.nativeDevice && W && tf.setWasmPaths) {
-        try {
-          const simd = 'data:application/wasm;base64,' + W.simd, plain = 'data:application/wasm;base64,' + W.plain;
-          tf.setWasmPaths({ 'tfjs-backend-wasm.wasm': plain, 'tfjs-backend-wasm-simd.wasm': simd, 'tfjs-backend-wasm-threaded-simd.wasm': simd });
-          if (await tf.setBackend('wasm')) backend = 'wasm';
-        } catch (e) { console.warn('[vision] wasm engine unavailable', e); }
+      // Android app: the worker engine (smooth picture, works in the background); else the page's GPU engine
+      if (root.fl && root.fl.nativeDevice) {
+        try { const w = new WorkerEngine(); await w.init(); this.engine = w; } catch (e) { console.warn('[vision] worker engine unavailable, using the page', e); }
       }
-      if (backend === 'webgl') { try { await tf.setBackend('webgl'); } catch (e) { /* falls back to cpu */ } }
-      await tf.ready();
-      const embedded = root.FL_EMBEDDED_MODELS; // single-file build: models are inside the page
-      if (embedded) {
-        const load = async (net, name) => {
-          const m = embedded[name];
-          const bin = Uint8Array.from(atob(m.bin), (c) => c.charCodeAt(0));
-          const specs = m.manifest.reduce((all, g) => all.concat(g.weights), []);
-          await net.loadFromWeightMap(faceapi.tf.io.decodeWeights(bin.buffer, specs));
-        };
-        await load(faceapi.nets.tinyFaceDetector, 'tiny_face_detector');
-        await load(faceapi.nets.faceLandmark68Net, 'face_landmark_68');
-        await load(faceapi.nets.faceRecognitionNet, 'face_recognition');
-        if (embedded.ssd_mobilenetv1) await load(faceapi.nets.ssdMobilenetv1, 'ssd_mobilenetv1');
-      } else {
-        const url = './vendor/models';
-        await Promise.all([
-          faceapi.nets.tinyFaceDetector.loadFromUri(url),
-          faceapi.nets.ssdMobilenetv1.loadFromUri(url),
-          faceapi.nets.faceLandmark68Net.loadFromUri(url),
-          faceapi.nets.faceRecognitionNet.loadFromUri(url),
-        ]);
-      }
-      // warm up: the first run prepares the GPU programs (seconds on a phone); do it now, while
-      // "loading" is shown, instead of when the first customer walks in
-      try {
-        const c = document.createElement('canvas'); c.width = c.height = 160;
-        const g = c.getContext('2d'); g.fillStyle = '#888'; g.fillRect(0, 0, 160, 160);
-        await faceapi.detectAllFaces(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }));
-        await faceapi.nets.faceLandmark68Net.detectLandmarks(c);
-        await faceapi.computeFaceDescriptor(c);
-      } catch (e) { /* warm-up is only an optimisation */ }
+      if (!this.engine) { const m = new MainEngine(); await m.init(); this.engine = m; }
       this.ready = true;
-      this.backend = tf.getBackend();
+      this.backend = this.engine.backend;
     }
     // Enroll from a still photo: detect one face in an <img> and return its descriptor + a square crop.
     async describeImage(img) {
       if (!this.ready) await this.init();
       const area = (b) => b.width * b.height;
-      const useSsd = faceapi.nets.ssdMobilenetv1 && faceapi.nets.ssdMobilenetv1.isLoaded;
-      const opts = useSsd ? new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 }) : new faceapi.TinyFaceDetectorOptions({ inputSize: 512, scoreThreshold: 0.4 });
-      const dets = await faceapi.detectAllFaces(img, opts).withFaceLandmarks().withFaceDescriptors();
+      const spec = this.engine.hasSsd ? { accurate: true, minConfidence: 0.4 } : { inputSize: 512, scoreThreshold: 0.4 };
+      const dets = await this.engine.detect(img, spec);
       if (!dets.length) { const e = new Error('no_face'); e.code = 'no_face'; throw e; }
-      dets.sort((a, b) => area(b.detection.box) - area(a.detection.box));
-      if (dets.length > 1 && area(dets[1].detection.box) > area(dets[0].detection.box) * 0.6) { const e = new Error('many_faces'); e.code = 'many_faces'; throw e; }
-      const b = dets[0].detection.box, S = 160, pad = b.width * 0.2;
+      dets.sort((a, b) => area(b.box) - area(a.box));
+      if (dets.length > 1 && area(dets[1].box) > area(dets[0].box) * 0.6) { const e = new Error('many_faces'); e.code = 'many_faces'; throw e; }
+      const b = dets[0].box, S = 160, pad = b.width * 0.2;
       const sx = Math.max(0, b.x - pad), sy = Math.max(0, b.y - pad);
       const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
       const sw = Math.min(iw - sx, b.width + pad * 2), sh = Math.min(ih - sy, b.height + pad * 2);
@@ -222,6 +322,7 @@
     }
     setIndex(faces) { this.index = FaceIndex.from(faces); }
     setCameras(cams, host) {
+      this.lastCams = cams; this.host = host;
       const wanted = cams.filter((c) => c.enabled);
       const key = (c) => [c.id, c.kind, c.deviceId, c.url, c.name].join('|');
       for (const [id, v] of this.views) if (!wanted.find((c) => c.id === id && key(c) === key(v.cam))) { v.destroy(); this.views.delete(id); }
@@ -267,15 +368,14 @@
       v.fresh = false;
       this.stats.detections++;
       if (background) this.stats.background++;
-      const ssd = faceapi.nets.ssdMobilenetv1.isLoaded;
-      const opts = s.mode === 'accurate'
-        ? (ssd ? new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }) : new faceapi.TinyFaceDetectorOptions({ inputSize: 608, scoreThreshold: 0.45 }))
-        : new faceapi.TinyFaceDetectorOptions({ inputSize: background ? 320 : 416, scoreThreshold: 0.5 });
-      const dets = await faceapi.detectAllFaces(v.display, opts).withFaceLandmarks().withFaceDescriptors();
+      const spec = s.mode === 'accurate'
+        ? (this.engine.hasSsd ? { accurate: true, minConfidence: 0.5 } : { inputSize: 608, scoreThreshold: 0.45 })
+        : { inputSize: background ? 320 : 416, scoreThreshold: 0.5 };
+      const dets = await this.engine.detect(v.display, spec);
       const minFace = s.minFace || 60;
       const faces = dets.map((d) => {
-        const box = d.detection.box;
-        const f = { box: { x: box.x, y: box.y, width: box.width, height: box.height }, score: d.detection.score, descriptor: d.descriptor, landmarks: d.landmarks.positions, id: null, color: '#9aa0a6', label: '' };
+        const box = d.box;
+        const f = { box: { ...box }, score: d.score, descriptor: d.descriptor, landmarks: d.landmarks, id: null, color: '#9aa0a6', label: '' };
         if (box.width < minFace) return f; // too far to trust
         const m = this.index.match(d.descriptor, { threshold: s.threshold || 0.5, margin: s.margin || 0.04 });
         f.id = m.id; f.ambiguous = m.ambiguous; f.distance = m.distance;

@@ -15,6 +15,7 @@ const { execFileSync } = require('child_process');
 const { personalise } = require('./personalise');
 const FFMPEG = require(require.resolve('ffmpeg-static', { paths: [path.join(__dirname, '..', '..', 'desktop'), path.join(__dirname, '..', '..', 'bridge')] }));
 const [VA, VB] = process.argv.slice(2).map((p) => path.resolve(p));
+const Y4M = VA.replace(/\.mp4$/, '.y4m'); // the phone's live camera on screen (Chrome's fake camera)
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-bg-'));
 const OUT = path.join(__dirname, 'out'); fs.mkdirSync(OUT, { recursive: true });
 const APP = path.join(TMP, 'FaceLedger.htm');
@@ -51,8 +52,9 @@ const FAKE_CAPACITOR = () => {
 (async () => {
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: false,
     args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+      '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${Y4M}`,
       ] });
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, userAgent: 'Mozilla/5.0 (Linux; Android 13; SM-A145F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36' });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, userAgent: 'Mozilla/5.0 (Linux; Android 13; SM-A145F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36', permissions: ['camera'] });
   await ctx.addInitScript(FAKE_CAPACITOR);
   let page = await ctx.newPage();
   const errs = []; page.on('pageerror', (e) => errs.push(e.message));
@@ -86,13 +88,30 @@ const FAKE_CAPACITOR = () => {
     // the phone's own camera; on Android it is read natively
     await page.evaluate(() => window.fl.call('local.set', { cameras: [{ id: 'ph', name: 'Phone camera', kind: 'webcam', facing: 'environment', enabled: true }],
       recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 300, visitGapMin: 1, sound: false, minFace: 50 } }));
-    await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'start' && c.o.url === 'phone:back'), null, { timeout: 10000, polling: 250 });
-    ok('phone camera started natively (phone:back)');
+    // on screen the phone camera is live video in the page (smooth), not the native reader
+    await page.waitForFunction(() => document.querySelector('#camGrid video.display'), null, { timeout: 15000, polling: 250 });
+    if ((await calls('start')).some((c) => c.o.url === 'phone:back')) throw new Error('native phone camera started while on screen');
+    ok('on screen: the phone camera is live video');
     await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'keepRunning' && c.o.on && c.o.camera), null, { timeout: 10000, polling: 250 });
     ok('watch service started with the camera type');
 
-    pump(); feed(FA);
+    pump();
     await page.waitForFunction(() => window.__fl.vision && window.__fl.vision.ready, null, { timeout: 120000, polling: 250 });
+    // smooth picture: recognition runs in a worker, so the page is never blocked while it checks faces
+    const smooth = await page.evaluate(() => new Promise((resolve) => {
+      let longest = 0, blocked = 0;
+      const po = new PerformanceObserver((l) => { for (const e of l.getEntries()) { longest = Math.max(longest, e.duration); if (e.duration > 100) blocked++; } });
+      po.observe({ type: 'longtask', buffered: false });
+      const v = document.querySelector('#camGrid video.display'); let frames = 0;
+      const tick = () => { frames++; if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(tick); };
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(tick);
+      const d0 = window.__fl.vision.stats.detections;
+      setTimeout(() => { po.disconnect(); resolve({ longest: Math.round(longest), blocked, frames, checks: window.__fl.vision.stats.detections - d0, engine: window.__fl.vision.backend }); }, 8000);
+    }));
+    if (!/worker/.test(smooth.engine)) throw new Error('recognition should run in a worker on the phone, got ' + smooth.engine);
+    if (smooth.checks < 5) throw new Error('too few face checks: ' + JSON.stringify(smooth));
+    if (smooth.blocked > 1 || smooth.longest > 250) throw new Error('the page froze while recognising: ' + JSON.stringify(smooth));
+    ok(`smooth: ${smooth.checks} face checks in 8 s in a worker (${smooth.engine}); page never blocked > ${smooth.longest} ms; ${Math.round(smooth.frames / 8)} video frames/s shown`);
     await page.waitForSelector('#unkBar:not(.hidden)', { timeout: 120000 });
     await page.click('#unkReg');
     await page.waitForFunction(() => +document.querySelector('#enCount').textContent >= 3, null, { timeout: 90000, polling: 250 });
@@ -102,16 +121,17 @@ const FAKE_CAPACITOR = () => {
     await page.click('dialog button.primary');
     await page.waitForSelector('#detail-counter h2:has-text("Karim")', { timeout: 30000 });
     const registeredAt = Date.now();
-    ok('customer registered from native phone-camera frames');
+    ok('customer registered from the live phone camera');
     const eng = await page.evaluate(() => ({ backend: window.__fl.vision.backend, ms: window.__fl.vision.stats.lastMs }));
-    if (eng.backend !== 'wasm') throw new Error('Android app should use the WebAssembly face engine, got ' + eng.backend);
+    if (!/^wasm/.test(eng.backend)) throw new Error('Android app should use the WebAssembly face engine, got ' + eng.backend);
     ok(`face engine: ${eng.backend} (one check ${eng.ms} ms on this machine)`);
     feed(null); // nobody at the counter
 
     // minimise: this page is now hidden, as when the phone app is in the background
     await hide();
     await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'setBackground' && c.o.on === true), null, { timeout: 10000, polling: 250 });
-    ok('hidden: cameras told to slow down');
+    await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'start' && c.o.url === 'phone:back' && c.hidden), null, { timeout: 10000, polling: 250 });
+    ok('hidden: the phone camera moves to the native reader; cameras slow down');
     await sleep(3000);
     const s0 = await stats();
     feed(FB); // a stranger walks in

@@ -128,6 +128,16 @@ public class BackgroundWatchTest {
                 + js("window.__fl.vision.backend") + ", one check " + js("window.__fl.vision.stats.lastMs") + " ms");
         assertTrue("watch service running", FLWatchService.running);
 
+        // smooth picture on screen: pictures shown per second, and the longest time the page was blocked
+        js("(function(){var v=[...window.__fl.vision.views.values()][0];window.__sm={s0:v.shown||0,d0:window.__fl.vision.stats.detections,longest:0,t0:Date.now()};"
+                + "try{new PerformanceObserver(function(l){l.getEntries().forEach(function(e){window.__sm.longest=Math.max(window.__sm.longest,e.duration)})}).observe({type:'longtask'})}catch(e){}})()");
+        SystemClock.sleep(15_000);
+        JSONObject sm = new JSONObject(new JSONObject("{\"v\":" + js("(function(){var v=[...window.__fl.vision.views.values()][0];var s=window.__sm;var sec=(Date.now()-s.t0)/1000;"
+                + "return JSON.stringify({fps:((v.shown||0)-s.s0)/sec,checks:(window.__fl.vision.stats.detections-s.d0)/sec,longest:Math.round(s.longest),engine:window.__fl.vision.backend})})()") + "}").getString("v"));
+        Log.i(TAG, "SMOOTH on screen: " + sm);
+        assertTrue("Wi-Fi camera picture at least 8 a second on screen: " + sm, sm.getDouble("fps") >= 8);
+        assertTrue("page never blocked for long while recognising: " + sm, sm.getInt("longest") < 300);
+
         // 2. home screen: the app is in the background
         inst.getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
         waitFor("document.hidden", 30, "page hidden after going home");

@@ -71,7 +71,7 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
   // ---------- PC: the Camera Helper ----------
   function startHelper(c) {
     let stopped = false, ctl = null;
-    const url = `${helper}/stream?fps=${c.fps || 4}&width=1280&url=${encodeURIComponent(c.url)}`;
+    const url = `${helper}/stream?fps=${c.fps || 10}&width=${c.width || 1280}&url=${encodeURIComponent(c.url)}`;
     const why = async () => {
       try { const s = await (await fetch(`${helper}/stream-status?url=${encodeURIComponent(c.url)}`)).json(); return s.detail || ''; } catch (e) { return ''; }
     };
@@ -115,8 +115,13 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
     return (getCameras() || []).filter((c) => c.enabled && (
       (c.kind === 'stream' && c.url && !c.bridgeId)
       // Android app: the phone's own camera goes through the native reader as well
-      || (native && c.kind === 'webcam')))
-      .map((c) => (c.kind === 'webcam' ? { ...c, url: 'phone:' + (c.facing === 'user' ? 'front' : 'back'), fps: 6, width: 720 } : c));
+      // Android app, in the background: the phone's own camera through the native reader
+      // (on screen it is live video in the page, much smoother)
+      || (native && c.kind === 'webcam' && document.hidden && keepInBackground())))
+      .map((c) => (c.kind === 'webcam' ? { ...c, url: 'phone:' + (c.facing === 'user' ? 'front' : 'back'), fps: 6, width: 720 }
+        // a smooth picture: ~12 pictures a second (the camera's own stream is unchanged; the recogniser
+        // still checks at its own pace, and in the background the native side drops to 3 a second)
+        : { ...c, fps: native ? 12 : 10, width: native ? 800 : (c.width || 1280) }));
   }
 
   function sync() {
@@ -137,7 +142,8 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
 
   // a backgrounded phone should not keep pulling video: stop, and pick up again when the app returns
   // hidden app: keep the cameras only when background watching is on (they then send fewer pictures)
-  if (nativeCap()) document.addEventListener('visibilitychange', () => { if (document.hidden) { if (!keepInBackground()) stopAll(); } else sync(); });
+  // Android app: hidden -> keep watching (the phone camera moves to the native reader) or rest; shown -> back
+  if (nativeCap()) document.addEventListener('visibilitychange', () => { if (document.hidden && !keepInBackground()) stopAll(); else sync(); });
 
   function ack(id) {
     busy.set(id, false);
