@@ -709,3 +709,28 @@ html.phone .banner button{min-height:38px;padding:4px 12px}
 [data-theme="dark"] .banner.bad{background:#3a1f22;color:#ff9b9b}
 [data-theme="dark"] .banner.info{background:#13283a;color:#8cc8ff}
 [data-theme="dark"] .banner button{background:var(--panel);color:var(--ink);border-color:var(--line)}
+
+/* phone: the More menu opens as a sheet from the bottom, above everything (never cut off by the
+   screen edge, the panel it sits in, or the tab bar); tap outside or Cancel to close */
+html.phone .menu.open::before{content:'';position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:1000}
+html.phone .menu.open .menu-list{position:fixed;left:0;right:0;bottom:0;top:auto;z-index:1001;min-width:0;width:auto;max-height:75vh;max-height:75dvh;overflow-y:auto;
+  border-radius:18px 18px 0 0;border:none;padding:6px 10px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -10px 30px rgba(0,0,0,.22);animation:sheet-up .16s ease-out}
+html.phone .menu-list .menu-title{font-weight:700;font-size:15px;color:var(--muted);padding:10px 12px 6px;border-bottom:1px solid var(--line2);margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html.phone .menu-list button{min-height:50px;font-size:16px;border-radius:10px;padding:0 12px}
+html.phone .menu-list .menu-cancel{margin-top:6px;border-top:1px solid var(--line2);border-radius:0 0 10px 10px;text-align:center;font-weight:600;color:var(--muted)}
+@keyframes sheet-up{from{transform:translateY(30%);opacity:.4}to{transform:none;opacity:1}}
+@media (orientation:landscape){
+  html.phone .menu.open .menu-list{left:50%;right:auto;width:min(460px,calc(100vw - 24px));transform:translateX(-50%);animation:none}
+  html.phone .menu.open .menu-list{max-height:94vh;max-height:94dvh;padding-top:2px}
+  html.phone .menu-list button{min-height:42px}
+  html.phone .menu-list .menu-title{padding:7px 12px 5px}
+}
+/* phone dialogs: buttons share the row; when they do not fit they wrap to a second row
+   (no squeezed or overlapping labels); spacers are not needed */
+html.phone .dlg-foot{flex-wrap:wrap}
+html.phone .dlg-foot > span:empty{display:none}
+html.phone .dlg-foot button,html.phone .dlg-foot .left{flex:1 1 auto;min-width:max-content;max-width:100%;margin:0}
+/* narrow phones: the trial/status badge shows just its dot, so page titles fit (details: Settings > About) */
+@media (max-width:400px){ html.phone .topbar .pill span{display:none} html.phone .topbar .pill{padding:4px 12px} }
+html.phone .dlg-foot > div{display:contents}
+html.phone .dlg-foot a.btnlink{flex:1 1 auto;min-width:max-content;max-width:100%;min-height:48px;display:inline-flex;align-items:center;justify-content:center}
