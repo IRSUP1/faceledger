@@ -85,6 +85,13 @@
       if (!this.stopped) this.retryTimer = setTimeout(() => this.start(), 5000);
     }
     async onFrame(bytes) {
+      // in the background nothing is shown: keep only the newest picture and decode it when it is checked
+      if (hidden()) { this.pending = bytes; this.ready = true; this.fresh = true; if (this.status !== 'live') this.setStatus('live'); return; }
+      this.pending = null;
+      return this.decode(bytes);
+    }
+    async decodePending() { if (this.pending) { const b = this.pending; this.pending = null; await this.decode(b); this.fresh = true; } }
+    async decode(bytes) {
       try {
         const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
         if (this.display.width !== bmp.width || this.display.height !== bmp.height) { this.display.width = bmp.width; this.display.height = bmp.height; }
@@ -138,6 +145,7 @@
       this.index = new FaceIndex();
       this.ready = false; this.running = false; this.rr = 0; this.enroll = null;
       this.stats = { loops: 0, detections: 0, background: 0, faces: 0 }; // for tests and diagnostics
+      this.lastFaceAt = 0;
       root.fl.on('cam-frame', (id, bytes) => {
         const v = this.views.get(id);
         const done = () => root.fl.ackFrame(id);
@@ -172,6 +180,15 @@
           faceapi.nets.faceRecognitionNet.loadFromUri(url),
         ]);
       }
+      // warm up: the first run prepares the GPU programs (seconds on a phone); do it now, while
+      // "loading" is shown, instead of when the first customer walks in
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 160;
+        const g = c.getContext('2d'); g.fillStyle = '#888'; g.fillRect(0, 0, 160, 160);
+        await faceapi.detectAllFaces(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }));
+        await faceapi.nets.faceLandmark68Net.detectLandmarks(c);
+        await faceapi.computeFaceDescriptor(c);
+      } catch (e) { /* warm-up is only an optimisation */ }
       this.ready = true;
       this.backend = tf.getBackend();
     }
@@ -221,21 +238,25 @@
         }
       } catch (e) { console.error('[vision]', e); }
       this.stats.loops++;
-      // background: slower and nothing drawn, to save battery
-      const every = bg ? Math.max(450, s.intervalMs || 250) : (s.intervalMs || 250);
+      // background: slower and nothing drawn; nobody in view for 10 s: look less often. Both save battery,
+      // and a face brings it straight back to full speed.
+      const idle = Date.now() - this.lastFaceAt > 10000;
+      let every = bg ? Math.max(450, s.intervalMs || 250) : (s.intervalMs || 250);
+      if (idle && !this.enroll) every = Math.max(every, bg ? 1500 : 700);
       const wait = Math.max(30, every / Math.max(1, this.views.size) - (performance.now() - started));
       await sleep(wait);
       this.loop();
     }
 
     async detect(v, s, background) {
+      await v.decodePending();
       v.fresh = false;
       this.stats.detections++;
       if (background) this.stats.background++;
       const ssd = faceapi.nets.ssdMobilenetv1.isLoaded;
       const opts = s.mode === 'accurate'
         ? (ssd ? new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }) : new faceapi.TinyFaceDetectorOptions({ inputSize: 608, scoreThreshold: 0.45 }))
-        : new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
+        : new faceapi.TinyFaceDetectorOptions({ inputSize: background ? 320 : 416, scoreThreshold: 0.5 });
       const dets = await faceapi.detectAllFaces(v.display, opts).withFaceLandmarks().withFaceDescriptors();
       const minFace = s.minFace || 60;
       const faces = dets.map((d) => {
@@ -252,7 +273,7 @@
         return f;
       });
       if (background) { if (!v.blank) { v.clearOverlay(); v.blank = true; } } else { v.draw(faces); v.blank = false; }
-      if (faces.length) this.stats.faces++;
+      if (faces.length) { this.stats.faces++; this.lastFaceAt = Date.now(); }
       this.o.onFaceCount && this.o.onFaceCount(v.cam.id, faces.length);
       const primary = faces.filter((f) => f.box.width >= minFace).sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
 

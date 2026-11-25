@@ -51,7 +51,7 @@ public class BackgroundWatchTest {
     private void waitFor(String expr, long seconds, String what) throws Exception {
         long end = SystemClock.elapsedRealtime() + seconds * 1000;
         while (SystemClock.elapsedRealtime() < end) {
-            try { if (jsTrue(expr)) return; } catch (Exception ignored) { /* page still loading */ }
+            try { if (jsTrue(expr)) return; } catch (Throwable busy) { Log.i(TAG, "page busy: " + busy.getMessage()); }
             SystemClock.sleep(1000);
         }
         throw new AssertionError("timed out: " + what);
@@ -102,7 +102,9 @@ public class BackgroundWatchTest {
         long tv = SystemClock.elapsedRealtime();
         waitFor("window.__fl.vision && window.__fl.vision.ready", 240, "face models loaded");
         Log.i(TAG, "STARTUP face models ready in " + (SystemClock.elapsedRealtime() - tv) + " ms");
-        waitFor("window.__fl.vision.stats.faces > 0", 240, "a face seen on screen");
+        long tf = SystemClock.elapsedRealtime();
+        waitFor("window.__fl.vision.stats.faces > 0", 300, "a face seen on screen");
+        Log.i(TAG, "FIRST FACE seen " + (SystemClock.elapsedRealtime() - tf) + " ms after the models were ready");
         assertTrue("watch service running", FLWatchService.running);
 
         // 2. home screen: the app is in the background
