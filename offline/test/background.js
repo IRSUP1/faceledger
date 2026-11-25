@@ -100,6 +100,9 @@ const FAKE_CAPACITOR = () => {
     await page.waitForSelector('#detail-counter h2:has-text("Karim")', { timeout: 30000 });
     const registeredAt = Date.now();
     ok('customer registered from native phone-camera frames');
+    const eng = await page.evaluate(() => ({ backend: window.__fl.vision.backend, ms: window.__fl.vision.stats.lastMs }));
+    if (eng.backend !== 'wasm') throw new Error('Android app should use the WebAssembly face engine, got ' + eng.backend);
+    ok(`face engine: ${eng.backend} (one check ${eng.ms} ms on this machine)`);
     feed(null); // nobody at the counter
 
     // minimise: this page is now hidden, as when the phone app is in the background

@@ -8,6 +8,7 @@
     "test": "node test/e2e.js"
   },
   "devDependencies": {
+    "@tensorflow/tfjs-backend-wasm": "^4.22.0",
     "@vladmandic/face-api": "1.7.15",
     "buffer": "^6.0.3",
     "esbuild": "^0.25.0",

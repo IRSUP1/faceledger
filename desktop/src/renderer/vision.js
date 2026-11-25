@@ -155,9 +155,19 @@
     }
     async init() {
       const tf = faceapi.tf;
-      // Android app: the GPU result polling must keep running while the app is hidden
-      if (root.fl && root.fl.nativeDevice) { try { tf.env().set('USE_SETTIMEOUTCUSTOM', true); } catch (e) { /* older tfjs */ } }
-      try { await tf.setBackend('webgl'); } catch (e) { /* falls back to cpu */ }
+      // Android app: use the CPU (WebAssembly) engine. Android's web view only runs GPU work while the
+      // app is on screen, so the GPU engine would stop recognising in the background.
+      // Everywhere else the GPU engine (WebGL) is used: faster on PCs.
+      let backend = 'webgl';
+      const W = root.FL_TF_WASM;
+      if (root.fl && root.fl.nativeDevice && W && tf.setWasmPaths) {
+        try {
+          const simd = 'data:application/wasm;base64,' + W.simd, plain = 'data:application/wasm;base64,' + W.plain;
+          tf.setWasmPaths({ 'tfjs-backend-wasm.wasm': plain, 'tfjs-backend-wasm-simd.wasm': simd, 'tfjs-backend-wasm-threaded-simd.wasm': simd });
+          if (await tf.setBackend('wasm')) backend = 'wasm';
+        } catch (e) { console.warn('[vision] wasm engine unavailable', e); }
+      }
+      if (backend === 'webgl') { try { await tf.setBackend('webgl'); } catch (e) { /* falls back to cpu */ } }
       await tf.ready();
       const embedded = root.FL_EMBEDDED_MODELS; // single-file build: models are inside the page
       if (embedded) {

@@ -83,6 +83,9 @@ async function main() {
     `<script>window.FL_VERSION = ${JSON.stringify(pkg.version)};\nwindow.FL_SELLER = null; /*__FL_SELLER__*/</script>`,
     script(`window.FL_SQL_WASM = "${b64(path.join(NM, 'sql.js', 'dist', 'sql-wasm.wasm'))}";`),
     script(`window.FL_EMBEDDED_MODELS = ${JSON.stringify(models)};`),
+    // CPU face engine for the Android app: unlike the GPU engine it keeps working with the app in the
+    // background / screen off (Android's web view only runs GPU work while it is on screen)
+    script(`window.FL_TF_WASM = ${JSON.stringify({ plain: b64(path.join(NM, '@tensorflow', 'tfjs-backend-wasm', 'dist', 'tfjs-backend-wasm.wasm')), simd: b64(path.join(NM, '@tensorflow', 'tfjs-backend-wasm', 'dist', 'tfjs-backend-wasm-simd.wasm')) })};`),
     script(read(path.join(fa, 'dist', 'face-api.js'))),
     ...(await Promise.all(['money.js', 'matcher.js', 'phone.js'].map(async (f) => script(await minify(read(path.join(DESK, 'shared', f))))))),
     script(engine),
