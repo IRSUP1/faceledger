@@ -38,6 +38,9 @@ jobs:
       - name: Offline edition - billing (discount, returns, expenses, cash book)
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1280x900x24" node test/billing.js
+      - name: Offline edition - at-rest encryption (lock screen, passcode + recovery code)
+        working-directory: offline
+        run: xvfb-run -a -s "-screen 0 1280x900x24" node test/encryption.js
       - name: Offline edition - power-cut test
         working-directory: offline
         run: node test/powercut.js

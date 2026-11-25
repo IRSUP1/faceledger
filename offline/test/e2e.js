@@ -137,7 +137,7 @@ async function main() {
   await page.click('#addCust');
   await page.fill('dialog input[name=name]', 'Jamal Uddin');
   const [chooser0] = await Promise.all([page.waitForEvent('filechooser'), page.click('dialog #fromPhoto')]);
-  await chooser0.setFiles(path.join(__dirname, 'videos', 'face_a.png'));
+  await chooser0.setFiles(path.join(path.dirname(Y4M), 'face_a.png')); // generated next to the test videos
   await page.waitForFunction(() => /✓/.test(document.querySelector('#photoOk')?.textContent || ''), null, { timeout: 60000 });
   await page.check('dialog input[name=consent]');
   await page.click('dialog button.primary');

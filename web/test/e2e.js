@@ -168,7 +168,7 @@ async function main() {
   await mp.click('.staff-tiles button');
   for (const d of '1357') await mp.click(`.pinpad [data-k="${d}"]`);
   await mp.click('.pinpad [data-k=ok]');
-  await mp.waitForSelector('#nav');
+  await mp.waitForSelector('#nav', { timeout: 60000 }); // the phone has just synced; slow CI runners need longer
   await mp.click('#nav [data-tab=customers]');
   await mp.waitForSelector('#custList .row', { timeout: 20000 });
   await mp.click('#custList .row');
