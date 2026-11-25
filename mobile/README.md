@@ -93,6 +93,14 @@ Or open it in Android Studio: `npm run open`, then Run.
 - **Launch time.** The offline edition is one ~12 MB HTML file parsed at launch
   (~1–2 s on a modern phone); it is bundled in the APK, not downloaded.
 
+## Signing key (keep it)
+
+Every build is signed with `android/app/faceledger-debug.keystore`, which is kept
+in the repo. Android only installs an update over an app signed with the same key,
+so this is what lets a newer APK (for example, the one with your seller key added
+later) install over the old one **without the shop losing its data**. Don't delete
+or replace this file. Keep the repository private.
+
 ## Signing a release APK
 
 The CI build produces a *debug* APK (sideload-ready, not Play-Store-ready). For

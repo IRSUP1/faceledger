@@ -10,3 +10,4 @@ android/app/src/main/assets/capacitor.plugins.json
 *.keystore
 *.jks
 local.properties
+!android/app/faceledger-debug.keystore
