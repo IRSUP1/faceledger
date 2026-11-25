@@ -1823,7 +1823,7 @@
         if (ONLINE_WEB && !c.bridgeId) { res.innerHTML = `<small class="err">${t('bridge_needed')}</small>`; return; }
         res.innerHTML = `<small>${t('cam_testing')}</small>`;
         try { const img = await fl.call('camera.test', { url: c.url, bridgeId: c.bridgeId }); res.innerHTML = `<small class="minus">${t('cam_test_ok')}</small><br><img src="${img}">`; }
-        catch (e) { res.innerHTML = `<small class="err">${esc(e.message)}</small>`; }
+        catch (e) { const m = String(e.message || e); res.innerHTML = `<small class="err">${esc(/^[a-z_]+$/.test(m) ? t(m) : m)}</small>`; }
       }));
       $('#addWeb').onclick = () => { read(); cams.push({ id: crypto.randomUUID(), name: (isPhone ? t('cam_phone_name') : 'Camera') + ' ' + (cams.length + 1), kind: 'webcam', deviceId: isPhone ? '' : (devices[0] || {}).deviceId || '', facing: 'environment', enabled: true }); draw(); };
       $('#addStream').onclick = () => {

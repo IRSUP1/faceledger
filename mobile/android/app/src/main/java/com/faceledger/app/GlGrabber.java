@@ -1,0 +1,228 @@
+package com.faceledger.app;
+
+import android.graphics.Bitmap;
+import android.graphics.SurfaceTexture;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLSurface;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES20;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.util.Log;
+import android.view.Surface;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+
+/**
+ * Takes pictures from decoded video without showing it on screen: the decoder draws into a
+ * SurfaceTexture on a private OpenGL context; when a picture is wanted it is drawn, scaled down to the
+ * requested width, into an off-screen buffer, read back and saved as a JPEG. Works with any hardware
+ * decoder, because the GPU does the colour conversion.
+ */
+final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
+    interface Ready { void onSurface(Surface s); }
+
+    private static final String TAG = "FLCamera";
+    private static final String VS =
+            "attribute vec2 aPos; attribute vec2 aTex; uniform mat4 uM; varying vec2 vT;\n"
+            // y is flipped so glReadPixels (bottom row first) gives the picture the right way up
+            + "void main(){ gl_Position = vec4(aPos.x, -aPos.y, 0.0, 1.0); vT = (uM * vec4(aTex, 0.0, 1.0)).xy; }";
+    private static final String FS =
+            "#extension GL_OES_EGL_image_external : require\n"
+            + "precision mediump float; varying vec2 vT; uniform samplerExternalOES uS;\n"
+            + "void main(){ gl_FragColor = texture2D(uS, vT); }";
+    private static final float[] POS = {-1, -1, 1, -1, -1, 1, 1, 1};
+    private static final float[] TEX = {0, 0, 1, 0, 0, 1, 1, 1};
+
+    private final FrameSource owner;
+    private HandlerThread thread;
+    private Handler h;
+    private EGLDisplay dpy = EGL14.EGL_NO_DISPLAY;
+    private EGLContext ctx = EGL14.EGL_NO_CONTEXT;
+    private EGLSurface pbuf = EGL14.EGL_NO_SURFACE;
+    private int oesTex, prog, aPos, aTex, uM, uS;
+    private int fbo, fboTex, fboW, fboH;
+    private SurfaceTexture st;
+    private Surface surface;
+    private volatile int vw, vh;
+    private volatile float par = 1f;
+    private volatile boolean released;
+    private final float[] mtx = new float[16];
+    private final FloatBuffer posBuf = floats(POS), texBuf = floats(TEX);
+    private ByteBuffer pixels;
+    private Bitmap bmp;
+    private final ByteArrayOutputStream jpeg = new ByteArrayOutputStream(128 * 1024);
+
+    GlGrabber(FrameSource owner) { this.owner = owner; }
+
+    void start(Ready ready) {
+        thread = new HandlerThread("fl-camera-gl");
+        thread.start();
+        h = new Handler(thread.getLooper());
+        h.post(() -> {
+            try {
+                setupEgl();
+                setupGl();
+                st = new SurfaceTexture(oesTex);
+                st.setOnFrameAvailableListener(this, h);
+                surface = new Surface(st);
+                ready.onSurface(surface);
+            } catch (Throwable t) {
+                Log.e(TAG, "GL setup failed", t);
+                owner.sink.status("error", "cam_err_decoder");
+            }
+        });
+    }
+
+    void setVideoSize(int w, int hgt, float pixelRatio) {
+        vw = w;
+        vh = hgt;
+        par = pixelRatio > 0 ? pixelRatio : 1f;
+    }
+
+    @Override
+    public void onFrameAvailable(SurfaceTexture t) {
+        if (released || st == null) return;
+        try {
+            st.updateTexImage(); // always take the picture, so the decoder never waits on us
+            if (vw <= 0 || vh <= 0 || !owner.wantFrame()) return;
+            st.getTransformMatrix(mtx);
+            float dispW = vw * par;
+            int tw = Math.min(owner.width, Math.round(dispW)) & ~1;
+            int th = Math.round(tw * vh / dispW) & ~1;
+            if (tw < 2 || th < 2) return;
+            ensureTarget(tw, th);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo);
+            GLES20.glViewport(0, 0, tw, th);
+            GLES20.glUseProgram(prog);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex);
+            GLES20.glUniform1i(uS, 0);
+            GLES20.glUniformMatrix4fv(uM, 1, false, mtx, 0);
+            GLES20.glEnableVertexAttribArray(aPos);
+            GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, posBuf);
+            GLES20.glEnableVertexAttribArray(aTex);
+            GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, texBuf);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            pixels.rewind();
+            GLES20.glReadPixels(0, 0, tw, th, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
+            pixels.rewind();
+            bmp.copyPixelsFromBuffer(pixels);
+            jpeg.reset();
+            bmp.compress(Bitmap.CompressFormat.JPEG, 78, jpeg);
+            owner.send(jpeg.toByteArray());
+        } catch (Throwable e) {
+            Log.w(TAG, "frame grab failed", e);
+        }
+    }
+
+    void release() {
+        if (released) return;
+        released = true;
+        if (h == null) return;
+        h.post(() -> {
+            if (surface != null) surface.release();
+            if (st != null) { st.setOnFrameAvailableListener(null); st.release(); }
+            if (dpy != EGL14.EGL_NO_DISPLAY) {
+                int[] t = {oesTex, fboTex};
+                GLES20.glDeleteTextures(2, t, 0);
+                if (fbo != 0) GLES20.glDeleteFramebuffers(1, new int[]{fbo}, 0);
+                if (prog != 0) GLES20.glDeleteProgram(prog);
+                EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+                if (pbuf != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, pbuf);
+                if (ctx != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(dpy, ctx);
+                EGL14.eglReleaseThread();
+            }
+            if (bmp != null) bmp.recycle();
+            thread.quitSafely();
+        });
+    }
+
+    // ---------- GL plumbing ----------
+
+    private void setupEgl() {
+        dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        int[] ver = new int[2];
+        if (!EGL14.eglInitialize(dpy, ver, 0, ver, 1)) throw new RuntimeException("eglInitialize");
+        int[] attrs = {
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_NONE};
+        EGLConfig[] cfg = new EGLConfig[1];
+        int[] n = new int[1];
+        if (!EGL14.eglChooseConfig(dpy, attrs, 0, cfg, 0, 1, n, 0) || n[0] == 0) throw new RuntimeException("eglChooseConfig");
+        ctx = EGL14.eglCreateContext(dpy, cfg[0], EGL14.EGL_NO_CONTEXT, new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+        if (ctx == EGL14.EGL_NO_CONTEXT) throw new RuntimeException("eglCreateContext");
+        pbuf = EGL14.eglCreatePbufferSurface(dpy, cfg[0], new int[]{EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE}, 0);
+        if (!EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx)) throw new RuntimeException("eglMakeCurrent");
+    }
+
+    private void setupGl() {
+        int[] t = new int[1];
+        GLES20.glGenTextures(1, t, 0);
+        oesTex = t[0];
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        prog = GLES20.glCreateProgram();
+        GLES20.glAttachShader(prog, shader(GLES20.GL_VERTEX_SHADER, VS));
+        GLES20.glAttachShader(prog, shader(GLES20.GL_FRAGMENT_SHADER, FS));
+        GLES20.glLinkProgram(prog);
+        int[] ok = new int[1];
+        GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, ok, 0);
+        if (ok[0] == 0) throw new RuntimeException("link: " + GLES20.glGetProgramInfoLog(prog));
+        aPos = GLES20.glGetAttribLocation(prog, "aPos");
+        aTex = GLES20.glGetAttribLocation(prog, "aTex");
+        uM = GLES20.glGetUniformLocation(prog, "uM");
+        uS = GLES20.glGetUniformLocation(prog, "uS");
+    }
+
+    private static int shader(int type, String src) {
+        int s = GLES20.glCreateShader(type);
+        GLES20.glShaderSource(s, src);
+        GLES20.glCompileShader(s);
+        int[] ok = new int[1];
+        GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0);
+        if (ok[0] == 0) throw new RuntimeException("shader: " + GLES20.glGetShaderInfoLog(s));
+        return s;
+    }
+
+    private void ensureTarget(int w, int hgt) {
+        if (fbo != 0 && w == fboW && hgt == fboH) return;
+        if (fbo != 0) {
+            GLES20.glDeleteFramebuffers(1, new int[]{fbo}, 0);
+            GLES20.glDeleteTextures(1, new int[]{fboTex}, 0);
+        }
+        int[] t = new int[1];
+        GLES20.glGenTextures(1, t, 0);
+        fboTex = t[0];
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTex);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, hgt, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glGenFramebuffers(1, t, 0);
+        fbo = t[0];
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, fboTex, 0);
+        if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) throw new RuntimeException("framebuffer incomplete");
+        fboW = w;
+        fboH = hgt;
+        pixels = ByteBuffer.allocateDirect(w * hgt * 4).order(ByteOrder.nativeOrder());
+        if (bmp != null) bmp.recycle();
+        bmp = Bitmap.createBitmap(w, hgt, Bitmap.Config.ARGB_8888);
+    }
+
+    private static FloatBuffer floats(float[] a) {
+        FloatBuffer b = ByteBuffer.allocateDirect(a.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        b.put(a).position(0);
+        return b;
+    }
+}

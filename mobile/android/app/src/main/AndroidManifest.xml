@@ -7,6 +7,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme">
 
         <activity
@@ -38,6 +39,10 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Wi-Fi cameras: read the shop network to find cameras; cameras and phone-webcam apps
+         speak plain http/rtsp on the local network, hence usesCleartextTraffic above. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- Face recognition needs the camera. Capacitor's WebView grants the getUserMedia request
          once this runtime permission is held, and prompts the user on first use. -->

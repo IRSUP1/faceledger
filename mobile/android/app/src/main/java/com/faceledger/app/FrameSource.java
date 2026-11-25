@@ -1,0 +1,66 @@
+package com.faceledger.app;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.SystemClock;
+
+/**
+ * One Wi-Fi camera feed. Subclasses turn the camera's video into JPEG pictures and hand them to the
+ * {@link Sink}; this base class paces them: at most {@code fps} pictures a second, and never a new one
+ * while the page is still working on the last (the page acknowledges each picture with ack()).
+ */
+abstract class FrameSource {
+    interface Sink {
+        void frame(byte[] jpeg);
+        /** status is "connecting", "live" or "error"; detail is an i18n key the page translates, or plain text. */
+        void status(String status, String detail);
+    }
+
+    final String url;
+    final int fps;
+    final int width;
+    final Sink sink;
+    private volatile boolean busy;
+    private volatile long lastSent;
+
+    FrameSource(String url, int fps, int width, Sink sink) {
+        this.url = url;
+        this.fps = Math.max(1, Math.min(10, fps));
+        this.width = Math.max(160, Math.min(1920, width));
+        this.sink = sink;
+    }
+
+    /** True when the page is ready for another picture and enough time has passed. */
+    boolean wantFrame() {
+        long now = SystemClock.elapsedRealtime();
+        // a picture the page never acknowledged (reload, crash) must not stall the feed for ever
+        if (busy && now - lastSent < 5000) return false;
+        return now - lastSent >= 1000L / fps;
+    }
+
+    void send(byte[] jpeg) {
+        busy = true;
+        lastSent = SystemClock.elapsedRealtime();
+        sink.frame(jpeg);
+    }
+
+    void ack() { busy = false; }
+
+    abstract void start();
+
+    abstract void stop();
+
+    static FrameSource create(Context ctx, String url, int fps, int width, Sink sink) {
+        String scheme = Uri.parse(url).getScheme();
+        scheme = scheme == null ? "" : scheme.toLowerCase();
+        switch (scheme) {
+            case "rtsp":
+                return new RtspSource(ctx, url, fps, width, sink);
+            case "http":
+            case "https":
+                return new HttpSource(url, fps, width, sink);
+            default:
+                throw new IllegalArgumentException("Camera address must start with rtsp:// or http://");
+        }
+    }
+}

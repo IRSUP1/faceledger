@@ -1,0 +1,140 @@
+package com.faceledger.app;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Wi-Fi cameras for the FaceLedger page (offline/src/cameras.js):
+ *   start({id, url, fps, width})  begin sending "frame" {id, jpeg(base64)} and "status" {id, status, detail}
+ *   ack({id})                     the page finished the last picture; the next may be sent
+ *   stop({id}), snapshot({url}) -> {jpeg}, scan() -> {found:[{ip, ports, guess}]}
+ */
+@CapacitorPlugin(name = "FLCamera")
+public class FLCameraPlugin extends Plugin {
+    private final Map<String, FrameSource> sources = new ConcurrentHashMap<>();
+    private final ExecutorService work = Executors.newCachedThreadPool();
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    @PluginMethod
+    public void start(PluginCall call) {
+        final String id = call.getString("id");
+        String url = call.getString("url");
+        if (id == null || url == null || url.trim().isEmpty()) { call.reject("id and url are needed"); return; }
+        stopSource(id);
+        FrameSource.Sink sink = new FrameSource.Sink() {
+            @Override
+            public void frame(byte[] jpeg) {
+                if (!sources.containsKey(id)) return;
+                JSObject o = new JSObject();
+                o.put("id", id);
+                o.put("jpeg", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+                notifyListeners("frame", o);
+            }
+
+            @Override
+            public void status(String status, String detail) {
+                if (!sources.containsKey(id)) return;
+                JSObject o = new JSObject();
+                o.put("id", id);
+                o.put("status", status);
+                o.put("detail", detail == null ? "" : detail);
+                notifyListeners("status", o);
+            }
+        };
+        try {
+            FrameSource src = FrameSource.create(getContext(), url.trim(), call.getInt("fps", 4), call.getInt("width", 960), sink);
+            sources.put(id, src);
+            src.start();
+            call.resolve();
+        } catch (IllegalArgumentException e) {
+            call.reject(e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        String id = call.getString("id");
+        if (id != null) stopSource(id);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void ack(PluginCall call) {
+        String id = call.getString("id");
+        FrameSource s = id == null ? null : sources.get(id);
+        if (s != null) s.ack();
+        call.resolve();
+    }
+
+    /** One picture, for the "Test connection" button. */
+    @PluginMethod
+    public void snapshot(final PluginCall call) {
+        String url = call.getString("url");
+        if (url == null || url.trim().isEmpty()) { call.reject("cam_need_url"); return; }
+        final AtomicBoolean done = new AtomicBoolean();
+        final String[] lastError = {""};
+        final FrameSource[] src = new FrameSource[1];
+        FrameSource.Sink sink = new FrameSource.Sink() {
+            @Override
+            public void frame(byte[] jpeg) {
+                if (!done.compareAndSet(false, true)) return;
+                JSObject o = new JSObject();
+                o.put("jpeg", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+                call.resolve(o);
+                main.post(() -> src[0].stop());
+            }
+
+            @Override
+            public void status(String status, String detail) {
+                if ("error".equals(status) && detail != null) lastError[0] = detail;
+            }
+        };
+        try {
+            src[0] = FrameSource.create(getContext(), url.trim(), 2, 1280, sink);
+        } catch (IllegalArgumentException e) {
+            call.reject(e.getMessage());
+            return;
+        }
+        src[0].start();
+        main.postDelayed(() -> {
+            if (!done.compareAndSet(false, true)) return;
+            src[0].stop();
+            call.reject(lastError[0].isEmpty() ? "cam_no_picture" : lastError[0]);
+        }, 15000);
+    }
+
+    @PluginMethod
+    public void scan(final PluginCall call) {
+        work.execute(() -> {
+            try {
+                call.resolve(LanScanner.scan());
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    private void stopSource(String id) {
+        FrameSource old = sources.remove(id);
+        if (old != null) old.stop();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        for (String id : sources.keySet()) stopSource(id);
+        work.shutdownNow();
+    }
+}
