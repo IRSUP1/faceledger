@@ -37,8 +37,14 @@ if (osName !== 'win') fs.chmodSync(path.join(out, path.basename(ff)), 0o755);
 if (server) fs.writeFileSync(path.join(out, 'bridge-server.json'), JSON.stringify({ serverUrl: server.replace(/\/+$/, '') }, null, 2));
 const name = path.basename(exe);
 fs.writeFileSync(path.join(out, 'README.txt'), [
-  'FaceLedger Camera Bridge',
+  'FaceLedger Camera Bridge / Camera Helper',
   '',
+  'OFFLINE EDITION (FaceLedger.htm on this PC) - Wi-Fi cameras such as Imou, Hikvision/Ezviz, Tapo, Reolink, or a phone running IP Webcam / DroidCam:',
+  '  Run ' + (osName === 'win' ? 'faceledger-bridge.exe' : './faceledger-bridge') + ' and keep it open. That is all - FaceLedger finds it by itself (Settings > Cameras).',
+  '  ' + (osName === 'win' ? 'To start it automatically with Windows run once:  faceledger-bridge.exe --install-startup' : 'To run it at startup:  ./faceledger-bridge --install-startup  (prints a systemd unit)'),
+  '  The PC and the cameras must be on the same Wi-Fi / router.',
+  '',
+  'ONLINE (web) EDITION - share this PC\'s cameras with the FaceLedger web app:',
   '1. Put this folder on a PC in the shop that is on the same network as the CCTV cameras / DVR.',
   '2. Run ' + name + '. Type the 8-digit code shown in the FaceLedger app (Settings > Cameras > Pair a camera bridge).',
   '3. Leave it running. ' + (osName === 'win' ? 'To start it automatically with Windows run:  ' + name + ' --install-startup' : 'To run it as a service:  ./' + name + ' --install-startup  (prints a systemd unit)'),

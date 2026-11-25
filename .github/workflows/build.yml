@@ -130,3 +130,32 @@ jobs:
         with:
           name: FaceLedger-Camera-Bridge-${{ runner.os }}
           path: bridge/dist/*-x64/
+
+  # A permanent download page for the Camera Helper (needed by the offline .htm on a PC for Wi-Fi cameras)
+  publish-camera-helper:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: camera-bridge
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FaceLedger-Camera-Bridge-Windows
+          path: win
+      - uses: actions/download-artifact@v4
+        with:
+          name: FaceLedger-Camera-Bridge-Linux
+          path: linux
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd win && zip -qr ../FaceLedger-Camera-Helper-Windows.zip .)
+          chmod +x linux/faceledger-bridge linux/ffmpeg 2>/dev/null || true
+          tar czf FaceLedger-Camera-Helper-Linux.tar.gz -C linux .
+          gh release view camera-helper >/dev/null 2>&1 || gh release create camera-helper --latest=false \
+            --title "FaceLedger Camera Helper (Wi-Fi cameras for the offline PC edition)" \
+            --notes "Windows: download the .zip, extract it, run faceledger-bridge.exe and keep it open (run it once with --install-startup to start with Windows). The offline FaceLedger.htm on the same PC then reads Wi-Fi cameras: Imou, Hikvision/Ezviz, Tapo, Reolink, IP Webcam, DroidCam, any RTSP camera."
+          gh release upload camera-helper FaceLedger-Camera-Helper-Windows.zip FaceLedger-Camera-Helper-Linux.tar.gz --clobber
