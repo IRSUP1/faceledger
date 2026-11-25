@@ -37,7 +37,9 @@
     setStatus(s, detail) {
       this.status = s;
       const T = root.I18N.t;
-      this.statusEl.textContent = s === 'live' ? '' : s === 'connecting' ? T('cam_connecting') : T('cam_error') + (detail ? ' · ' + detail : '');
+      // the platform may send an i18n key (e.g. helper_not_running) instead of raw text
+      const d = detail && /^[a-z_]+$/.test(detail) ? T(detail) : detail;
+      this.statusEl.textContent = s === 'live' ? '' : s === 'connecting' ? T('cam_connecting') : T('cam_error') + (d ? ' · ' + d : '');
       this.statusEl.classList.toggle('show', s !== 'live');
     }
     async start() {

@@ -15,6 +15,7 @@ import { createBackend } from '../../desktop/src/main/backend.js';
 import { createOfflineLicence } from '../../desktop/src/main/offline-licence.js';
 import { createGuard, protect } from './guard.js';
 import VaultCrypto from '../../shared/vault-crypto.js';
+import { createCameraManager } from './cameras.js';
 
 const SELLER = window.FL_SELLER || null; // filled in by the seller's Key Generator
 const VERSION = window.FL_VERSION || 'offline';
@@ -65,7 +66,8 @@ class SqlJsDriver {
 
 // ---------- persistence ----------
 let store = null, driver = null, localDb = null, seq = 0, saveTimer = null, saving = false, dirty = false, slot = 'A';
-let vaultKey = null, protMeta = null; // set when the owner turns on at-rest encryption
+let vaultKey = null, protMeta = null;
+let cams = null; // Wi-Fi/IP camera reader (Android plugin or the PC Camera Helper) // set when the owner turns on at-rest encryption
 let changesSinceAuto = 0;
 function markDirty() {
   dirty = true; changesSinceAuto++;
@@ -154,6 +156,11 @@ const ready = (async () => {
   });
   Object.assign(backend.handlers, platformHandlers());
   protect(backend, createGuard({ db: localDb, seller: SELLER }));
+  // Wi-Fi/IP cameras: start/stop readers whenever the camera list changes
+  cams = createCameraManager({ emit, getCameras: () => backend.localSettings().cameras });
+  if (!listeners.has('state')) listeners.set('state', new Set());
+  listeners.get('state').add(() => cams.sync());
+  cams.sync();
   await save();
   setInterval(() => backend.pushState(), 10 * 60e3); // licence countdown, backup reminder
   setTimeout(() => autoBackup.run({ reason: 'start' }), 5000);
@@ -287,8 +294,10 @@ function platformHandlers() {
       document.body.appendChild(f);
     }),
     'file.saveText': ({ name, content, ext }) => { download(new Blob([(ext === 'csv' ? '﻿' : '') + String(content)], { type: 'text/plain' }), name || 'export.' + (ext || 'txt')); return name; },
-    'camera.test': () => { throw err('CCTV streams need the online version with a camera bridge. Offline, connect the DVR with a USB HDMI capture card - it appears as a normal camera.'); },
-    'camera.status': () => ({}),
+    'camera.test': async ({ url }) => { backend.sess.require('cameras.manage'); return cams.snapshot(String(url || '')); },
+    'camera.status': () => (cams ? cams.status() : {}),
+    'camera.scan': async () => { backend.sess.require('cameras.manage'); return cams.scan(); },
+    'camera.helper': () => cams.helperInfo(),
     'bridge.list': () => [],
     'backup.list': () => [],
     'backup.status': async () => ({ lastExport: localDb.kvGet('backup.lastExport', 0), customers: localDb.get('SELECT COUNT(*) n FROM customers WHERE deleted = 0').n, auto: await autoBackup.status() }),
@@ -386,7 +395,7 @@ window.fl = {
     listeners.get(event).add(cb);
     return () => listeners.get(event).delete(cb);
   },
-  ackFrame() {},
+  ackFrame(id) { if (cams) cams.ack(id); },
   flush: () => flushAll(),
   // used by the automated tests (a real shop picks the folder with the browser's folder dialog)
   setBackupFolderForTest: async (dir) => { await ready; return autoBackup.useFolder(dir); },

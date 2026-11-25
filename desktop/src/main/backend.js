@@ -11,7 +11,7 @@ const licence = require('../shared/licence');
 
 const DEFAULT_LOCAL = {
   lang: 'bn',
-  cameras: [], // {id, name, kind:'webcam'|'stream', deviceId, url, bridgeId, enabled, fps}
+  cameras: [], // {id, name, kind:'webcam'|'stream', deviceId, facing, url, preset, ip, user, pass, sub, bridgeId, enabled, fps}
   recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 250, visitGapMin: 10, sound: true, minFace: 60 },
   idleLockMin: 0,
   printer: { deviceName: '', silent: false, paper: '80mm', autoPrint: false },
@@ -121,6 +121,10 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
           id: String(c.id || newId()), name: String(c.name || 'Camera').slice(0, 60), kind: c.kind === 'stream' ? 'stream' : 'webcam',
           deviceId: String(c.deviceId || ''), url: String(c.url || '').slice(0, 500), bridgeId: String(c.bridgeId || ''), enabled: !!c.enabled,
           fps: Math.min(10, Math.max(1, +c.fps || 5)),
+          // Wi-Fi camera form (brand preset + address) and the phone's lens choice
+          preset: ['imou', 'hikvision', 'tapo', 'reolink', 'ipwebcam', 'droidcam', 'custom'].includes(c.preset) ? c.preset : (c.kind === 'stream' ? 'custom' : ''),
+          ip: String(c.ip || '').trim().slice(0, 100), user: String(c.user || '').slice(0, 100), pass: String(c.pass || '').slice(0, 200),
+          sub: c.sub !== false, facing: c.facing === 'user' ? 'user' : 'environment',
         }));
       }
       cur.bridgeHost = { enabled: !!(cur.bridgeHost && cur.bridgeHost.enabled) };

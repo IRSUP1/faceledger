@@ -25,6 +25,7 @@
   const DAY = 86400000;
   const OFFLINE = window.fl.platform === 'offline';
   const WEB = window.fl.platform === 'web' || OFFLINE;
+  const ONLINE_WEB = window.fl.platform === 'web'; // only the web app reads CCTV through a paired bridge
 
   const S = {
     app: null, customers: [], byId: new Map(), photos: new Map(), products: [], settings: null,
@@ -1708,6 +1709,55 @@
     });
   }
 
+  // ---------- Wi-Fi / IP camera presets ----------
+  // Most Wi-Fi cameras speak RTSP; phones running a webcam app serve MJPEG over HTTP. Each preset turns
+  // "brand + IP + login" into the right address, so shopkeepers never have to type a stream URL.
+  const camCred = (o) => (o.user || o.pass ? `${encodeURIComponent(o.user || '')}:${encodeURIComponent(o.pass || '')}@` : '');
+  const CAM_PRESETS = {
+    imou: { label: 'Imou / Dahua', user: 'admin', sub: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/cam/realmonitor?channel=1&subtype=${o.sub ? 1 : 0}` },
+    hikvision: { label: 'Hikvision / Ezviz', user: 'admin', sub: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/Streaming/Channels/${o.sub ? 102 : 101}` },
+    tapo: { label: 'TP-Link Tapo', user: '', sub: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/${o.sub ? 'stream2' : 'stream1'}` },
+    reolink: { label: 'Reolink', user: 'admin', sub: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/h264Preview_01_${o.sub ? 'sub' : 'main'}` },
+    ipwebcam: { label: 'Phone: IP Webcam app', user: '', sub: false, url: (o) => `http://${camCred(o)}${o.ip}:8080/video` },
+    droidcam: { label: 'Phone: DroidCam app', user: '', sub: false, noAuth: true, url: (o) => `http://${o.ip}:4747/video` },
+    custom: { label: '', custom: true },
+  };
+  const camUrlFor = (c) => {
+    const p = CAM_PRESETS[c.preset];
+    if (!p || p.custom) return (c.url || '').trim();
+    return c.ip ? p.url({ ...c, ip: String(c.ip).trim() }) : '';
+  };
+  window.FLCamPresets = { CAM_PRESETS, camUrlFor }; // used by the automated tests
+  const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+
+  // Scan the shop's Wi-Fi for cameras and fill in the chosen camera's IP (and brand, when the ports give it away).
+  function scanDialog(cam, onPick) {
+    openDialog({
+      html: `<h2>${t('cam_find_title')}</h2><p class="muted">${t('cam_find_hint')}</p><div id="scanRes"><div class="muted">${t('cam_searching')}</div></div>
+        <div class="dlg-foot"><button type="button" data-close>${t('close')}</button></div>`,
+      async onOpen() {
+        let r;
+        try { r = await fl.call('camera.scan'); } catch (e) { const el = $('#scanRes'); if (el) el.innerHTML = `<div class="err">${esc(e.message || String(e))}</div>`; return; }
+        const el = $('#scanRes'); if (!el) return;
+        const found = (r && r.found) || [];
+        const kind = { imou: 'Imou / Dahua', rtsp: t('cam_guess_rtsp'), hikvision: 'Hikvision / Ezviz', ipwebcam: t('cam_guess_ipwebcam'), droidcam: 'DroidCam', http: t('cam_guess_http') };
+        el.innerHTML = found.length ? `<table class="ledger"><tbody>${found.map((h, i) => `<tr><td><b>${esc(h.ip)}</b><br><small class="muted">${esc(kind[h.guess] || '')} · ${t('cam_ports')} ${h.ports.map(Number).join(', ')}</small></td>
+            <td class="rowact"><button type="button" class="primary sm" data-pick="${i}">${t('cam_use')}</button></td></tr>`).join('')}</tbody></table>`
+          : `<div class="empty">${t('cam_none_found')}</div>`;
+        $$('[data-pick]', el).forEach((b) => (b.onclick = () => {
+          const h = found[+b.dataset.pick];
+          cam.ip = h.ip;
+          if (['imou', 'hikvision', 'ipwebcam', 'droidcam'].includes(h.guess)) cam.preset = h.guess;
+          else if (!CAM_PRESETS[cam.preset] || CAM_PRESETS[cam.preset].custom) cam.preset = 'imou';
+          if (!cam.user && CAM_PRESETS[cam.preset]) cam.user = CAM_PRESETS[cam.preset].user;
+          cam.url = camUrlFor(cam);
+          closeDialog();
+          onPick();
+        }));
+      },
+    });
+  }
+
   async function setCameras(body) {
     let devices = [];
     try {
@@ -1718,18 +1768,31 @@
     } catch (e) {}
     let bridgeList = [];
     try { bridgeList = await fl.call('bridge.list'); } catch (e) {}
+    let helper = null; // who reads Wi-Fi cameras here: the app itself (desktop, Android) or the PC Camera Helper
+    try { helper = await fl.call('camera.helper'); } catch (e) {}
+    const canScan = !!(helper && helper.available);
     const local = S.app.local;
     let cams = JSON.parse(JSON.stringify(local.cameras || []));
     const bridgeOpts = (sel) => `<option value="">${t('bridge_choose')}</option>` + bridgeList.map((b) => `<option value="${esc(b.id)}" ${b.id === sel ? 'selected' : ''}>${esc(b.name)} — ${b.online ? t('bridge_online') : t('bridge_offline')}</option>`).join('');
     const draw = () => {
       body.innerHTML = `<h2>${t('set_cameras')}</h2><div id="camList">${cams.map((c, i) => `<div class="cam-cfg" data-i="${i}">
           <div class="head"><input class="cname" value="${esc(c.name)}" placeholder="${t('cam_name')}"><label class="check" style="display:flex;gap:6px;white-space:nowrap"><input type="checkbox" class="cen" ${c.enabled ? 'checked' : ''}> ${t('cam_enabled')}</label><button type="button" class="danger crm">${t('cam_remove')}</button></div>
-          ${c.kind === 'webcam' ? `<label>${t('cam_device')}<select class="cdev"><option value="">${t('printer_default')}</option>${devices.map((d, j) => `<option value="${esc(d.deviceId)}" ${d.deviceId === c.deviceId ? 'selected' : ''}>${esc(d.label || 'Camera ' + (j + 1))}</option>`).join('')}</select></label>`
-            : `${WEB ? `<label>${t('bridge')}<select class="cbr">${bridgeOpts(c.bridgeId)}</select></label>` : ''}
-               <label>${t('cam_url')}<input class="curl" value="${esc(c.url)}" placeholder="rtsp://" autocomplete="off"></label><small class="muted">${t('cam_url_hint')}</small>
-               <div class="grid2"><label>${t('cam_fps')}<input class="cfps" type="number" min="1" max="10" value="${c.fps || 5}"></label><div style="align-self:end"><button type="button" class="ctest">${t('cam_test')}</button></div></div><div class="ctestres"></div>`}
+          ${c.kind === 'webcam' ? `<label>${t('cam_device')}<select class="cdev"><option value="">${t(isPhone ? 'cam_lens_auto' : 'printer_default')}</option>${devices.map((d, j) => `<option value="${esc(d.deviceId)}" ${d.deviceId === c.deviceId ? 'selected' : ''}>${esc(d.label || 'Camera ' + (j + 1))}</option>`).join('')}</select></label>
+               ${isPhone ? `<label>${t('cam_lens')}<select class="cface"><option value="environment" ${c.facing !== 'user' ? 'selected' : ''}>${t('cam_lens_back')}</option><option value="user" ${c.facing === 'user' ? 'selected' : ''}>${t('cam_lens_front')}</option></select></label><small class="muted">${t('cam_lens_hint')}</small>` : ''}`
+            : (() => {
+              const pk = CAM_PRESETS[c.preset] ? c.preset : 'custom', pr = CAM_PRESETS[pk];
+              return `${ONLINE_WEB ? `<label>${t('bridge')}<select class="cbr">${bridgeOpts(c.bridgeId)}</select></label>` : ''}
+               <label>${t('cam_brand')}<select class="cpreset">${Object.entries(CAM_PRESETS).map(([k, p]) => `<option value="${k}" ${k === pk ? 'selected' : ''}>${k === 'custom' ? t('cam_other') : esc(p.label)}</option>`).join('')}</select></label>
+               ${pr.custom ? `<label>${t('cam_url')}<input class="curl" value="${esc(c.url || '')}" placeholder="rtsp://" autocomplete="off"></label><small class="muted">${t('cam_url_hint')}</small>`
+                 : `<label>${t('cam_ip')}<div class="paidrow"><input class="cip" value="${esc(c.ip || '')}" placeholder="192.168.1.20" inputmode="decimal" autocomplete="off">${canScan ? `<button type="button" class="cscan">${t('cam_find')}</button>` : ''}</div></label>
+                 ${pr.noAuth ? '' : `<div class="grid2"><label>${t('cam_user')}<input class="cuser" value="${esc(c.user != null ? c.user : pr.user)}" autocomplete="off"></label><label>${t('cam_pass')}<input class="cpass" type="password" value="${esc(c.pass || '')}" autocomplete="new-password"></label></div>`}
+                 ${pr.sub ? `<label class="check"><input type="checkbox" class="csub" ${c.sub !== false ? 'checked' : ''}> ${t('cam_sub')}</label>` : ''}
+                 <small class="muted">${t('cam_help_' + pk)}</small>`}
+               <div class="grid2"><label>${t('cam_fps')}<input class="cfps" type="number" min="1" max="10" value="${c.fps || 4}"></label><div style="align-self:end"><button type="button" class="ctest">${t('cam_test')}</button></div></div><div class="ctestres"></div>`;
+            })()}
         </div>`).join('')}</div>
-        <div class="actions"><button id="addWeb">${t('cam_add_webcam')}</button>${OFFLINE ? '' : `<button id="addStream">${t('cam_add_stream')}</button>`}<span style="flex:1"></span><button class="primary" id="camSave">${t('save')}</button></div>
+        ${OFFLINE && helper && !helper.native && !helper.available ? `<div class="helper-box"><b>${t('helper_title')}</b><p class="muted" style="margin:4px 0 8px">${t('helper_body')}</p><button type="button" id="helperRecheck">${t('helper_check')}</button></div>` : ''}
+        <div class="actions"><button id="addWeb">${t(isPhone ? 'cam_add_phone' : 'cam_add_webcam')}</button><button id="addStream">${t('cam_add_wifi')}</button><span style="flex:1"></span><button class="primary" id="camSave">${t('save')}</button></div>
         ${OFFLINE ? `<p class="muted" style="margin-top:14px">${t('cctv_offline_hint')}</p>` : `<h2 style="margin-top:26px">${t('bridges')}</h2>`}
         <div class="${OFFLINE ? 'hidden' : ''}">
         ${!WEB ? `<label class="check" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:4px"><input type="checkbox" id="hostBridge" ${local.bridgeHost && local.bridgeHost.enabled ? 'checked' : ''}> <span>${t('bridge_host')}<br><small class="muted">${t('bridge_host_hint')}</small></span></label>` : ''}
@@ -1738,29 +1801,52 @@
       const read = () => $$('.cam-cfg', body).forEach((el) => {
         const c = cams[+el.dataset.i];
         c.name = $('.cname', el).value; c.enabled = $('.cen', el).checked;
-        if (c.kind === 'webcam') c.deviceId = $('.cdev', el).value;
-        else { c.url = $('.curl', el).value.trim(); c.fps = +$('.cfps', el).value || 5; const br = $('.cbr', el); if (br) c.bridgeId = br.value; }
+        if (c.kind === 'webcam') { c.deviceId = $('.cdev', el).value; const f = $('.cface', el); if (f) c.facing = f.value; }
+        else {
+          const v = (sel) => { const x = $(sel, el); return x ? x.value : undefined; };
+          c.preset = v('.cpreset') || 'custom';
+          if (CAM_PRESETS[c.preset].custom) c.url = (v('.curl') || '').trim();
+          else {
+            c.ip = (v('.cip') || '').trim();
+            if ($('.cuser', el)) { c.user = v('.cuser').trim(); c.pass = v('.cpass'); }
+            const sb = $('.csub', el); if (sb) c.sub = sb.checked;
+            c.url = camUrlFor(c);
+          }
+          c.fps = Math.max(1, Math.min(10, +v('.cfps') || 4));
+          const br = $('.cbr', el); if (br) c.bridgeId = br.value;
+        }
       });
       $$('.crm', body).forEach((b) => (b.onclick = () => { read(); cams.splice(+b.closest('.cam-cfg').dataset.i, 1); draw(); }));
       $$('.ctest', body).forEach((b) => (b.onclick = async () => {
         read();
         const el = b.closest('.cam-cfg'), res = $('.ctestres', el), c = cams[+el.dataset.i];
-        if (WEB && !c.bridgeId) { res.innerHTML = `<small class="err">${t('bridge_needed')}</small>`; return; }
+        if (ONLINE_WEB && !c.bridgeId) { res.innerHTML = `<small class="err">${t('bridge_needed')}</small>`; return; }
         res.innerHTML = `<small>${t('cam_testing')}</small>`;
         try { const img = await fl.call('camera.test', { url: c.url, bridgeId: c.bridgeId }); res.innerHTML = `<small class="minus">${t('cam_test_ok')}</small><br><img src="${img}">`; }
         catch (e) { res.innerHTML = `<small class="err">${esc(e.message)}</small>`; }
       }));
-      $('#addWeb').onclick = () => { read(); cams.push({ id: crypto.randomUUID(), name: 'Camera ' + (cams.length + 1), kind: 'webcam', deviceId: (devices[0] || {}).deviceId || '', enabled: true }); draw(); };
-      if ($('#addStream')) $('#addStream').onclick = () => {
+      $('#addWeb').onclick = () => { read(); cams.push({ id: crypto.randomUUID(), name: (isPhone ? t('cam_phone_name') : 'Camera') + ' ' + (cams.length + 1), kind: 'webcam', deviceId: isPhone ? '' : (devices[0] || {}).deviceId || '', facing: 'environment', enabled: true }); draw(); };
+      $('#addStream').onclick = () => {
         read();
         const online = bridgeList.find((b) => b.online) || bridgeList[0];
-        cams.push({ id: crypto.randomUUID(), name: 'CCTV ' + (cams.length + 1), kind: 'stream', url: '', fps: 5, enabled: true, bridgeId: WEB && online ? online.id : '' });
+        cams.push({ id: crypto.randomUUID(), name: t('cam_wifi_name') + ' ' + (cams.length + 1), kind: 'stream', preset: 'imou', ip: '', user: 'admin', pass: '', sub: true, url: '', fps: 4, enabled: true, bridgeId: ONLINE_WEB && online ? online.id : '' });
         draw();
       };
+      $$('.cpreset', body).forEach((sel) => (sel.onchange = () => {
+        read();
+        const c = cams[+sel.closest('.cam-cfg').dataset.i], p = CAM_PRESETS[sel.value];
+        if (p && !p.custom && !c.user) c.user = p.user;
+        if (p && !p.custom) c.url = camUrlFor(c);
+        draw();
+      }));
+      $$('.cscan', body).forEach((b) => (b.onclick = () => { read(); scanDialog(cams[+b.closest('.cam-cfg').dataset.i], () => draw()); }));
+      const hr = $('#helperRecheck'); if (hr) hr.onclick = () => renderSettings();
       $('#camSave').onclick = async () => {
         read();
-        if (WEB && cams.some((c) => c.kind === 'stream' && c.enabled && !c.bridgeId)) { toast(t('bridge_needed'), 'bad'); return; }
-        await saveLocal({ cameras: cams.slice(0, 4) }); applyCameras();
+        if (ONLINE_WEB && cams.some((c) => c.kind === 'stream' && c.enabled && !c.bridgeId)) { toast(t('bridge_needed'), 'bad'); return; }
+        const missing = cams.find((c) => c.kind === 'stream' && c.enabled && !c.url);
+        if (missing) { toast(t('cam_need_ip', { name: missing.name }), 'bad'); return; }
+        await saveLocal({ cameras: cams.slice(0, 8) }); applyCameras(); toast(t('saved'));
       };
       const hb = $('#hostBridge');
       if (hb) hb.onchange = async () => { await saveLocal({ bridgeHost: { enabled: hb.checked } }); setTimeout(() => renderSettings(), 2500); };

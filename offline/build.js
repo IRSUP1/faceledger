@@ -63,7 +63,7 @@ async function main() {
   const engine = scramble(await bundle(path.join(__dirname, 'src', 'main.js')));
   if (engine.split(SLOT).length !== 2) throw new Error('hidden key slot lost during scrambling');
   const css = read(path.join(DESK, 'renderer', 'styles.css'));
-  const csp = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src data: blob:; frame-src 'self' data: blob: about:; worker-src blob:; base-uri 'none'";
+  const csp = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src data: blob: http://127.0.0.1:47321; frame-src 'self' data: blob: about:; worker-src blob:; base-uri 'none'";
   const app = [
     '<!DOCTYPE html>',
     '<html lang="bn">',

@@ -1,0 +1,170 @@
+/*
+ * Wi-Fi / IP cameras for the offline edition.
+ *
+ * A web page cannot open RTSP connections, so the pictures come from one of two places:
+ *   - inside the Android app: the native FLCamera plugin (Android's own RTSP player + MJPEG reader)
+ *   - on a PC: the FaceLedger Camera Helper (the camera-bridge program in local mode, ffmpeg),
+ *     reached at http://127.0.0.1:47321
+ * Either way each picture reaches the recogniser as a 'cam-frame' (id, jpegBytes) event —
+ * the same contract the desktop edition uses — and the page acknowledges it with ackFrame(id)
+ * before the next one is sent, so a slow phone never builds up a backlog.
+ */
+export const HELPER = 'http://127.0.0.1:47321';
+
+const SOI0 = 0xff, SOI1 = 0xd8, EOI1 = 0xd9;
+const tr = (k) => (window.I18N && window.I18N.t ? window.I18N.t(k) : k);
+
+function nativeCap() {
+  const cap = window.Capacitor;
+  return cap && cap.isNativePlatform && cap.isNativePlatform() && cap.Plugins && cap.Plugins.FLCamera ? cap : null;
+}
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** Split a growing byte buffer into complete JPEGs (SOI ... EOI). */
+function splitJpegs(buf) {
+  const frames = [];
+  let start = -1, i = 0;
+  for (; i < buf.length - 1; i++) {
+    if (start < 0) { if (buf[i] === SOI0 && buf[i + 1] === SOI1) start = i; }
+    else if (buf[i] === SOI0 && buf[i + 1] === EOI1) { frames.push(buf.slice(start, i + 2)); start = -1; i++; }
+  }
+  const rest = start >= 0 ? buf.slice(start) : (buf.length && buf[buf.length - 1] === SOI0 ? buf.slice(-1) : new Uint8Array(0));
+  return { frames, rest: rest.length > 8 * 1024 * 1024 ? new Uint8Array(0) : rest };
+}
+
+export function createCameraManager({ emit, getCameras, helper = HELPER }) {
+  const running = new Map(); // id -> { url, stop }
+  const busy = new Map();
+  const status = new Map();
+  let listenersReady = false;
+
+  const setStatus = (id, s, detail) => { status.set(id, s); emit('cam-status', id, s, detail || ''); };
+  const deliver = (id, bytes) => {
+    if (busy.get(id)) return false; // the page is still working on the previous picture
+    busy.set(id, true);
+    if (status.get(id) !== 'live') setStatus(id, 'live');
+    emit('cam-frame', id, bytes);
+    return true;
+  };
+
+  // ---------- Android: native plugin ----------
+  function nativeListeners(cap) {
+    if (listenersReady) return;
+    listenersReady = true;
+    cap.addListener('FLCamera', 'frame', (d) => { if (d && running.has(d.id)) deliver(d.id, b64ToBytes(d.jpeg)); });
+    cap.addListener('FLCamera', 'status', (d) => { if (d && running.has(d.id) && d.status !== 'live') setStatus(d.id, d.status, d.detail); });
+  }
+  function startNative(cap, c) {
+    nativeListeners(cap);
+    setStatus(c.id, 'connecting');
+    cap.nativePromise('FLCamera', 'start', { id: c.id, url: c.url, fps: c.fps || 4, width: 960 })
+      .catch((e) => setStatus(c.id, 'error', (e && e.message) || String(e)));
+    return () => { cap.nativePromise('FLCamera', 'stop', { id: c.id }).catch(() => {}); };
+  }
+
+  // ---------- PC: the Camera Helper ----------
+  function startHelper(c) {
+    let stopped = false, ctl = null;
+    const url = `${helper}/stream?fps=${c.fps || 4}&width=1280&url=${encodeURIComponent(c.url)}`;
+    const why = async () => {
+      try { const s = await (await fetch(`${helper}/stream-status?url=${encodeURIComponent(c.url)}`)).json(); return s.detail || ''; } catch (e) { return ''; }
+    };
+    (async () => {
+      while (!stopped) {
+        setStatus(c.id, 'connecting');
+        let gotFrame = false;
+        try {
+          ctl = new AbortController();
+          const r = await fetch(url, { signal: ctl.signal });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+          const reader = r.body.getReader();
+          let buf = new Uint8Array(0), last = Date.now();
+          const watchdog = setInterval(async () => {
+            if (Date.now() - last > 12000) { const d = await why(); if (!stopped) setStatus(c.id, 'error', d || tr('cam_no_picture')); }
+          }, 4000);
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done || stopped) break;
+              const joined = new Uint8Array(buf.length + value.length);
+              joined.set(buf); joined.set(value, buf.length);
+              const { frames, rest } = splitJpegs(joined);
+              buf = rest;
+              if (frames.length) { last = Date.now(); gotFrame = true; deliver(c.id, frames[frames.length - 1]); } // newest picture only
+            }
+          } finally { clearInterval(watchdog); }
+        } catch (e) {
+          if (stopped) return;
+          const helperDown = e instanceof TypeError; // fetch could not reach the helper at all
+          setStatus(c.id, 'error', helperDown ? tr('helper_not_running') : String(e.message || e));
+        }
+        if (!stopped) await new Promise((r) => setTimeout(r, gotFrame ? 1000 : 5000));
+      }
+    })();
+    return () => { stopped = true; if (ctl) ctl.abort(); };
+  }
+
+  function wanted() {
+    return (getCameras() || []).filter((c) => c.enabled && c.kind === 'stream' && c.url && !c.bridgeId);
+  }
+
+  function sync() {
+    const want = new Map(wanted().map((c) => [c.id, c]));
+    for (const [id, r] of running) {
+      const c = want.get(id);
+      if (!c || c.url !== r.url || (c.fps || 4) !== r.fps) { r.stop(); running.delete(id); busy.delete(id); status.delete(id); }
+    }
+    const cap = nativeCap();
+    for (const c of want.values()) {
+      if (running.has(c.id)) continue;
+      const stop = cap ? startNative(cap, c) : startHelper(c);
+      running.set(c.id, { url: c.url, fps: c.fps || 4, stop });
+    }
+  }
+
+  function stopAll() { for (const r of running.values()) r.stop(); running.clear(); busy.clear(); }
+
+  // a backgrounded phone should not keep pulling video: stop, and pick up again when the app returns
+  if (nativeCap()) document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(); else sync(); });
+
+  function ack(id) {
+    busy.set(id, false);
+    const cap = nativeCap();
+    if (cap && running.has(id)) cap.nativePromise('FLCamera', 'ack', { id }).catch(() => {});
+  }
+
+  async function snapshot(url) {
+    const cap = nativeCap();
+    if (cap) { const r = await cap.nativePromise('FLCamera', 'snapshot', { url }); return 'data:image/jpeg;base64,' + r.jpeg; }
+    let res;
+    try { res = await fetch(`${helper}/snapshot?url=${encodeURIComponent(url)}`); } catch (e) { throw new Error(tr('helper_not_running')); }
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'HTTP ' + res.status);
+    const blob = await res.blob();
+    return new Promise((resolve) => { const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.readAsDataURL(blob); });
+  }
+
+  async function scan() {
+    const cap = nativeCap();
+    if (cap) return cap.nativePromise('FLCamera', 'scan', {});
+    try { return await (await fetch(`${helper}/scan`)).json(); } catch (e) { throw new Error(tr('helper_not_running')); }
+  }
+
+  async function helperInfo() {
+    if (nativeCap()) return { native: true, available: true };
+    try {
+      const r = await fetch(`${helper}/status`, { signal: AbortSignal.timeout ? AbortSignal.timeout(2500) : undefined });
+      const j = await r.json();
+      return { native: false, available: true, version: j.version };
+    } catch (e) { return { native: false, available: false }; }
+  }
+
+  return { sync, stopAll, ack, snapshot, scan, helperInfo, status: () => Object.fromEntries(status) };
+}
+
+export const _test = { splitJpegs };

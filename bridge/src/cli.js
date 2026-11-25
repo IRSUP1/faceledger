@@ -6,6 +6,10 @@
  *              faceledger-bridge --server https://your-domain --pair 12345678 --name "Back office PC"
  * After that:  faceledger-bridge                 (runs, reconnects on its own)
  * Options:     --config <file>   --install-startup (Windows: start with the PC)   --unpair   --status
+ *
+ * Not paired with a server? It runs as the FaceLedger Camera Helper: it lets the OFFLINE app
+ * (FaceLedger.htm) on this PC use Wi-Fi/IP cameras. Force that with --local; add --no-local
+ * to a paired bridge to skip the helper.
  */
 'use strict';
 const fs = require('fs');
@@ -13,6 +17,7 @@ const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const { CameraBridge } = require('./bridge');
+const { startLocalHelper } = require('./local');
 
 const VERSION = require('../package.json').version;
 const argv = process.argv.slice(2);
@@ -85,8 +90,11 @@ async function main() {
   let cfg = readJson(configFile) || {};
   if (flag('--unpair')) { save({ serverUrl: cfg.serverUrl }); console.log('Unpaired. Run again to pair with a new code.'); return; }
 
+  const baked = readJson(path.join(path.dirname(process.execPath), 'bridge-server.json')) || {};
+  const wantsPairing = arg('--pair') || arg('--server') || baked.serverUrl || cfg.serverUrl;
+  if (flag('--local') || (!cfg.token && !wantsPairing)) return runLocalOnly();
+
   if (!cfg.token || arg('--pair')) {
-    const baked = readJson(path.join(path.dirname(process.execPath), 'bridge-server.json')) || {};
     let serverUrl = arg('--server') || cfg.serverUrl || baked.serverUrl;
     if (!serverUrl) serverUrl = await ask('FaceLedger server address (e.g. https://faceledger.example.com): ');
     let code = arg('--pair');
@@ -109,12 +117,30 @@ async function main() {
   });
   bridge.on('status', (s, d) => log.info(`[status] ${s}${d ? ' - ' + d : ''}`));
   bridge.start();
+  if (!flag('--no-local')) startLocalHelper({ ffmpegPath: findFfmpeg(), log, version: VERSION }).catch((e) => log.warn('[helper] not started: ' + e.message));
   if (flag('--status')) setInterval(() => log.info('[info] ' + JSON.stringify(bridge.info())), 30000).unref();
   const quit = () => { log.info('stopping'); bridge.stop(); setTimeout(() => process.exit(0), 300); };
   process.on('SIGINT', quit);
   process.on('SIGTERM', quit);
   process.on('uncaughtException', (e) => log.error('[crash] ' + (e.stack || e.message)));
   process.on('unhandledRejection', (e) => log.error('[rejection] ' + (e && e.stack || e)));
+}
+
+// Offline shops: no server, just let FaceLedger.htm on this PC read the Wi-Fi/IP cameras.
+async function runLocalOnly() {
+  const log = makeLog();
+  try {
+    await startLocalHelper({ ffmpegPath: findFfmpeg(), log, version: VERSION, allowFiles: process.env.FL_BRIDGE_ALLOW_FILES === '1' });
+  } catch (e) {
+    if (e.code === 'EADDRINUSE') { console.log('The FaceLedger Camera Helper is already running on this PC.'); return; }
+    throw e;
+  }
+  console.log('\nFaceLedger Camera Helper is running. Keep this window open (or minimise it) while FaceLedger uses Wi-Fi cameras.');
+  console.log(process.platform === 'win32' ? 'To start it automatically with Windows, run it once with --install-startup.\n' : '');
+  const quit = () => { log.info('stopping'); setTimeout(() => process.exit(0), 200); };
+  process.on('SIGINT', quit);
+  process.on('SIGTERM', quit);
+  process.on('uncaughtException', (e) => log.error('[crash] ' + (e.stack || e.message)));
 }
 
 main().catch((e) => { console.error('\n' + e.message); process.exitCode = 1; });

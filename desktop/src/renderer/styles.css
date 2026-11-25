@@ -465,3 +465,5 @@ td{border-bottom:1px solid var(--line2)}
   .view { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   dialog, dialog.wide { padding-bottom: env(safe-area-inset-bottom); }
 }
+
+.helper-box{border:1px solid var(--warn,#c98a1b);border-radius:12px;padding:12px;margin-bottom:12px;border-color:var(--warn,#c98a1b);background:color-mix(in srgb,var(--warn,#c98a1b) 8%,transparent)}

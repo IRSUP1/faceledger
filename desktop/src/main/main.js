@@ -153,6 +153,8 @@ function registerIpc() {
       return 'data:image/jpeg;base64,' + jpeg.toString('base64');
     },
     'camera.status': () => Object.fromEntries([...streams].map(([id, s]) => [id, s.status])),
+    'camera.scan': async () => { backend.sess.require('cameras.manage'); return { found: await require('./lanscan').scanLan() }; },
+    'camera.helper': () => ({ native: true, available: true }),
     'backup.list': () => { backend.sess.require('backup.manage'); return listBackups().map((b) => ({ name: b.name, size: b.size })); },
     'backup.export': async () => {
       backend.sess.require('backup.manage');
