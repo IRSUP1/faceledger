@@ -219,6 +219,7 @@
       if (!this.stopped) this.retryTimer = setTimeout(() => this.start(), this.quickRetries-- > 0 ? 800 : 5000);
     }
     async onFrame(bytes) {
+      this.received = (this.received || 0) + 1; // pictures that arrived (vs shown), for diagnostics
       // in the background nothing is shown: keep only the newest picture and decode it when it is checked
       if (hidden()) { this.pending = bytes; this.ready = true; this.fresh = true; if (this.status !== 'live') this.setStatus('live'); return; }
       this.pending = null;

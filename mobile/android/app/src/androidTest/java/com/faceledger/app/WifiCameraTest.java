@@ -8,6 +8,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Bundle;
+import android.os.SystemClock;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -97,6 +98,22 @@ public class WifiCameraTest {
         Collector c = run(arg("rtspUrl", "rtsp://shop:L2AB34@10.0.2.2:8554/cam"), 4, 640, 90);
         assertTrue("got 4 pictures from RTSP; statuses " + c.statuses, c.frames.size() >= 4);
         assertRealPicture(c.frames.get(c.frames.size() - 1), 640);
+    }
+
+    /** How many pictures a second the native reader makes from a 10-a-second camera (page not involved). */
+    @Test
+    public void rtspPictureRate() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Collector c = new Collector(1000);
+        c.src = FrameSource.create(ctx, arg("rtspUrl", "rtsp://shop:L2AB34@10.0.2.2:8554/cam"), 12, 800, c);
+        c.src.start();
+        SystemClock.sleep(6000); // connect
+        int a = c.frames.size();
+        SystemClock.sleep(10_000);
+        int b = c.frames.size();
+        c.src.stop();
+        android.util.Log.i("FLTest", "NATIVE RTSP picture rate: " + (b - a) / 10.0 + " a second (camera sends 15)");
+        assertTrue("native reader makes pictures: " + (b - a), b - a >= 10);
     }
 
     @Test

@@ -129,11 +129,11 @@ public class BackgroundWatchTest {
         assertTrue("watch service running", FLWatchService.running);
 
         // smooth picture on screen: pictures shown per second, and the longest time the page was blocked
-        js("(function(){var v=[...window.__fl.vision.views.values()][0];window.__sm={s0:v.shown||0,d0:window.__fl.vision.stats.detections,longest:0,t0:Date.now()};"
+        js("(function(){var v=[...window.__fl.vision.views.values()][0];window.__sm={s0:v.shown||0,r0:v.received||0,d0:window.__fl.vision.stats.detections,longest:0,t0:Date.now()};"
                 + "try{new PerformanceObserver(function(l){l.getEntries().forEach(function(e){window.__sm.longest=Math.max(window.__sm.longest,e.duration)})}).observe({type:'longtask'})}catch(e){}})()");
         SystemClock.sleep(15_000);
         JSONObject sm = new JSONObject(new JSONObject("{\"v\":" + js("(function(){var v=[...window.__fl.vision.views.values()][0];var s=window.__sm;var sec=(Date.now()-s.t0)/1000;"
-                + "return JSON.stringify({fps:((v.shown||0)-s.s0)/sec,checks:(window.__fl.vision.stats.detections-s.d0)/sec,longest:Math.round(s.longest),engine:window.__fl.vision.backend})})()") + "}").getString("v"));
+                + "return JSON.stringify({fps:((v.shown||0)-s.s0)/sec,arrived:((v.received||0)-s.r0)/sec,checks:(window.__fl.vision.stats.detections-s.d0)/sec,longest:Math.round(s.longest),engine:window.__fl.vision.backend})})()") + "}").getString("v"));
         Log.i(TAG, "SMOOTH on screen: " + sm);
         // the simulated camera sends 10 a second; the emulator is far slower than a phone
         assertTrue("Wi-Fi camera picture at least 7 a second on screen: " + sm, sm.getDouble("fps") >= 7);
