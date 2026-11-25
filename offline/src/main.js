@@ -15,7 +15,7 @@ import { createBackend } from '../../desktop/src/main/backend.js';
 import { createOfflineLicence } from '../../desktop/src/main/offline-licence.js';
 import { createGuard, protect } from './guard.js';
 import VaultCrypto from '../../shared/vault-crypto.js';
-import { createBackground } from './background.js';
+import { createBackground, nativeDevice as nativeApp } from './background.js';
 import { createCameraManager } from './cameras.js';
 
 const SELLER = window.FL_SELLER || null; // filled in by the seller's Key Generator
@@ -178,8 +178,15 @@ const autoBackup = {
   async meta() { return (await idbGet(store, 'autoBackupMeta').catch(() => null)) || {}; },
   async setMeta(patch) { const m = { ...(await this.meta()), ...patch }; await idbPut(store, 'autoBackupMeta', m); return m; },
   async dir() { return idbGet(store, 'backupDir').catch(() => null); },
+  // Android app: the folder comes from Android's own picker ({native:true, uri, name})
   async permission(dir, ask) {
     if (!dir) return null;
+    if (dir.native) {
+      const cap = nativeApp();
+      if (!cap) return 'denied';
+      const r = await cap.nativePromise('FLDevice', 'backupFolderOk', { uri: dir.uri }).catch(() => ({}));
+      return r.ok ? 'granted' : 'prompt';
+    }
     if (!dir.queryPermission) return 'granted';
     let p = await dir.queryPermission({ mode: 'readwrite' });
     if (p !== 'granted' && ask) p = await dir.requestPermission({ mode: 'readwrite' });
@@ -188,9 +195,15 @@ const autoBackup = {
   async status() {
     const dir = await this.dir();
     const m = await this.meta();
-    return { supported: typeof window.showDirectoryPicker === 'function', folder: dir ? dir.name : null, permission: await this.permission(dir, false), last: m.last || 0, lastFile: m.file || '', error: m.error || '', size: m.size || 0 };
+    return { supported: !!nativeApp() || typeof window.showDirectoryPicker === 'function', folder: dir ? dir.name : null, permission: await this.permission(dir, false), last: m.last || 0, lastFile: m.file || '', error: m.error || '', size: m.size || 0 };
   },
   async choose() {
+    const cap = nativeApp();
+    if (cap) {
+      const r = await cap.nativePromise('FLDevice', 'backupPickFolder', {});
+      if (!r || !r.uri) return this.status(); // cancelled
+      return this.useFolder({ native: true, uri: r.uri, name: r.name || 'FaceLedger' });
+    }
     const dir = await window.showDirectoryPicker({ id: 'faceledger-backups', mode: 'readwrite', startIn: 'documents' });
     return this.useFolder(dir);
   },
@@ -206,7 +219,10 @@ const autoBackup = {
     try {
       const dir = await this.dir();
       if (!dir) return this.status();
-      if ((await this.permission(dir, ask)) !== 'granted') return this.status();
+      if ((await this.permission(dir, ask)) !== 'granted') {
+        if (dir.native && ask) throw new Error('The backup folder is no longer available. Choose it again.');
+        return this.status();
+      }
       const m = await this.meta();
       const today = new Date(Date.now() + 6 * 3600e3).toISOString().slice(0, 10);
       const name = `FaceLedger-auto-${today}.db`;
@@ -214,6 +230,15 @@ const autoBackup = {
       await flushAll();
       const bytes = driver.export();
       changesSinceAuto = 0;
+      if (dir.native) {
+        // Android: written natively into the chosen folder, checked, and only the newest KEEP kept
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        await nativeApp().nativePromise('FLDevice', 'backupWrite', { uri: dir.uri, name, base64: btoa(bin), keep: this.KEEP });
+        await this.setMeta({ last: Date.now(), file: name, size: bytes.length, error: '' });
+        emit('auto-backup', await this.status());
+        return this.status();
+      }
       const fh = await dir.getFileHandle(name, { create: true });
       const w = await fh.createWritable(); // written to a temporary file, swapped in on close
       await w.write(bytes);

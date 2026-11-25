@@ -40,6 +40,9 @@ const FAKE_CAPACITOR = () => {
     nativePromise(plugin, method, o) {
       window.__native.calls.push({ plugin, method, o: JSON.parse(JSON.stringify(o || {})), hidden: document.hidden, at: Date.now() });
       if (plugin === 'FLDevice' && method === 'status') return Promise.resolve({ notifications: true, battery: false, reopen: false, running: true, maker: 'xiaomi', sdk: 34 });
+      if (plugin === 'FLDevice' && method === 'backupPickFolder') return Promise.resolve({ uri: 'content://tree/primary%3ADocuments%2FFaceLedger', name: 'FaceLedger backups' });
+      if (plugin === 'FLDevice' && method === 'backupFolderOk') return Promise.resolve({ ok: true });
+      if (plugin === 'FLDevice' && method === 'backupWrite') return Promise.resolve({ size: atob(o.base64).length, name: o.name });
       return Promise.resolve({});
     },
   };
@@ -131,6 +134,18 @@ const FAKE_CAPACITOR = () => {
     if (!/500/.test(kn.o.body)) throw new Error('arrival notification lacks the due: ' + kn.o.body);
     ok(`arrival while hidden -> "${kn.o.title}: ${kn.o.body}"`);
     feed(null);
+
+    // automatic backup on the phone: Android's folder picker, then a real backup written there
+    await show();
+    await page.waitForSelector('[data-auto-setup]', { timeout: 15000 });
+    await page.click('[data-auto-setup]');
+    await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'backupWrite'), null, { timeout: 15000, polling: 250 });
+    const bw = (await calls('backupWrite'))[0];
+    const head = Buffer.from(bw.o.base64.slice(0, 24), 'base64').toString('latin1');
+    if (!/^FaceLedger-auto-\d{4}-\d{2}-\d{2}\.db$/.test(bw.o.name) || !head.startsWith('SQLite format 3')) throw new Error('bad backup: ' + bw.o.name + ' ' + head);
+    await page.waitForSelector('text=Backup saved to', { timeout: 10000 });
+    if (await page.isVisible('[data-auto-setup]')) throw new Error('backup banner still asks to set up');
+    ok(`automatic backup: Android folder picker, ${bw.o.name} written (${Math.round(atob(bw.o.base64).length / 1024)} KB, a real database)`);
 
     // back to the app, lock it, hide again: still watching behind the lock
     await show();

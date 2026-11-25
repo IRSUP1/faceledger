@@ -181,6 +181,10 @@
     bg_resume_title: 'FaceLedger stopped watching', bg_resume_text: 'Tap to start watching the counter again.',
     bg_channel_watch: 'Watching the counter', bg_channel_alerts: 'Customers at the counter',
     cam_err_permission: 'camera permission is off — allow it in the phone’s settings', cam_err_open: 'the phone camera could not be opened',
+    backup_offline_phone: 'Your data is stored only on this phone. If the phone is lost, broken or the app is removed, it is gone — turn on automatic backup to a folder (an SD card or Google Drive), or save a backup file regularly.',
+    auto_backup_hint_phone: 'Choose a folder once — on an SD card, or in Google Drive so the backup also leaves the phone. FaceLedger then saves a backup there by itself every day and keeps the last 30.',
+    auto_setup_banner_phone: 'Turn on automatic backup so your data is safe even if this phone is lost or broken.',
+    auto_paused_phone: 'Automatic backup is paused: the backup folder can no longer be used. Choose it again.',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -357,6 +361,10 @@
     bg_resume_title: 'FaceLedger দেখা বন্ধ করেছে', bg_resume_text: 'আবার কাউন্টার দেখা শুরু করতে চাপুন।',
     bg_channel_watch: 'কাউন্টার দেখা', bg_channel_alerts: 'কাউন্টারে ক্রেতা',
     cam_err_permission: 'ক্যামেরার অনুমতি বন্ধ — ফোনের সেটিংসে অনুমতি দিন', cam_err_open: 'ফোনের ক্যামেরা খোলা যায়নি',
+    backup_offline_phone: 'আপনার তথ্য শুধু এই ফোনে আছে। ফোন হারালে, নষ্ট হলে বা অ্যাপ মুছে ফেললে তা চলে যাবে — একটি ফোল্ডারে (SD কার্ড বা Google Drive) স্বয়ংক্রিয় ব্যাকআপ চালু করুন, অথবা নিয়মিত ব্যাকআপ ফাইল রাখুন।',
+    auto_backup_hint_phone: 'একবার একটি ফোল্ডার বেছে নিন — SD কার্ডে, অথবা Google Drive-এ যাতে ব্যাকআপ ফোনের বাইরেও থাকে। এরপর FaceLedger প্রতিদিন নিজে থেকে সেখানে ব্যাকআপ রাখবে এবং শেষ ৩০টি রাখবে।',
+    auto_setup_banner_phone: 'ফোন হারালে বা নষ্ট হলেও যেন তথ্য নিরাপদ থাকে, স্বয়ংক্রিয় ব্যাকআপ চালু করুন।',
+    auto_paused_phone: 'স্বয়ংক্রিয় ব্যাকআপ বন্ধ আছে: ব্যাকআপ ফোল্ডারটি আর ব্যবহার করা যাচ্ছে না। আবার বেছে নিন।',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

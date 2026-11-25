@@ -27,12 +27,20 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.PermissionState;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import androidx.activity.result.ActivityResult;
+import androidx.documentfile.provider.DocumentFile;
 
 /**
  * Things a web page cannot do inside the Android app:
@@ -60,6 +68,103 @@ public class FLDevicePlugin extends Plugin {
         JSObject o = new JSObject();
         o.put("customerId", id);
         instance.notifyListeners("open", o, true);
+    }
+
+    // ---------- automatic backup to a folder the owner picks once (Android's own folder picker) ----------
+
+    /** Opens Android's folder picker; resolves {uri, name}, or {} if the owner cancelled. */
+    @PluginMethod
+    public void backupPickFolder(PluginCall call) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        startActivityForResult(call, i, "backupFolderPicked");
+    }
+
+    @ActivityCallback
+    private void backupFolderPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != android.app.Activity.RESULT_OK || data == null || data.getData() == null) {
+            call.resolve(new JSObject());
+            return;
+        }
+        Uri tree = data.getData();
+        try {
+            getContext().getContentResolver().takePersistableUriPermission(tree,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Exception e) {
+            call.reject("This folder cannot be used for backups. Please choose another one.");
+            return;
+        }
+        DocumentFile dir = DocumentFile.fromTreeUri(getContext(), tree);
+        JSObject o = new JSObject();
+        o.put("uri", tree.toString());
+        o.put("name", dir != null && dir.getName() != null ? dir.getName() : "FaceLedger");
+        call.resolve(o);
+    }
+
+    /** Is the chosen folder still there and writable (permission kept)? */
+    @PluginMethod
+    public void backupFolderOk(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("ok", folder(call.getString("uri")) != null);
+        call.resolve(o);
+    }
+
+    private DocumentFile folder(String uri) {
+        if (uri == null) return null;
+        try {
+            Uri u = Uri.parse(uri);
+            boolean held = false;
+            for (android.content.UriPermission p : getContext().getContentResolver().getPersistedUriPermissions()) {
+                if (p.getUri().equals(u) && p.isWritePermission()) held = true;
+            }
+            DocumentFile d = DocumentFile.fromTreeUri(getContext(), u);
+            return held && d != null && d.exists() && d.canWrite() ? d : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Write {name} = base64 into the folder (replacing today's file), check it, keep the newest {keep}
+     *  files whose names match {pattern}. Resolves {size}. */
+    @PluginMethod
+    public void backupWrite(PluginCall call) {
+        final String uri = call.getString("uri"), name = call.getString("name"), b64 = call.getString("base64");
+        final String pattern = call.getString("pattern", "^FaceLedger-auto-\\d{4}-\\d{2}-\\d{2}\\.db$");
+        final int keep = call.getInt("keep", 30);
+        if (uri == null || name == null || b64 == null) { call.reject("missing data"); return; }
+        new Thread(() -> {
+            try {
+                DocumentFile dir = folder(uri);
+                if (dir == null) { call.reject("folder_lost"); return; }
+                byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                DocumentFile f = dir.findFile(name);
+                if (f == null) f = dir.createFile("application/octet-stream", name);
+                if (f == null) { call.reject("Could not create the backup file in this folder."); return; }
+                try (OutputStream os = getContext().getContentResolver().openOutputStream(f.getUri(), "wt")) {
+                    if (os == null) throw new java.io.IOException("cannot write");
+                    os.write(bytes);
+                }
+                long len = DocumentFile.fromSingleUri(getContext(), f.getUri()).length();
+                if (len != bytes.length) { call.reject("The backup file did not verify (" + len + " of " + bytes.length + " bytes)."); return; }
+                // keep the newest automatic backups only
+                List<String> autos = new ArrayList<>();
+                for (DocumentFile x : dir.listFiles()) if (x.isFile() && x.getName() != null && x.getName().matches(pattern)) autos.add(x.getName());
+                Collections.sort(autos, Collections.reverseOrder());
+                for (int i = keep; i < autos.size(); i++) {
+                    DocumentFile old = dir.findFile(autos.get(i));
+                    if (old != null) old.delete();
+                }
+                JSObject o = new JSObject();
+                o.put("size", bytes.length);
+                o.put("name", f.getName());
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        }, "fl-backup").start();
     }
 
     @PluginMethod
