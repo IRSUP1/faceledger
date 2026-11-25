@@ -16,6 +16,8 @@ const OUT = path.join(__dirname, 'out'); fs.mkdirSync(OUT, { recursive: true });
 const APP = path.join(TMP, 'FaceLedger.htm');
 personalise(path.join(__dirname, '..', 'dist', 'FaceLedger-template.htm'), APP, { trialDays: 7, name: 'Rafiq Tech' });
 const ok = (m) => console.log('  ✓ ' + m);
+// the same bundled ffmpeg the desktop app and camera bridge ship with
+const FFMPEG = require(require.resolve('ffmpeg-static', { paths: [path.join(__dirname, '..', '..', 'desktop'), path.join(__dirname, '..', '..', 'bridge')] }));
 const quiet = { info() {}, warn() {}, error: (...a) => console.error(...a), log() {} };
 
 (async () => {
@@ -64,7 +66,7 @@ const quiet = { info() {}, warn() {}, error: (...a) => console.error(...a), log(
     ok('counter camera says the Camera Helper is not running');
 
     // 2. start the helper (test mode reads a local video in place of the camera) and point the camera at it
-    helper = await startLocalHelper({ ffmpegPath: 'ffmpeg', log: quiet, version: 'test', allowFiles: true });
+    helper = await startLocalHelper({ ffmpegPath: FFMPEG, log: quiet, version: 'test', allowFiles: true });
     await page.evaluate((url) => window.fl.call('local.set', {
       cameras: [{ id: 'w1', name: 'Imou Ranger', kind: 'stream', preset: 'custom', url, fps: 4, enabled: true }],
       recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 300, visitGapMin: 10, sound: false, minFace: 50 },

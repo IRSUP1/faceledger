@@ -54,7 +54,7 @@ test('LAN scan finds open camera ports', async () => {
 test('Camera Helper refuses foreign pages and odd URLs', async (t) => {
   const { startLocalHelper } = require('../../bridge/src/local');
   const quiet = { info() {}, warn() {}, error() {}, log() {} };
-  const h = await startLocalHelper({ ffmpegPath: 'ffmpeg', log: quiet, port: 0, version: 'test' });
+  const h = await startLocalHelper({ ffmpegPath: require('ffmpeg-static'), log: quiet, port: 0, version: 'test' });
   t.after(() => h.close());
   const port = h.port;
   const get = (p, origin) => new Promise((res, rej) => {
