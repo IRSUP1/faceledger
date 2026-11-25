@@ -35,18 +35,21 @@ jobs:
       FL_SELLER_PHONE: ${{ vars.FL_SELLER_PHONE }}
       FL_TRIAL_DAYS: ${{ github.event.inputs.trial_days || '30' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '20'
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v3
+      # ubuntu runners ship with the Android SDK preinstalled (ANDROID_HOME); Gradle fetches
+      # any missing platform/build-tools itself.
+      - name: Show Android SDK
+        run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME"
 
       # Dependencies for building and personalising the offline template
       - name: Install build deps
