@@ -29,6 +29,7 @@ const step = (m) => console.log(`\n▶ ${m}`);
 const ok = (m) => console.log(`  ✓ ${m}`);
 const procs = [];
 let CUR = null;
+let ERRS = [];
 
 async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-web-'));
@@ -52,6 +53,7 @@ async function main() {
   const page = await ctx.newPage();
   CUR = page;
   const errors = [];
+  ERRS = errors;
   page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   const shot = async (n, p = page) => { await p.screenshot({ path: path.join(OUT, n + '.png') }); ok('screenshot ' + n); };
@@ -153,6 +155,7 @@ async function main() {
   step('phone-size layout (Android)');
   const phone = await browser.newContext({ viewport: { width: 393, height: 851 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['camera'] });
   const mp = await phone.newPage();
+  CUR = mp;
   mp.on('pageerror', (e) => errors.push('PAGEERROR(mobile) ' + e.message));
   await mp.goto(BASE + '/app/');
   await mp.waitForSelector('#actForm', { timeout: 60000 });
@@ -183,4 +186,4 @@ async function main() {
   console.log('\nWEB E2E PASSED');
 }
 
-main().catch(async (e) => { console.error('\nWEB E2E FAILED:', e); process.exitCode = 1; if (CUR) { try { await CUR.screenshot({ path: path.join(OUT, 'FAILED.png') }); console.error('body:', (await CUR.textContent('body')).slice(0, 400)); } catch (_) {} } }).finally(() => { for (const p of procs) try { p.kill('SIGTERM'); } catch (e) {} setTimeout(() => process.exit(), 500); });
+main().catch(async (e) => { console.error('\nWEB E2E FAILED:', e); process.exitCode = 1; if (CUR) { try { await CUR.screenshot({ path: path.join(OUT, 'FAILED.png') }); console.error('body:', (await CUR.textContent('body')).slice(0, 600)); console.error('url:', CUR.url()); console.error('visible screens:', await CUR.evaluate(() => [...document.querySelectorAll('body > *, #app > *, dialog[open]')].filter((e) => e.offsetParent !== null || e.tagName === 'DIALOG').map((e) => e.tagName + '#' + e.id + '.' + e.className).slice(0, 15).join(' | '))); } catch (_) {} } console.error('page errors:', ERRS.slice(-10).join('\n')); }).finally(() => { for (const p of procs) try { p.kill('SIGTERM'); } catch (e) {} setTimeout(() => process.exit(), 500); });
