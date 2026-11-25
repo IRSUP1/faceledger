@@ -18,6 +18,8 @@ const DEFAULT_LOCAL = {
   bridgeHost: { enabled: false }, // desktop only: share this PC's CCTV cameras with phones/tablets
   hideAmounts: false, // device-only: don't show due amounts on screen, so onlookers can't read them
   theme: 'light', // 'light' | 'dark' | 'auto' (follow the OS)
+  // phone app: keep watching the counter with the app in the background / screen off
+  background: { watch: true, notify: 'due', newFaces: true }, // notify: 'all' | 'due' | 'off'
 };
 
 const QUIET_CODES = ['bad_pin', 'invalid', 'locked', 'consent', 'licence', 'forbidden', 'opt_out', 'not_logged_in', 'offline', 'bad_credentials', 'device_limit'];
@@ -59,12 +61,20 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     return {
       ...DEFAULT_LOCAL, ...s,
       recognition: { ...DEFAULT_LOCAL.recognition, ...(s.recognition || {}) },
+      background: { ...DEFAULT_LOCAL.background, ...(s.background || {}) },
       printer: { ...DEFAULT_LOCAL.printer, ...(s.printer || {}) },
       bridgeHost: { ...DEFAULT_LOCAL.bridgeHost, ...(s.bridgeHost || {}) },
     };
   }
 
+  // remember who is signed in (setup, login or unlock), so the phone app can resume after a restart
+  let resumeId;
+  function rememberUser() {
+    const id = sess.staff ? sess.staff.id : null;
+    if (id && id !== resumeId) { resumeId = id; db.kvSet('resume.staff', id); }
+  }
   function appState() {
+    rememberUser();
     return {
       version: appVersion, platform,
       activated: offline || !!db.kvGet('device.token'),
@@ -102,13 +112,22 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     'auth.staff': () => svc.staffForLogin(),
     'auth.setupOwner': (a) => { const r = svc.setupOwner(a); pushState(); return r; },
     'auth.login': (a) => { const r = svc.login(a); pushState(); return r; },
+    // phone app restarted by Android (reboot / swiped away): continue watching as the last user, locked
+    'auth.resumeLast': () => {
+      if (sess.staff) return true;
+      const id = db.kvGet('resume.staff');
+      const row = id ? db.getRow('staff', id) : null;
+      const ok = sess.resumeLocked(row);
+      if (ok) pushState();
+      return ok;
+    },
     'auth.unlock': (a) => { const r = svc.unlock(a); pushState(); return r; },
     'auth.lock': () => { sess.lock(); pushState(); return true; },
-    'auth.logout': () => { svc.logout(); pushState(); return true; },
+    'auth.logout': () => { svc.logout(); resumeId = null; db.kvSet('resume.staff', null); pushState(); return true; },
     'local.get': () => localSettings(),
     'local.set': (a) => {
       const cur = localSettings();
-      const adminOnly = ['cameras', 'recognition', 'printer', 'bridgeHost'];
+      const adminOnly = ['cameras', 'recognition', 'printer', 'bridgeHost', 'background'];
       for (const k of Object.keys(a || {})) {
         if (!(k in DEFAULT_LOCAL)) continue;
         if (adminOnly.includes(k)) sess.require('cameras.manage');
@@ -128,6 +147,8 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
         }));
       }
       cur.bridgeHost = { enabled: !!(cur.bridgeHost && cur.bridgeHost.enabled) };
+      const bg = { ...DEFAULT_LOCAL.background, ...(cur.background || {}) };
+      cur.background = { watch: bg.watch !== false, notify: ['all', 'due', 'off'].includes(bg.notify) ? bg.notify : 'due', newFaces: bg.newFaces !== false };
       db.kvSet('local.settings', cur);
       pushState();
       return cur;

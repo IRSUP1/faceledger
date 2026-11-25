@@ -47,6 +47,9 @@ jobs:
       - name: Phone app layout (portrait + landscape, Bangla, back button, lock screen)
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/phone.js ../web/test/videos/face_a.y4m
+      - name: Phone app - background watching, alerts, lock, restart (Android plugins simulated)
+        working-directory: offline
+        run: xvfb-run -a -s "-screen 0 1366x900x24" node test/background.js ../web/test/videos/face_a.mp4 ../web/test/videos/face_b.mp4
       - name: Offline edition - power-cut test
         working-directory: offline
         run: node test/powercut.js

@@ -122,6 +122,15 @@ public class WifiCameraTest {
     }
 
     @Test
+    public void phoneCameraGivesPictures() throws Exception {
+        InstrumentationRegistry.getInstrumentation().getUiAutomation().grantRuntimePermission(
+                InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName(), android.Manifest.permission.CAMERA);
+        Collector c = run("phone:back", 3, 640, 60);
+        assertTrue("got 3 pictures from the phone camera; statuses " + c.statuses, c.frames.size() >= 3);
+        assertRealPicture(c.frames.get(c.frames.size() - 1), 0);
+    }
+
+    @Test
     public void scanRuns() throws Exception {
         assertNotNull(LanScanner.scan().getJSONArray("found"));
     }

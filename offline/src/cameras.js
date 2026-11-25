@@ -38,7 +38,7 @@ function splitJpegs(buf) {
   return { frames, rest: rest.length > 8 * 1024 * 1024 ? new Uint8Array(0) : rest };
 }
 
-export function createCameraManager({ emit, getCameras, helper = HELPER }) {
+export function createCameraManager({ emit, getCameras, helper = HELPER, keepInBackground = () => false }) {
   const running = new Map(); // id -> { url, stop }
   const busy = new Map();
   const status = new Map();
@@ -63,7 +63,7 @@ export function createCameraManager({ emit, getCameras, helper = HELPER }) {
   function startNative(cap, c) {
     nativeListeners(cap);
     setStatus(c.id, 'connecting');
-    cap.nativePromise('FLCamera', 'start', { id: c.id, url: c.url, fps: c.fps || 4, width: 960 })
+    cap.nativePromise('FLCamera', 'start', { id: c.id, url: c.url, fps: c.fps || 4, width: c.width || 960 })
       .catch((e) => setStatus(c.id, 'error', (e && e.message) || String(e)));
     return () => { cap.nativePromise('FLCamera', 'stop', { id: c.id }).catch(() => {}); };
   }
@@ -111,7 +111,12 @@ export function createCameraManager({ emit, getCameras, helper = HELPER }) {
   }
 
   function wanted() {
-    return (getCameras() || []).filter((c) => c.enabled && c.kind === 'stream' && c.url && !c.bridgeId);
+    const native = !!nativeCap();
+    return (getCameras() || []).filter((c) => c.enabled && (
+      (c.kind === 'stream' && c.url && !c.bridgeId)
+      // Android app: the phone's own camera goes through the native reader as well
+      || (native && c.kind === 'webcam')))
+      .map((c) => (c.kind === 'webcam' ? { ...c, url: 'phone:' + (c.facing === 'user' ? 'front' : 'back'), fps: 6, width: 720 } : c));
   }
 
   function sync() {
@@ -131,7 +136,8 @@ export function createCameraManager({ emit, getCameras, helper = HELPER }) {
   function stopAll() { for (const r of running.values()) r.stop(); running.clear(); busy.clear(); }
 
   // a backgrounded phone should not keep pulling video: stop, and pick up again when the app returns
-  if (nativeCap()) document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(); else sync(); });
+  // hidden app: keep the cameras only when background watching is on (they then send fewer pictures)
+  if (nativeCap()) document.addEventListener('visibilitychange', () => { if (document.hidden) { if (!keepInBackground()) stopAll(); } else sync(); });
 
   function ack(id) {
     busy.set(id, false);

@@ -25,6 +25,28 @@
 
         </activity>
 
+        <!-- keeps watching the counter with the app in the background / screen off -->
+        <service
+            android:name=".FLWatchService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="camera|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shop counter: recognises returning customers from Wi-Fi cameras and alerts the owner while the app is in the background" />
+        </service>
+
+        <!-- start watching again after the phone restarts or the app is updated -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -43,6 +65,18 @@
          speak plain http/rtsp on the local network, hence usesCleartextTraffic above. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <!-- Background watching: foreground service + its notification, keep the CPU and Wi-Fi awake
+         while the screen is off, start again after a restart, and (if the owner allows) reopen the
+         app by itself and run without battery restrictions. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Face recognition needs the camera. Capacitor's WebView grants the getUserMedia request
          once this runtime permission is held, and prompts the user on first use. -->

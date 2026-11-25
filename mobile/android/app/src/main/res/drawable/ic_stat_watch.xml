@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- status-bar icon: an eye inside a face frame (white, Android tints it) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M3,3h5v2H5v3H3V3zM16,3h5v5h-2V5h-3V3zM3,16h2v3h3v2H3v-5zM19,16h2v5h-5v-2h3v-3zM12,7.5c-3.6,0 -6.3,2.4 -7.5,4.5c1.2,2.1 3.9,4.5 7.5,4.5s6.3,-2.4 7.5,-4.5C18.3,9.9 15.6,7.5 12,7.5zM12,15a3,3 0,1 1,0 -6a3,3 0,0 1,0 6zM12,10.5a1.5,1.5 0,1 0,0 3a1.5,1.5 0,0 0,0 -3z"/>
+</vector>

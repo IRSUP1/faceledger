@@ -15,6 +15,7 @@ import { createBackend } from '../../desktop/src/main/backend.js';
 import { createOfflineLicence } from '../../desktop/src/main/offline-licence.js';
 import { createGuard, protect } from './guard.js';
 import VaultCrypto from '../../shared/vault-crypto.js';
+import { createBackground } from './background.js';
 import { createCameraManager } from './cameras.js';
 
 const SELLER = window.FL_SELLER || null; // filled in by the seller's Key Generator
@@ -67,6 +68,7 @@ class SqlJsDriver {
 // ---------- persistence ----------
 let store = null, driver = null, localDb = null, seq = 0, saveTimer = null, saving = false, dirty = false, slot = 'A';
 let vaultKey = null, protMeta = null;
+let bg = null; // Android: background watching (service, alerts, restart)
 let cams = null; // Wi-Fi/IP camera reader (Android plugin or the PC Camera Helper) // set when the owner turns on at-rest encryption
 let changesSinceAuto = 0;
 function markDirty() {
@@ -157,9 +159,11 @@ const ready = (async () => {
   Object.assign(backend.handlers, platformHandlers());
   protect(backend, createGuard({ db: localDb, seller: SELLER }));
   // Wi-Fi/IP cameras: start/stop readers whenever the camera list changes
-  cams = createCameraManager({ emit, getCameras: () => backend.localSettings().cameras });
+  bg = createBackground({ backend, emit });
+  cams = createCameraManager({ emit, getCameras: () => backend.localSettings().cameras, keepInBackground: () => bg.watching() });
   if (!listeners.has('state')) listeners.set('state', new Set());
-  listeners.get('state').add(() => cams.sync());
+  listeners.get('state').add(() => { cams.sync(); bg.apply(); });
+  await bg.start();
   cams.sync();
   await save();
   setInterval(() => backend.pushState(), 10 * 60e3); // licence countdown, backup reminder
@@ -312,6 +316,9 @@ function platformHandlers() {
     'camera.status': () => (cams ? cams.status() : {}),
     'camera.scan': async () => { backend.sess.require('cameras.manage'); return cams.scan(); },
     'camera.helper': () => cams.helperInfo(),
+    'device.status': () => bg.status(),
+    'device.openSettings': ({ what }) => bg.openSettings(String(what || 'app')),
+    'device.notify': (o) => bg.notify(o || {}),
     'bridge.list': () => [],
     'backup.list': () => [],
     'backup.status': async () => ({ lastExport: localDb.kvGet('backup.lastExport', 0), customers: localDb.get('SELECT COUNT(*) n FROM customers WHERE deleted = 0').n, auto: await autoBackup.status() }),
@@ -410,6 +417,10 @@ window.fl = {
     return () => listeners.get(event).delete(cb);
   },
   ackFrame(id) { if (cams) cams.ack(id); },
+  // Android app: the phone's own camera is read natively too (so it keeps working in the background)
+  get nativeWebcam() { const c = window.Capacitor; return !!(c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.FLCamera); },
+  get nativeDevice() { const c = window.Capacitor; return !!(c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.FLDevice); },
+  watchInBackground() { return !!(bg && bg.watching()); },
   flush: () => flushAll(),
   // used by the automated tests (a real shop picks the folder with the browser's folder dialog)
   setBackupFolderForTest: async (dir) => { await ready; return autoBackup.useFolder(dir); },

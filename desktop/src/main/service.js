@@ -125,7 +125,7 @@ class Service {
 
   // ---------- customers ----------
   listCustomers() {
-    this.session.require('customer.view');
+    this.session.requireWatch('customer.view');
     return this.db.all(`
       WITH voided AS (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL),
       dues AS (
@@ -176,8 +176,8 @@ class Service {
     };
   }
   faces() {
-    // Descriptors for the recogniser. Needs a logged-in user.
-    this.session.require('customer.view');
+    // Descriptors for the recogniser. Needs a logged-in user (also works behind the lock screen).
+    this.session.requireWatch('customer.view');
     return this.db.all("SELECT id, descriptors FROM customers WHERE deleted = 0 AND descriptors IS NOT NULL AND descriptors NOT IN ('null', '[]')")
       .map((r) => ({ id: r.id, descriptors: JSON.parse(r.descriptors) }));
   }
@@ -339,7 +339,7 @@ class Service {
 
   /** Called by the recogniser. Returns whether this counts as a new visit. */
   recordVisit({ id, camera, gapMinutes }) {
-    this.session.require('customer.view');
+    this.session.requireWatch('customer.view');
     this.customerOrThrow(id);
     const gap = Math.max(1, Math.min(24 * 60, Number(gapMinutes) || 10)) * 60000;
     const last = this.db.get('SELECT MAX(at) at FROM visits WHERE customer_id = ? AND deleted = 0', id).at || 0;

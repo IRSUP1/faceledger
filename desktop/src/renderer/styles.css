@@ -686,3 +686,10 @@ html.phone .banner button{min-height:38px;padding:4px 12px}
   html.phone .lockscreen .pinpad button{min-height:50px}
   html.phone .banner{padding:6px 12px}
 }
+
+/* background-running checklist (phone app) */
+.bg-h{font-size:15px;margin:20px 0 8px;display:flex;align-items:center;gap:8px}
+.bg-row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
+.bg-row .b{flex:1;min-width:0}.bg-row .b b{display:block}.bg-row .b small{color:var(--muted);line-height:1.35;display:block}
+.bg-ic{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;background:var(--warn-bg);color:var(--warn);font-weight:800}
+.bg-row.ok .bg-ic{background:var(--ok-bg);color:var(--ok)}

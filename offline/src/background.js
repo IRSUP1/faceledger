@@ -1,0 +1,78 @@
+/*
+ * Android app: keep watching the counter with the app in the background or the screen off.
+ *
+ *  - starts/stops the native watch service (permanent notification, CPU + Wi-Fi locks) whenever
+ *    background watching is on, someone is signed in and at least one camera is enabled
+ *  - tells the cameras to send fewer pictures while hidden (battery), normal again when shown
+ *  - after Android restarted the app (reboot, swiped away), continues as the last user, locked
+ *  - customer alerts as notifications; tapping one opens that customer
+ * In a normal browser none of this exists and every function is a no-op.
+ */
+const tr = (k) => (window.I18N && window.I18N.t ? window.I18N.t(k) : k);
+
+export function nativeDevice() {
+  const cap = window.Capacitor;
+  return cap && cap.isNativePlatform && cap.isNativePlatform() && cap.Plugins && cap.Plugins.FLDevice ? cap : null;
+}
+
+export function createBackground({ backend, emit }) {
+  const cap = nativeDevice();
+  let lastKey = '', pending = false;
+
+  const settings = () => backend.localSettings();
+  const signedIn = () => !!(backend.sess && backend.sess.staff);
+  const cams = () => (settings().cameras || []).filter((c) => c.enabled);
+
+  /** Should the app keep watching while hidden? */
+  function watching() {
+    if (!cap) return false;
+    const bg = settings().background || {};
+    return bg.watch !== false && signedIn() && cams().length > 0;
+  }
+
+  // Android only lets the camera service start while the app is on screen: changes made while hidden
+  // are applied when the app is shown again.
+  function apply() {
+    if (!cap) return;
+    if (document.hidden) { pending = true; return; }
+    pending = false;
+    const on = watching();
+    const camera = on && cams().some((c) => c.kind === 'webcam');
+    const lang = (window.I18N && window.I18N.getLang && window.I18N.getLang()) || '';
+    const key = [on, camera, lang].join('|');
+    if (key === lastKey) return;
+    lastKey = key;
+    cap.nativePromise('FLDevice', 'keepRunning', {
+      on, camera,
+      title: tr('bg_notif_title'), text: tr('bg_notif_text'),
+      resumeTitle: tr('bg_resume_title'), resumeText: tr('bg_resume_text'),
+      chWatch: tr('bg_channel_watch'), chAlert: tr('bg_channel_alerts'),
+    }).catch(() => { lastKey = ''; });
+  }
+
+  function onVisibility() {
+    if (!cap) return;
+    const hidden = document.hidden;
+    if (cap.Plugins.FLCamera) cap.nativePromise('FLCamera', 'setBackground', { on: hidden, fps: 3 }).catch(() => {});
+    if (!hidden && pending) apply();
+  }
+
+  async function start() {
+    if (!cap) return;
+    // reopened by Android after a restart: keep watching as the last user, behind the lock screen
+    try { await backend.invoke('auth.resumeLast'); } catch (e) { /* nobody to resume */ }
+    cap.addListener('FLDevice', 'open', (d) => { if (d && d.customerId) emit('open-customer', d.customerId); });
+    document.addEventListener('visibilitychange', onVisibility);
+    onVisibility();
+    apply();
+  }
+
+  function notify(o) {
+    if (!cap) return Promise.resolve(false);
+    return cap.nativePromise('FLDevice', 'notify', o).then(() => true).catch(() => false);
+  }
+  const status = () => (cap ? cap.nativePromise('FLDevice', 'status', {}) : Promise.resolve(null));
+  const openSettings = (what) => (cap ? cap.nativePromise('FLDevice', 'openSettings', { what }) : Promise.resolve(null));
+
+  return { native: !!cap, start, apply, watching, notify, status, openSettings };
+}

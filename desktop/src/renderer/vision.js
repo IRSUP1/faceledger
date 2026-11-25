@@ -8,6 +8,27 @@
 (function (root) {
   'use strict';
   const { FaceIndex, TemporalVoter, enrollmentQuality, distance } = root.FLMatcher;
+  // Android app: the phone's own camera also arrives as JPEG frames from the native reader
+  const framed = (cam) => cam.kind !== 'webcam' || !!(root.fl && root.fl.nativeWebcam);
+  const hidden = () => typeof document !== 'undefined' && document.hidden;
+  const bgWatch = () => !!(root.fl && root.fl.watchInBackground && root.fl.watchInBackground());
+
+  // Timers in a hidden page are slowed to once a minute by the browser; a worker's are not.
+  // While watching in the background the recogniser's pauses come from this worker.
+  let ticker = null, tickId = 0;
+  const waits = new Map();
+  function sleep(ms) {
+    if (!hidden()) return new Promise((r) => setTimeout(r, ms));
+    try {
+      if (!ticker) {
+        const src = 'onmessage=(e)=>setTimeout(()=>postMessage(e.data.id),e.data.ms)';
+        ticker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+        ticker.onmessage = (e) => { const r = waits.get(e.data); waits.delete(e.data); if (r) r(); };
+      }
+      const id = ++tickId;
+      return new Promise((r) => { waits.set(id, r); ticker.postMessage({ id, ms }); });
+    } catch (e) { return new Promise((r) => setTimeout(r, ms)); }
+  }
 
   class CameraView {
     constructor(cam, host) {
@@ -19,7 +40,7 @@
       this.statusEl = this.el.querySelector('.cam-status');
       this.overlay = this.el.querySelector('.overlay');
       this.octx = this.overlay.getContext('2d');
-      if (cam.kind === 'webcam') {
+      if (!framed(cam)) {
         this.display = document.createElement('video');
         this.display.muted = true; this.display.playsInline = true;
       } else {
@@ -43,7 +64,7 @@
       this.statusEl.classList.toggle('show', s !== 'live');
     }
     async start() {
-      if (this.cam.kind !== 'webcam') return; // frames arrive via onFrame
+      if (framed(this.cam)) return; // frames arrive via onFrame
       try {
         // with a chosen camera use it; otherwise hint a facing direction so phones pick a sensible lens
         const video = this.cam.deviceId ? { deviceId: { exact: this.cam.deviceId } } : { facingMode: { ideal: this.cam.facing || 'environment' } };
@@ -73,9 +94,9 @@
         if (this.status !== 'live') this.setStatus('live');
       } catch (e) { /* corrupt frame - skip */ }
     }
-    get width() { return this.cam.kind === 'webcam' ? this.display.videoWidth : this.display.width; }
-    get height() { return this.cam.kind === 'webcam' ? this.display.videoHeight : this.display.height; }
-    canDetect() { return this.ready && this.width > 0 && (this.cam.kind === 'webcam' ? this.display.readyState >= 2 : this.fresh); }
+    get width() { return framed(this.cam) ? this.display.width : this.display.videoWidth; }
+    get height() { return framed(this.cam) ? this.display.height : this.display.videoHeight; }
+    canDetect() { return this.ready && this.width > 0 && (framed(this.cam) ? this.fresh : this.display.readyState >= 2); }
     crop(box) {
       const side = Math.min(Math.max(box.width, box.height) * 1.7, this.width, this.height);
       const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
@@ -116,6 +137,7 @@
       this.views = new Map();
       this.index = new FaceIndex();
       this.ready = false; this.running = false; this.rr = 0; this.enroll = null;
+      this.stats = { loops: 0, detections: 0, background: 0, faces: 0 }; // for tests and diagnostics
       root.fl.on('cam-frame', (id, bytes) => {
         const v = this.views.get(id);
         const done = () => root.fl.ackFrame(id);
@@ -125,6 +147,8 @@
     }
     async init() {
       const tf = faceapi.tf;
+      // Android app: the GPU result polling must keep running while the app is hidden
+      if (root.fl && root.fl.nativeDevice) { try { tf.env().set('USE_SETTIMEOUTCUSTOM', true); } catch (e) { /* older tfjs */ } }
       try { await tf.setBackend('webgl'); } catch (e) { /* falls back to cpu */ }
       await tf.ready();
       const embedded = root.FL_EMBEDDED_MODELS; // single-file build: models are inside the page
@@ -184,23 +208,30 @@
 
     async loop() {
       if (!this.running) return;
-      // when the app is in the background (phone screen off, another app on top) stop detecting to save battery
-      if (typeof document !== 'undefined' && document.hidden) { setTimeout(() => this.loop(), 1000); return; }
+      const bg = hidden();
+      // in the background: keep watching only if the owner wants it (Android app); otherwise rest
+      if (bg && !bgWatch()) { await sleep(1000); this.loop(); return; }
       const s = this.o.settings();
       const started = performance.now();
       try {
         const views = [...this.views.values()].filter((v) => v.canDetect());
         if (this.ready && views.length) {
           const v = views[this.rr++ % views.length];
-          await this.detect(v, s);
+          await this.detect(v, s, bg);
         }
       } catch (e) { console.error('[vision]', e); }
-      const wait = Math.max(30, (s.intervalMs || 250) / Math.max(1, this.views.size) - (performance.now() - started));
-      setTimeout(() => this.loop(), wait);
+      this.stats.loops++;
+      // background: slower and nothing drawn, to save battery
+      const every = bg ? Math.max(450, s.intervalMs || 250) : (s.intervalMs || 250);
+      const wait = Math.max(30, every / Math.max(1, this.views.size) - (performance.now() - started));
+      await sleep(wait);
+      this.loop();
     }
 
-    async detect(v, s) {
+    async detect(v, s, background) {
       v.fresh = false;
+      this.stats.detections++;
+      if (background) this.stats.background++;
       const ssd = faceapi.nets.ssdMobilenetv1.isLoaded;
       const opts = s.mode === 'accurate'
         ? (ssd ? new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }) : new faceapi.TinyFaceDetectorOptions({ inputSize: 608, scoreThreshold: 0.45 }))
@@ -220,7 +251,8 @@
         } else { f.color = '#f5a524'; f.label = '?'; }
         return f;
       });
-      v.draw(faces);
+      if (background) { if (!v.blank) { v.clearOverlay(); v.blank = true; } } else { v.draw(faces); v.blank = false; }
+      if (faces.length) this.stats.faces++;
       this.o.onFaceCount && this.o.onFaceCount(v.cam.id, faces.length);
       const primary = faces.filter((f) => f.box.width >= minFace).sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
 

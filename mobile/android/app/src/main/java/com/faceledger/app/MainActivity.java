@@ -1,5 +1,6 @@
 package com.faceledger.app;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.WindowManager;
 import android.webkit.WebView;
@@ -26,11 +27,28 @@ public class MainActivity extends BridgeActivity {
                 if (wv != null && wv.canGoBack()) {
                     wv.goBack();
                 } else {
-                    setEnabled(false);
-                    getOnBackPressedDispatcher().onBackPressed();
-                    setEnabled(true);
+                    // nothing left to close: go to the home screen but keep running (and watching)
+                    moveTaskToBack(true);
                 }
             }
         });
+        handleIntent(getIntent());
+        // reopened by the watch service after a restart: keep watching from the background
+        if (getIntent() != null && getIntent().getBooleanExtra("fl_background", false)) moveTaskToBack(true);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+    }
+
+    /** Opened by tapping a customer alert: show that customer. */
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        String id = intent.getStringExtra("fl_customer");
+        if (id != null && !id.isEmpty()) FLDevicePlugin.openCustomer(id);
+        intent.removeExtra("fl_customer");
     }
 }

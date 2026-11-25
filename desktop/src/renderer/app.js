@@ -14,6 +14,9 @@
     reports: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6"/><rect x="12" y="7" width="3" height="10"/><rect x="17" y="13" width="3" height="4"/></svg>',
     settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
   };
+  // Android app: keep watching the counter in the background and behind the lock screen
+  const NATIVE = !!(window.fl && window.fl.nativeDevice);
+  const keepWatching = () => !!(window.fl && window.fl.watchInBackground && window.fl.watchInBackground());
   const amountsHidden = () => !!(S.app && S.app.local && S.app.local.hideAmounts);
   const highDueThreshold = () => Number((S.settings && S.settings.counter && S.settings.counter.highDue) || 0) || 0;
   const tagChips = (tags) => (tags || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => `<span class="chip ${x === 'bad-debt' ? 'owes' : x === 'vip' ? 'vip' : 'tag'}">${x === 'vip' ? t('tag_vip') : x === 'bad-debt' ? t('tag_bad') : esc(x)}</span>`).join(' ');
@@ -44,6 +47,15 @@
     visionState: 'loading', update: null, screen: '', revealDetail: false, hideGettingStarted: false,
   };
   let vision = null;
+  if (NATIVE) {
+    window.fl.notify = (o) => window.fl.call('device.notify', o).catch(() => {});
+    window.fl.on('open-customer', (id) => {
+      if (!S.app || S.screen !== 'main') { S.pendingOpen = id; return; }
+      if (!id) { setTab('counter'); return; } // "new face" alert: just show the counter
+      if (S.app.locked) { S.pendingOpen = id; return; }
+      setTab('counter'); showCustomer(id, false, false);
+    });
+  }
 
   // ---------- basics ----------
   function toast(msg, kind) {
@@ -338,6 +350,7 @@
     if (it) fl.call('app.canInstall').then((ok) => { it.classList.toggle('hidden', !ok); it.onclick = () => fl.call('app.install').then(updateChrome); }).catch(() => {});
     renderSyncPill(); renderBanners(); renderLock();
     if (OFFLINE) fl.call('backup.status').then((b) => { S.backup = b; renderBanners(); }).catch(() => {});
+    if (NATIVE) fl.call('device.status').then((st) => { S.bgStatus = st; renderBanners(); }).catch(() => {});
     if (vision && S.camKey !== camKey()) applyCameras();
     setupIdleLock();
   }
@@ -407,6 +420,9 @@
     else if (L.state === 'grace') out.push(['warn', L.reason === 'offline_soon' ? t('lic_offline_soon') : t('lic_grace', { n: L.daysLeft })]);
     const skew = S.app.sync && S.app.sync.clockSkew;
     if (skew && Math.abs(skew) > 5 * 60000) out.push(['warn', t('clock_wrong', { n: Math.round(Math.abs(skew) / 60000) })]);
+    if (NATIVE && S.bgStatus && keepWatching() && can('cameras.manage') && (!S.bgStatus.battery || !S.bgStatus.notifications)) {
+      out.push(['info', `${t('bg_banner')} <button data-goto="background">${t('bg_setup')}</button>`]);
+    }
     if (OFFLINE && S.backup && can('backup.manage')) {
       const A = S.backup.auto || {};
       const lastAny = Math.max(S.backup.lastExport || 0, A.last || 0);
@@ -426,9 +442,15 @@
   function renderLock() {
     const layer = $('#lockLayer');
     if (!layer) return;
-    if (!S.app.locked) { if (layer.innerHTML) { layer.innerHTML = ''; if (vision && vision.ready) vision.start(); } return; }
+    if (!S.app.locked) {
+      if (layer.innerHTML) {
+        layer.innerHTML = ''; if (vision && vision.ready) vision.start();
+        if (S.pendingOpen) { const id = S.pendingOpen; S.pendingOpen = null; setTab('counter'); showCustomer(id, false, false); }
+      }
+      return;
+    }
     if (layer.innerHTML) return;
-    if (vision) vision.stop();
+    if (vision && !keepWatching()) vision.stop(); // the phone app keeps watching behind the lock
     const pad = pinPad(async (pin) => { await fl.call('auth.unlock', { pin }); await refreshState(); });
     layer.innerHTML = `<div class="lockscreen"><div class="card"><h1>${t('locked_title')}</h1><p>${esc(S.app.me.name)}</p>${pad.html}
       <div class="dlg-foot"><button type="button" id="switchUser">${t('switch_user')}</button></div></div></div>`;
@@ -535,11 +557,11 @@
         onUnknown,
       });
       setVisionMsg(t('models_loading'));
-      vision.init().then(async () => { setVisionMsg(''); await reloadFaces(); if (!S.app.locked) vision.start(); })
+      vision.init().then(async () => { setVisionMsg(''); await reloadFaces(); if (!S.app.locked || keepWatching()) vision.start(); })
         .catch((e) => { console.error(e); setVisionMsg(t('models_failed') + ': ' + e.message); });
     }
     applyCameras();
-    if (vision.ready && !S.app.locked) { reloadFaces(); vision.start(); }
+    if (vision.ready && (!S.app.locked || keepWatching())) { reloadFaces(); vision.start(); }
   }
   function applyCameras() {
     const host = $('#camGrid');
@@ -562,18 +584,31 @@
         const r = await fl.call('svc.recordVisit', { id, camera: cam.name, gapMinutes: S.app.local.recognition.visitGapMin });
         if (r.newVisit) {
           const hi = highDueThreshold() > 0 && c.due >= highDueThreshold();
+          if (document.hidden || S.app.locked) alertArrival(c, hi);
           chime(c.due > 0, hi);
           greet(c);
+          if (S.app.locked) return; // behind the lock: logged and alerted, nothing opened
           if (S.tab !== 'counter') toast(`${c.name} — ${c.due > 0 ? t('amount_due') + ' ' + fmt(c.due) : t('no_dues')}`);
           if (!$('#dlg').open && now - (S.manualAt || 0) > 60000) { showCustomer(id, true, true); return; }
         }
       } catch (e) {}
     }
+    if (S.app.locked) return;
     const manualHold = !S.live && S.current && now - (S.manualAt || 0) < 60000;
     if (!$('#dlg').open && S.current !== id && S.tab === 'counter' && !manualHold && (!S.live || now - (S.liveSince || 0) > 8000)) showCustomer(id, true, false);
     if (S.unknown) hideUnknown();
   }
+  /** Phone app hidden or locked: tell the owner with a notification. */
+  function alertArrival(c, urgent) {
+    const bg = S.app.local.background || {};
+    if (!fl.notify || bg.notify === 'off' || (bg.notify !== 'all' && !(c.due > 0))) return;
+    const body = amountsHidden() ? t('notif_arrived') : c.due > 0 ? `${t('amount_due')} ${fmt(c.due)}` : t('no_dues');
+    fl.notify({ title: c.name, body: (urgent ? '⚠ ' : '') + body, customerId: c.id, urgent: !!urgent });
+  }
   function onUnknown(info) {
+    if ((document.hidden || S.app.locked) && fl.notify && (S.app.local.background || {}).newFaces !== false) {
+      fl.notify({ title: t('notif_new_face'), body: t('notif_new_face_b'), customerId: '' });
+    }
     if ($('#dlg').open || !can('customer.create')) return;
     S.unknown = info;
     const bar = $('#unkBar');
@@ -1516,7 +1551,7 @@
 
   // ---------- settings ----------
   function settingsTabs() {
-    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['products', 'set_products', can('product.manage') && hasFeature('inventory')], ['suppliers', 'set_suppliers', can('product.manage') && hasFeature('inventory')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')], ['privacy', 'set_privacy', true],
+    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['products', 'set_products', can('product.manage') && hasFeature('inventory')], ['suppliers', 'set_suppliers', can('product.manage') && hasFeature('inventory')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')], ['privacy', 'set_privacy', true], ['background', 'set_background', NATIVE && can('cameras.manage')],
       ['staff', 'set_staff', can('staff.manage')], ['sms', 'set_sms', can('settings.manage')], ['printer', 'set_printer', can('cameras.manage')], ['backup', 'set_backup', can('backup.manage')], ['activity', 'set_activity', can('settings.manage')]];
     return tabs.filter((x) => x[2]);
   }
@@ -1533,9 +1568,45 @@
       bar.onclick = () => { S.settingsOpen = false; renderSettings(); };
       body.before(bar);
     }
-    const fn = { about: setAbout, shop: setShop, products: setProducts, suppliers: setSuppliers, cameras: setCameras, recognition: setRecognition, privacy: setPrivacy, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
+    const fn = { about: setAbout, shop: setShop, products: setProducts, suppliers: setSuppliers, cameras: setCameras, background: setBackground, recognition: setRecognition, privacy: setPrivacy, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
     try { await fn(body); } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   }
+  // ---------- phone app: keep running in the background ----------
+  async function setBackground(body) {
+    const bg = { watch: true, notify: 'due', newFaces: true, ...(S.app.local.background || {}) };
+    let st = null;
+    try { st = await fl.call('device.status'); } catch (e) { /* not the Android app */ }
+    const maker = (st && st.maker) || '';
+    const makerName = /xiaomi|redmi|poco/.test(maker) ? 'Xiaomi' : /oppo|realme|oneplus/.test(maker) ? 'Oppo / Realme' : /vivo|iqoo/.test(maker) ? 'Vivo' : /samsung/.test(maker) ? 'Samsung'
+      : /huawei|honor/.test(maker) ? 'Huawei / Honor' : /tecno|infinix|itel|transsion/.test(maker) ? 'Tecno / Infinix' : '';
+    const row = (ok, title, sub, what) => `<div class="bg-row ${ok ? 'ok' : ''}"><span class="bg-ic">${ok ? '✓' : '!'}</span><div class="b"><b>${title}</b><small>${sub}</small></div>
+      ${ok ? `<span class="chip clear">${t('bg_ok')}</span>` : `<button type="button" class="primary" data-bgopen="${what}">${t('bg_allow')}</button>`}</div>`;
+    body.innerHTML = `<h2>${t('set_background')}</h2>
+      <p class="muted" style="margin-top:-6px">${t('bg_intro')}</p>
+      <div class="form">
+        <label class="check"><input type="checkbox" id="bgWatch" ${bg.watch ? 'checked' : ''}> ${t('bg_watch')}</label>
+        <label>${t('bg_notify')}<select id="bgNotify">
+          <option value="due" ${bg.notify === 'due' ? 'selected' : ''}>${t('bg_notify_due')}</option>
+          <option value="all" ${bg.notify === 'all' ? 'selected' : ''}>${t('bg_notify_all')}</option>
+          <option value="off" ${bg.notify === 'off' ? 'selected' : ''}>${t('bg_notify_off')}</option></select></label>
+        <label class="check"><input type="checkbox" id="bgNew" ${bg.newFaces ? 'checked' : ''}> ${t('bg_newfaces')}</label>
+      </div>
+      ${st ? `<h3 class="bg-h">${t('bg_android_h')} ${st.running ? `<span class="chip clear">${t('bg_running')}</span>` : ''}</h3>
+        ${row(st.notifications, t('bg_r_notif'), t('bg_r_notif_s'), 'notifications')}
+        ${row(st.battery, t('bg_r_battery'), t('bg_r_battery_s'), 'battery')}
+        ${row(st.reopen, t('bg_r_reopen'), t('bg_r_reopen_s'), 'overlay')}
+        <div class="bg-row"><span class="bg-ic">⚙</span><div class="b"><b>${t('bg_r_maker')}${makerName ? ' · ' + makerName : ''}</b><small>${t('bg_r_maker_s')}</small></div><button type="button" data-bgopen="autostart">${t('bg_open')}</button></div>
+        <p class="muted" style="margin-top:10px"><small>${t('bg_note')}</small></p>` : ''}`;
+    const save = async () => {
+      await saveLocal({ background: { watch: $('#bgWatch').checked, notify: $('#bgNotify').value, newFaces: $('#bgNew').checked } });
+      if (vision && vision.ready && keepWatching()) vision.start();
+    };
+    $('#bgWatch').onchange = save; $('#bgNotify').onchange = save; $('#bgNew').onchange = save;
+    $$('[data-bgopen]', body).forEach((b) => (b.onclick = () => fl.call('device.openSettings', { what: b.dataset.bgopen }).catch(() => {})));
+  }
+  // coming back from Android's settings: show the new state
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.tab === 'settings' && S.settingsTab === 'background') renderSettings(); });
+
   const saveLocal = async (patch) => { S.app.local = await call('local.set', patch); toast(t('saved')); };
 
   function setAbout(body) {
@@ -1838,8 +1909,8 @@
     const draw = () => {
       body.innerHTML = `<h2>${t('set_cameras')}</h2><div id="camList">${cams.map((c, i) => `<div class="cam-cfg" data-i="${i}">
           <div class="head"><input class="cname" value="${esc(c.name)}" placeholder="${t('cam_name')}"><label class="check" style="display:flex;gap:6px;white-space:nowrap"><input type="checkbox" class="cen" ${c.enabled ? 'checked' : ''}> ${t('cam_enabled')}</label><button type="button" class="danger crm">${t('cam_remove')}</button></div>
-          ${c.kind === 'webcam' ? `<label>${t('cam_device')}<select class="cdev"><option value="">${t(isPhone ? 'cam_lens_auto' : 'printer_default')}</option>${devices.map((d, j) => `<option value="${esc(d.deviceId)}" ${d.deviceId === c.deviceId ? 'selected' : ''}>${esc(d.label || 'Camera ' + (j + 1))}</option>`).join('')}</select></label>
-               ${isPhone ? `<label>${t('cam_lens')}<select class="cface"><option value="environment" ${c.facing !== 'user' ? 'selected' : ''}>${t('cam_lens_back')}</option><option value="user" ${c.facing === 'user' ? 'selected' : ''}>${t('cam_lens_front')}</option></select></label><small class="muted">${t('cam_lens_hint')}</small>` : ''}`
+          ${c.kind === 'webcam' ? `<label class="${NATIVE ? 'hidden' : ''}">${t('cam_device')}<select class="cdev"><option value="">${t(isPhone ? 'cam_lens_auto' : 'printer_default')}</option>${devices.map((d, j) => `<option value="${esc(d.deviceId)}" ${d.deviceId === c.deviceId ? 'selected' : ''}>${esc(d.label || 'Camera ' + (j + 1))}</option>`).join('')}</select></label>
+               ${isPhone ? `<label>${t('cam_lens')}<select class="cface"><option value="environment" ${c.facing !== 'user' ? 'selected' : ''}>${t('cam_lens_back')}</option><option value="user" ${c.facing === 'user' ? 'selected' : ''}>${t('cam_lens_front')}</option></select></label>${NATIVE ? '' : `<small class="muted">${t('cam_lens_hint')}</small>`}` : ''}`
             : (() => {
               const pk = CAM_PRESETS[c.preset] ? c.preset : 'custom', pr = CAM_PRESETS[pk];
               return `${ONLINE_WEB ? `<label>${t('bridge')}<select class="cbr">${bridgeOpts(c.bridgeId)}</select></label>` : ''}

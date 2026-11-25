@@ -1,8 +1,15 @@
 package com.faceledger.app;
 
+import android.Manifest;
+import android.app.Notification;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
@@ -10,13 +17,19 @@ import android.util.Base64;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -27,10 +40,150 @@ import java.io.FileOutputStream;
  *                                Android share sheet: Files, Google Drive, WhatsApp, email...
  *   print({html, name})          print a receipt or report through Android printing
  *                                (Wi-Fi / Bluetooth printers via their print service, or Save as PDF)
+ *   keepRunning({on, camera, texts})  start/stop the background watch service
+ *   status()                     what Android allows: notifications, battery, reopen-after-restart
+ *   openSettings({what})         battery | overlay | notifications | autostart | app
+ *   notify({title, body, customerId, urgent})   a customer alert; tapping it opens that customer
+ *   event "open" {customerId}    the owner tapped an alert
  */
-@CapacitorPlugin(name = "FLDevice")
+@CapacitorPlugin(name = "FLDevice", permissions = { @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }) })
 public class FLDevicePlugin extends Plugin {
     private WebView printView; // kept alive until the print job has its pages
+    private static FLDevicePlugin instance;
+
+    @Override
+    public void load() { instance = this; }
+
+    /** Called by MainActivity when the app is opened from an alert. */
+    static void openCustomer(String id) {
+        if (instance == null || id == null) return;
+        JSObject o = new JSObject();
+        o.put("customerId", id);
+        instance.notifyListeners("open", o, true);
+    }
+
+    @PluginMethod
+    public void keepRunning(PluginCall call) {
+        Context c = getContext();
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        SharedPreferences.Editor e = FLWatchService.prefs(c).edit().putBoolean("watch", on);
+        for (String k : new String[]{"title", "text", "resumeTitle", "resumeText", "chWatch", "chAlert"}) {
+            String v = call.getString(k);
+            if (v != null) e.putString(k, v);
+        }
+        e.apply();
+        Intent svc = new Intent(c, FLWatchService.class);
+        if (on) {
+            svc.putExtra("camera", Boolean.TRUE.equals(call.getBoolean("camera", false)));
+            try {
+                ContextCompat.startForegroundService(c, svc);
+            } catch (Exception ex) {
+                call.reject(String.valueOf(ex.getMessage()));
+                return;
+            }
+        } else {
+            c.stopService(svc);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void status(PluginCall call) {
+        Context c = getContext();
+        JSObject o = new JSObject();
+        o.put("notifications", NotificationManagerCompat.from(c).areNotificationsEnabled());
+        PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        o.put("battery", Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(c.getPackageName()));
+        o.put("reopen", Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c));
+        o.put("running", FLWatchService.running);
+        o.put("maker", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase());
+        o.put("sdk", Build.VERSION.SDK_INT);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void openSettings(PluginCall call) {
+        String what = call.getString("what", "app");
+        Context c = getContext();
+        String pkg = c.getPackageName();
+        try {
+            if ("notifications".equals(what)) {
+                if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+                    requestPermissionForAlias("notifications", call, "notificationsResult");
+                    return;
+                }
+                Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg);
+                getActivity().startActivity(i);
+            } else if ("battery".equals(what) && Build.VERSION.SDK_INT >= 23) {
+                @SuppressWarnings("BatteryLife")
+                Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg));
+                getActivity().startActivity(i);
+            } else if ("overlay".equals(what) && Build.VERSION.SDK_INT >= 23) {
+                getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + pkg)));
+            } else if ("autostart".equals(what)) {
+                if (!openMakerAutostart()) openAppDetails(pkg);
+            } else {
+                openAppDetails(pkg);
+            }
+            call.resolve();
+        } catch (Exception e) {
+            try { openAppDetails(pkg); call.resolve(); } catch (Exception e2) { call.reject(String.valueOf(e2.getMessage())); }
+        }
+    }
+
+    @PermissionCallback
+    private void notificationsResult(PluginCall call) { call.resolve(); }
+
+    private void openAppDetails(String pkg) {
+        getActivity().startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
+    }
+
+    /** The "auto-start" / "background" screens phone makers add on top of Android. */
+    private boolean openMakerAutostart() {
+        String[][] screens = {
+                {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},     // Xiaomi, Redmi, POCO
+                {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"}, // Oppo, Realme
+                {"com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"},
+                {"com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"},
+                {"com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"},
+                {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"}, // Vivo, iQOO
+                {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"},
+                {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"}, // Huawei, Honor
+                {"com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                {"com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity"},                    // Tecno, Infinix, itel
+                {"com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"},               // Samsung
+                {"com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity"},
+        };
+        for (String[] s : screens) {
+            Intent i = new Intent().setComponent(new ComponentName(s[0], s[1])).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (i.resolveActivity(getContext().getPackageManager()) != null) {
+                try { getContext().startActivity(i); return true; } catch (Exception ignored) { /* try the next */ }
+            }
+        }
+        return false;
+    }
+
+    @PluginMethod
+    public void notify(PluginCall call) {
+        Context c = getContext();
+        FLWatchService.channels(c);
+        if (!NotificationManagerCompat.from(c).areNotificationsEnabled()) { call.resolve(); return; }
+        String id = call.getString("customerId");
+        int nid = 5000 + Math.abs((id == null ? "new" : id).hashCode() % 4000);
+        Notification n = new NotificationCompat.Builder(c, FLWatchService.CH_ALERT)
+                .setSmallIcon(R.drawable.ic_stat_watch)
+                .setContentTitle(call.getString("title", "FaceLedger"))
+                .setContentText(call.getString("body", ""))
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(call.getString("body", "")))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setAutoCancel(true)
+                .setDefaults(Boolean.TRUE.equals(call.getBoolean("urgent", false)) ? NotificationCompat.DEFAULT_ALL : NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_LIGHTS)
+                .setContentIntent(FLWatchService.openApp(c, id == null ? "" : id, nid))
+                .build();
+        try { NotificationManagerCompat.from(c).notify(nid, n); } catch (SecurityException ignored) { /* permission removed */ }
+        call.resolve();
+    }
 
     @PluginMethod
     public void share(PluginCall call) {

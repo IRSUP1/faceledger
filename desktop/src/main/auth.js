@@ -56,6 +56,21 @@ class Session {
     if (!this.can(perm)) throw err('Your role is not allowed to do this', 'forbidden');
     return this.staff;
   }
+  /** For the counter camera only (face list, customer names/dues, visits): keeps working behind the
+   *  lock screen, so a locked phone still watches the counter. Everything else stays locked. */
+  requireWatch(perm) {
+    if (!this.staff) throw err('Please log in again', 'not_logged_in');
+    if (!this.can(perm)) throw err('Your role is not allowed to do this', 'forbidden');
+    return this.staff;
+  }
+  /** After the app was restarted by the phone (reboot, swipe-away): continue as this staff member,
+   *  but locked, so the PIN is needed before anyone can use the app. */
+  resumeLocked(staff) {
+    if (!staff || !staff.active || staff.deleted) return false;
+    this.staff = { id: staff.id, name: staff.name, role: staff.role };
+    this.locked = true;
+    return true;
+  }
   tryLogin(staff, pin, now = Date.now()) {
     const f = this.failures.get(staff.id) || { n: 0, until: 0 };
     if (f.until > now) throw err(`Too many wrong PINs. Try again in ${Math.ceil((f.until - now) / 1000)} seconds`, 'locked');

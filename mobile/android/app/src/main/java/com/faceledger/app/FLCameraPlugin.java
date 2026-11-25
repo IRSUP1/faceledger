@@ -4,7 +4,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
 
+import android.Manifest;
+
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -22,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   ack({id})                     the page finished the last picture; the next may be sent
  *   stop({id}), snapshot({url}) -> {jpeg}, scan() -> {found:[{ip, ports, guess}]}
  */
-@CapacitorPlugin(name = "FLCamera")
+@CapacitorPlugin(name = "FLCamera", permissions = { @Permission(alias = "camera", strings = { Manifest.permission.CAMERA }) })
 public class FLCameraPlugin extends Plugin {
     private final Map<String, FrameSource> sources = new ConcurrentHashMap<>();
     private final ExecutorService work = Executors.newCachedThreadPool();
@@ -33,6 +38,10 @@ public class FLCameraPlugin extends Plugin {
         final String id = call.getString("id");
         String url = call.getString("url");
         if (id == null || url == null || url.trim().isEmpty()) { call.reject("id and url are needed"); return; }
+        if (url.startsWith("phone:") && getPermissionState("camera") != PermissionState.GRANTED) {
+            requestPermissionForAlias("camera", call, "cameraPermission");
+            return;
+        }
         stopSource(id);
         FrameSource.Sink sink = new FrameSource.Sink() {
             @Override
@@ -62,6 +71,27 @@ public class FLCameraPlugin extends Plugin {
         } catch (IllegalArgumentException e) {
             call.reject(e.getMessage());
         }
+    }
+
+    @PermissionCallback
+    private void cameraPermission(PluginCall call) {
+        if (getPermissionState("camera") == PermissionState.GRANTED) start(call);
+        else {
+            JSObject o = new JSObject();
+            o.put("id", call.getString("id"));
+            o.put("status", "error");
+            o.put("detail", "cam_err_permission");
+            notifyListeners("status", o);
+            call.reject("cam_err_permission");
+        }
+    }
+
+    /** App hidden / screen off: fewer pictures a second from every camera; back to normal when shown. */
+    @PluginMethod
+    public void setBackground(PluginCall call) {
+        FrameSource.background = Boolean.TRUE.equals(call.getBoolean("on", false));
+        FrameSource.backgroundFps = Math.max(1, Math.min(10, call.getInt("fps", 3)));
+        call.resolve();
     }
 
     @PluginMethod

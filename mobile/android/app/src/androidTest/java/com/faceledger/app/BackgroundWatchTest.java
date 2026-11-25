@@ -1,0 +1,134 @@
+package com.faceledger.app;
+
+import static org.junit.Assert.assertTrue;
+
+import android.Manifest;
+import android.accessibilityservice.AccessibilityService;
+import android.app.Instrumentation;
+import android.app.NotificationManager;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
+import android.util.Log;
+import android.webkit.WebView;
+
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.io.FileInputStream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The real app on an Android emulator: a Wi-Fi camera (RTSP, simulated on the CI runner at
+ * 10.0.2.2:8554/face, streaming a face video) is watched while the app is
+ *   1. on screen, 2. in the background (home screen), 3. in the background with the screen off.
+ * Recognition must keep running in 2 and 3, the watch service must be on, and a "new face"
+ * notification must be posted while the app is in the background.
+ */
+@RunWith(AndroidJUnit4.class)
+public class BackgroundWatchTest {
+    private static final String TAG = "FLTest";
+    private final Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+    private WebView web;
+
+    private String js(String code) throws Exception {
+        final AtomicReference<String> out = new AtomicReference<>();
+        final CountDownLatch done = new CountDownLatch(1);
+        inst.runOnMainSync(() -> web.evaluateJavascript(code, (r) -> { out.set(r); done.countDown(); }));
+        if (!done.await(30, TimeUnit.SECONDS)) throw new AssertionError("page did not answer: " + code);
+        return out.get();
+    }
+
+    private boolean jsTrue(String expr) throws Exception { return "true".equals(js("!!(" + expr + ")")); }
+
+    private void waitFor(String expr, long seconds, String what) throws Exception {
+        long end = SystemClock.elapsedRealtime() + seconds * 1000;
+        while (SystemClock.elapsedRealtime() < end) {
+            try { if (jsTrue(expr)) return; } catch (Exception ignored) { /* page still loading */ }
+            SystemClock.sleep(1000);
+        }
+        throw new AssertionError("timed out: " + what);
+    }
+
+    private JSONObject stats() throws Exception {
+        String r = js("JSON.stringify(window.__fl && window.__fl.vision ? window.__fl.vision.stats : {})");
+        return new JSONObject(new JSONObject("{\"v\":" + r + "}").getString("v"));
+    }
+
+    private void shell(String cmd) throws Exception {
+        ParcelFileDescriptor pfd = inst.getUiAutomation().executeShellCommand(cmd);
+        try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor())) {
+            byte[] b = new byte[4096];
+            //noinspection StatementWithEmptyBody
+            while (in.read(b) > 0) { }
+        }
+    }
+
+    private boolean newFaceNotification() {
+        NotificationManager nm = inst.getTargetContext().getSystemService(NotificationManager.class);
+        for (StatusBarNotification n : nm.getActiveNotifications()) {
+            if (FLWatchService.CH_ALERT.equals(n.getNotification().getChannelId())) return true;
+        }
+        return false;
+    }
+
+    @Test
+    public void keepsWatchingInBackgroundAndWithScreenOff() throws Exception {
+        String camera = InstrumentationRegistry.getArguments().getString("faceRtsp", "rtsp://shop:L2AB34@10.0.2.2:8554/face");
+        inst.getUiAutomation().grantRuntimePermission(inst.getTargetContext().getPackageName(), Manifest.permission.CAMERA);
+        shell("input keyevent KEYCODE_WAKEUP");
+        shell("wm dismiss-keyguard");
+
+        long t0 = SystemClock.elapsedRealtime();
+        ActivityScenario<MainActivity> sc = ActivityScenario.launch(MainActivity.class);
+        sc.onActivity((a) -> web = a.getBridge().getWebView());
+
+        // first start: create the owner straight through the app's own API
+        waitFor("window.fl && document.querySelector('#setupForm')", 120, "first-run screen");
+        Log.i(TAG, "STARTUP first screen in " + (SystemClock.elapsedRealtime() - t0) + " ms");
+        js("window.fl.call('local.set',{lang:'en'}).then(()=>window.fl.call('auth.setupOwner',{name:'Owner',pin:'1234'}))");
+        waitFor("document.querySelector('#camGrid')", 60, "counter screen");
+
+        // a Wi-Fi camera pointed at the simulated counter
+        js("window.fl.call('local.set',{cameras:[{id:'w1',name:'Counter',kind:'stream',preset:'custom',url:'" + camera + "',fps:4,enabled:true}],"
+                + "recognition:{threshold:0.5,margin:0.04,mode:'fast',intervalMs:300,visitGapMin:10,sound:false,minFace:40}})");
+        long tv = SystemClock.elapsedRealtime();
+        waitFor("window.__fl.vision && window.__fl.vision.ready", 240, "face models loaded");
+        Log.i(TAG, "STARTUP face models ready in " + (SystemClock.elapsedRealtime() - tv) + " ms");
+        waitFor("window.__fl.vision.stats.faces > 0", 240, "a face seen on screen");
+        assertTrue("watch service running", FLWatchService.running);
+
+        // 2. home screen: the app is in the background
+        inst.getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+        waitFor("document.hidden", 30, "page hidden after going home");
+        JSONObject a = stats();
+        SystemClock.sleep(90_000);
+        JSONObject b = stats();
+        int bgDet = b.getInt("background") - a.optInt("background", 0);
+        Log.i(TAG, "BACKGROUND detections in 90 s: " + bgDet + " (faces " + (b.getInt("faces") - a.getInt("faces")) + ")");
+        assertTrue("recognition kept running in the background (" + bgDet + " in 90 s)", bgDet >= 5);
+        assertTrue("faces still found in the background", b.getInt("faces") > a.getInt("faces"));
+        assertTrue("'new face' notification posted while in the background", newFaceNotification());
+        assertTrue("watch service still running", FLWatchService.running);
+
+        // 3. screen off
+        shell("input keyevent KEYCODE_SLEEP");
+        SystemClock.sleep(3000);
+        JSONObject c = stats();
+        SystemClock.sleep(90_000);
+        JSONObject d = stats();
+        int offDet = d.getInt("background") - c.getInt("background");
+        Log.i(TAG, "SCREEN OFF detections in 90 s: " + offDet);
+        assertTrue("recognition kept running with the screen off (" + offDet + " in 90 s)", offDet >= 5);
+
+        shell("input keyevent KEYCODE_WAKEUP");
+        sc.close();
+    }
+}

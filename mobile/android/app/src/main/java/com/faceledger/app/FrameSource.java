@@ -16,6 +16,10 @@ abstract class FrameSource {
         void status(String status, String detail);
     }
 
+    /** App in the background / screen off: fewer pictures to save battery (see FLCamera.setBackground). */
+    static volatile boolean background;
+    static volatile int backgroundFps = 3;
+
     final String url;
     final int fps;
     final int width;
@@ -35,7 +39,8 @@ abstract class FrameSource {
         long now = SystemClock.elapsedRealtime();
         // a picture the page never acknowledged (reload, crash) must not stall the feed for ever
         if (busy && now - lastSent < 5000) return false;
-        return now - lastSent >= 1000L / fps;
+        int f = background ? Math.min(fps, backgroundFps) : fps;
+        return now - lastSent >= 1000L / f;
     }
 
     void send(byte[] jpeg) {
@@ -54,6 +59,8 @@ abstract class FrameSource {
         String scheme = Uri.parse(url).getScheme();
         scheme = scheme == null ? "" : scheme.toLowerCase();
         switch (scheme) {
+            case "phone":
+                return new PhoneCameraSource(ctx, url, fps, width, sink);
             case "rtsp":
                 return new RtspSource(ctx, url, fps, width, sink);
             case "http":
