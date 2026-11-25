@@ -23,6 +23,9 @@ on:
         description: 'Free trial length (days)'
         default: '30'
 
+permissions:
+  contents: write   # lets the build publish the APK as a downloadable release
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -70,3 +73,14 @@ jobs:
           name: faceledger-debug-apk
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      # Publish the APK as a release, so it is a single tap to download and install on a phone
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk FaceLedger.apk
+          gh release create "build-${{ github.run_number }}" FaceLedger.apk \
+            --title "FaceLedger for Android (build ${{ github.run_number }})" \
+            --notes "Open this page on the phone, tap FaceLedger.apk to download, then open it to install." \
+            --latest
