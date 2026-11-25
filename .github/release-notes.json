@@ -7,5 +7,6 @@
   "8": "New phone layout: bottom tabs in portrait, side rail in landscape, full-screen customer and settings pages, Save/Cancel always visible. Backups and CSV go to the Android share sheet; printing through Android.",
   "9": "Android back button closes the open screen instead of quitting the app.",
   "17": "Keeps watching the counter in the background, with the screen off and behind the lock. Alerts when a customer who owes money (or a new face) arrives. Reopens after a restart. Faster, battery-saving face engine. New Settings > Keep running.",
-  "18": "Fixed: 'Set up automatic backup' did nothing in the phone app. It now opens Android's folder picker; choose a folder once (SD card or Google Drive) and a backup is saved there every day, keeping the last 30. Also: APK files are named by build, version and date, and the build number shows in Settings > About."
+  "18": "APK files are now named by build, version and date (FaceLedger-b018-v1.2.0-….apk) and the build number shows in Settings > About. From this build on, Android itself knows which build is newer.",
+  "19": "Fixed: 'Set up automatic backup' did nothing in the phone app. It now opens Android's folder picker: choose a folder once (SD card or Google Drive) and a backup is saved there every day, keeping the last 30."
 }
