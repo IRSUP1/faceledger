@@ -153,8 +153,7 @@ jobs:
           disable-animations: true
           script: |
             adb logcat -c || true
-            nohup sh -c 'adb logcat -v time -s FLTest:I > /tmp/fltest.log' > /dev/null 2>&1 &
-            nohup sh -c 'while sleep 20; do tail -n 3 /tmp/fltest.log; done' &
+            (adb logcat -v time -s FLTest:I > /tmp/fltest.log 2>/dev/null &) ; true
             cd mobile/android && chmod +x gradlew && ./gradlew connectedDebugAndroidTest --no-daemon || (adb exec-out screencap -p > ../../emu-fail.png; adb logcat -d > ../../logcat.txt; grep -iE "FLTest|Capacitor|chromium|webview|lowmemorykiller|lmkd|crash|fatal|ANR" ../../logcat.txt | tail -n 400; exit 1)
             adb logcat -d -s FLTest:I | tail -n 40
       - uses: actions/upload-artifact@v4
