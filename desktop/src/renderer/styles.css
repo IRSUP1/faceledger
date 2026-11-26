@@ -793,3 +793,6 @@ html.phone dialog.scan-dlg{width:100vw;max-width:100vw;max-height:100dvh;margin:
 .critems td,.critems th{font-size:13.5px;padding:7px 6px}
 html.phone .crcards{grid-template-columns:1fr 1fr}
 [data-theme="dark"] .row.sel,[data-theme="dark"] .row:hover{background:color-mix(in srgb,var(--accent) 16%,var(--panel))}
+
+.cqr{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;margin:2px 0 4px;border:1px dashed var(--accent);color:var(--accent);background:none;border-radius:10px;font-weight:600}
+.cqr svg{width:22px;height:22px}

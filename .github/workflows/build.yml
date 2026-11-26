@@ -62,6 +62,9 @@ jobs:
       - name: Phone app - customer report (totals, charts, visits, items)
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/customer-report.js
+      - name: Phone app - camera sticker QR auto-connect
+        working-directory: offline
+        run: xvfb-run -a -s "-screen 0 1366x900x24" node test/sticker.js
       - name: Offline edition - power-cut test
         working-directory: offline
         run: node test/powercut.js

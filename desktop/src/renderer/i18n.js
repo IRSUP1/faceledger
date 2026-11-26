@@ -198,6 +198,10 @@
     cr_avg_bill: 'Average bill ({n} sales)', cr_since: 'Customer since', cr_money_h: 'Bought and paid, last 6 months', cr_visits_h: 'Visits, last 6 months', cr_weekdays: 'By day of the week',
     cr_usually: 'Usually seen on {day}, in the {time}.', cr_morning: 'morning', cr_noon: 'afternoon', cr_evening: 'evening', cr_night: 'night', cr_recent_visits: 'Latest visits', cr_no_visits: 'The camera has not seen this customer yet.',
     cr_items_h: 'Items bought', cr_times: 'Times', cr_last: 'Last',
+    cam_qr: 'Scan the sticker on the camera', cam_qr_title: 'Connecting the camera', cam_qr_read: 'Sticker read: {brand} camera, password found', cam_qr_trying: 'Found {n} cameras on this Wi-Fi. Trying the sticker’s code on each…',
+    cam_qr_done: 'Camera connected at {ip}', cam_qr_none: 'No camera was found on this Wi-Fi. The camera must first be put on the same Wi-Fi with its own app (for example Imou Life). The password from the sticker is filled in.',
+    cam_qr_failed: 'Cameras were found, but none accepted the code from the sticker. If you changed the camera password in its app, type that password. On Imou, also turn on RTSP/ONVIF in the camera settings if your model has it.',
+    cam_qr_unknown: 'This QR code is not a camera sticker the app knows (Imou/Dahua, Hikvision/Ezviz). Fill in the IP and password by hand.', cam_qr_nopass: 'This sticker has no password in it. Type the camera password, then tap Find.',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -391,6 +395,10 @@
     cr_avg_bill: 'গড় বিল ({n}টি বিক্রি)', cr_since: 'গ্রাহক হয়েছেন', cr_money_h: 'কেনা ও পরিশোধ, গত ৬ মাস', cr_visits_h: 'আসা-যাওয়া, গত ৬ মাস', cr_weekdays: 'সপ্তাহের দিন অনুযায়ী',
     cr_usually: 'সাধারণত {day}, {time} দেখা যায়।', cr_morning: 'সকালে', cr_noon: 'দুপুরে', cr_evening: 'সন্ধ্যায়', cr_night: 'রাতে', cr_recent_visits: 'সর্বশেষ আসা', cr_no_visits: 'ক্যামেরা এখনও এই গ্রাহককে দেখেনি।',
     cr_items_h: 'যা কিনেছেন', cr_times: 'বার', cr_last: 'শেষ',
+    cam_qr: 'ক্যামেরার স্টিকার স্ক্যান করুন', cam_qr_title: 'ক্যামেরা যুক্ত করা হচ্ছে', cam_qr_read: 'স্টিকার পড়া হয়েছে: {brand} ক্যামেরা, পাসওয়ার্ড পাওয়া গেছে', cam_qr_trying: 'এই ওয়াই-ফাইতে {n}টি ক্যামেরা পাওয়া গেছে। প্রতিটিতে স্টিকারের কোড চেষ্টা করা হচ্ছে…',
+    cam_qr_done: 'ক্যামেরা যুক্ত হয়েছে: {ip}', cam_qr_none: 'এই ওয়াই-ফাইতে কোনো ক্যামেরা পাওয়া যায়নি। আগে ক্যামেরার নিজের অ্যাপ (যেমন Imou Life) দিয়ে ক্যামেরাকে একই ওয়াই-ফাইতে যুক্ত করতে হবে। স্টিকারের পাসওয়ার্ড বসানো হয়েছে।',
+    cam_qr_failed: 'ক্যামেরা পাওয়া গেছে, কিন্তু কোনোটি স্টিকারের কোড নেয়নি। ক্যামেরার অ্যাপে পাসওয়ার্ড বদলে থাকলে সেটি লিখুন। Imou হলে ক্যামেরার সেটিংসে RTSP/ONVIF চালু করুন (মডেলে থাকলে)।',
+    cam_qr_unknown: 'এই QR কোডটি অ্যাপের চেনা ক্যামেরা স্টিকার নয় (Imou/Dahua, Hikvision/Ezviz)। IP ও পাসওয়ার্ড হাতে লিখুন।', cam_qr_nopass: 'এই স্টিকারে পাসওয়ার্ড নেই। ক্যামেরার পাসওয়ার্ড লিখে "খুঁজুন" চাপুন।',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

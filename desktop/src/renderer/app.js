@@ -2112,6 +2112,58 @@
   window.FLCamPresets = { CAM_PRESETS, camUrlFor }; // used by the automated tests
   const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
 
+  // What a camera's sticker QR tells us: brand, serial number and the code that is its password.
+  //   Imou / Dahua: {SN:...,DT:IPC-...,SC:L2ABCDEF,NC:...}   (SC = safety code)
+  //   Ezviz / Hikvision: lines with the serial (9 digits) and a 6-letter verification code
+  function parseCameraSticker(text) {
+    const s = String(text || '').trim();
+    const sc = s.match(/(?:^|[{,;\s])SC:([A-Za-z0-9]{4,16})/), sn = s.match(/(?:^|[{,;\s])SN:([A-Za-z0-9]{6,32})/);
+    if (sc || (sn && /DT:/.test(s))) return { preset: 'imou', user: 'admin', pass: sc ? sc[1] : '', sn: sn ? sn[1] : '' };
+    const parts = s.split(/[\r\n]+/).map((x) => x.trim()).filter(Boolean);
+    if (/ezviz|hikvision|hik-connect/i.test(s) || (parts.length >= 3 && parts.some((x) => /^\d{9}$/.test(x)))) {
+      const code = parts.find((x) => /^[A-Z]{6}$/.test(x));
+      const serial = parts.find((x) => /^\d{9}$/.test(x));
+      if (code || serial) return { preset: 'hikvision', user: 'admin', pass: code || '', sn: serial || '' };
+    }
+    return null;
+  }
+  window.FLCamSticker = { parseCameraSticker };
+
+  // Scan the sticker, then find the camera on this Wi-Fi by trying its code on each camera found.
+  // Returns the test picture when connected, else null (what was learnt is still filled in).
+  async function stickerConnect(cam) {
+    const code = await camScan();
+    if (!code) return null;
+    const info = parseCameraSticker(code);
+    if (!info) { toast(t('cam_qr_unknown'), 'bad'); return null; }
+    cam.preset = info.preset; cam.user = info.user;
+    if (info.pass) cam.pass = info.pass;
+    if (!cam.pass) { toast(t('cam_qr_nopass'), 'bad'); return null; }
+    let result = null;
+    await new Promise((resolve) => openDialog({
+      html: `<h2>${t('cam_qr_title')}</h2><div id="qrSteps"><p>✓ ${t('cam_qr_read', { brand: esc(CAM_PRESETS[cam.preset].label) })}</p><p id="qrNow" class="muted">${t('cam_searching')}</p></div>
+        <div class="dlg-foot"><button type="button" data-close>${t('close')}</button></div>`,
+      async onOpen() {
+        const say = (h) => { const el = $('#qrNow'); if (el) el.innerHTML = h; };
+        try {
+          const r = await fl.call('camera.scan');
+          const found = ((r && r.found) || []).filter((h) => h.ports.some((p) => p === 554 || p === 8554));
+          // cameras of the sticker's brand first
+          found.sort((a, b) => (b.guess === cam.preset) - (a.guess === cam.preset));
+          const tryList = found.slice(0, 8);
+          if (!tryList.length) { say(t('cam_qr_none')); return resolve(); }
+          say(t('cam_qr_trying', { n: tryList.length }));
+          const attempt = async (h) => { const url = camUrlFor({ ...cam, ip: h.ip }); const img = await fl.call('camera.test', { url, bridgeId: cam.bridgeId }); return { ip: h.ip, url, img }; };
+          const okd = await new Promise((res) => { let left = tryList.length; tryList.forEach((h) => attempt(h).then(res, () => { if (--left === 0) res(null); })); });
+          if (okd) { cam.ip = okd.ip; cam.url = okd.url; result = okd.img; closeDialog(); toast(t('cam_qr_done', { ip: okd.ip })); }
+          else say(t('cam_qr_failed'));
+        } catch (e) { say(esc(e.message || String(e))); }
+        resolve();
+      },
+    }));
+    return result;
+  }
+
   // Scan the shop's Wi-Fi for cameras and fill in the chosen camera's IP (and brand, when the ports give it away).
   function scanDialog(cam, onPick) {
     openDialog({
@@ -2167,6 +2219,7 @@
                <label>${t('cam_brand')}<select class="cpreset">${Object.entries(CAM_PRESETS).map(([k, p]) => `<option value="${k}" ${k === pk ? 'selected' : ''}>${k === 'custom' ? t('cam_other') : esc(p.label)}</option>`).join('')}</select></label>
                ${pr.custom ? `<label>${t('cam_url')}<input class="curl" value="${esc(c.url || '')}" placeholder="rtsp://" autocomplete="off"></label><small class="muted">${t('cam_url_hint')}</small>`
                  : `<label>${t('cam_ip')}<div class="paidrow"><input class="cip" value="${esc(c.ip || '')}" placeholder="192.168.1.20" inputmode="decimal" autocomplete="off">${canScan ? `<button type="button" class="cscan">${t('cam_find')}</button>` : ''}</div></label>
+                 ${canScan && CAN_CAM_SCAN ? `<button type="button" class="cqr">${ICON.scan}<span>${t('cam_qr')}</span></button>` : ''}
                  ${pr.noAuth ? '' : `<div class="grid2"><label>${t('cam_user')}<input class="cuser" value="${esc(c.user != null ? c.user : pr.user)}" autocomplete="off"></label><label>${t('cam_pass')}<input class="cpass" type="password" value="${esc(c.pass || '')}" autocomplete="new-password"></label></div>`}
                  ${pr.sub ? `<label class="check"><input type="checkbox" class="csub" ${c.sub !== false ? 'checked' : ''}> ${t('cam_sub')}</label>` : ''}
                  <small class="muted">${t('cam_help_' + pk)}</small>`}
@@ -2220,6 +2273,13 @@
         if (p && !p.custom && !c.user) c.user = p.user;
         if (p && !p.custom) c.url = camUrlFor(c);
         draw();
+      }));
+      $$('.cqr', body).forEach((b) => (b.onclick = async () => {
+        read();
+        const el = b.closest('.cam-cfg'), c = cams[+el.dataset.i];
+        const done = await stickerConnect(c);
+        draw();
+        if (done) { const res = $('.ctestres', $(`.cam-cfg[data-i="${cams.indexOf(c)}"]`)); if (res) res.innerHTML = `<small class="minus">${t('cam_test_ok')}</small><br><img src="${done}">`; }
       }));
       $$('.cscan', body).forEach((b) => (b.onclick = () => { read(); scanDialog(cams[+b.closest('.cam-cfg').dataset.i], () => draw()); }));
       const hr = $('#helperRecheck'); if (hr) hr.onclick = () => renderSettings();
