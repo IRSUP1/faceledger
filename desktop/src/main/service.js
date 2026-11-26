@@ -487,7 +487,11 @@ class Service {
     const bc = str(code, 40);
     if (!bc) return null;
     const r = this.db.get('SELECT id, name, price, cost, unit, barcode, category, active FROM products WHERE barcode = ? AND deleted = 0 LIMIT 1', bc);
-    return r || null;
+    if (r) return r;
+    // the same code read with/without leading zeros (UPC-A 12 digits vs EAN-13 "0..." from some scanners)
+    const bare = bc.replace(/^0+/, '');
+    if (!bare) return null;
+    return this.db.get("SELECT id, name, price, cost, unit, barcode, category, active FROM products WHERE ltrim(barcode, '0') = ? AND barcode <> '' AND deleted = 0 LIMIT 1", bare) || null;
   }
   saveProduct({ id, name, price, cost, unit, barcode, category, active, reorder, expiry }) {
     this.session.require('product.manage');

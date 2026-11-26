@@ -1277,6 +1277,12 @@
       html: `<h2>${t('sale_title', { name: esc(c.name) })}</h2>
         <div class="qsbar"><input id="scan" placeholder="${t(CAN_CAM_SCAN ? 'scan_or_search_phone' : 'scan_or_search')}" autocomplete="off" inputmode="search">${camScanBtn('scanCam')}<button type="button" id="qsToggle" class="ghost">${t('pick_product')}</button></div>
         <div id="qsGrid" class="qsgrid hidden"></div>
+        ${can('product.manage') ? `<div id="qsNew" class="qsnew hidden">
+          <div class="qsnew-h"><b>${t('new_code_title')}</b><span class="mono" id="qsNewCode"></span></div>
+          <div class="grid2"><label>${t('product_name')}<input id="qsNewName" autocomplete="off"></label><label>${t('price')}<input id="qsNewPrice" inputmode="decimal" placeholder="0"></label></div>
+          <div class="err" id="qsNewErr"></div>
+          <div class="row-btns"><button type="button" class="ghost" id="qsNewNo">${t('not_now')}</button><button type="button" class="primary" id="qsNewSave">${t('save_and_add')}</button></div>
+        </div>` : ''}
         <div class="items"><div class="it ih"><span>${t('item')}</span><span>${t('qty')}</span><span>${t('unit_price')}</span><span class="lt">${t('total')}</span><span></span></div>
         <div id="rows">${(prefill && prefill.length ? prefill : [{}]).map(row).join('')}</div></div>
         <div><button type="button" id="addRow">${t('add_item')}</button></div>
@@ -1356,13 +1362,42 @@
         $('#qsToggle').onclick = () => { grid.classList.toggle('hidden'); if (!grid.classList.contains('hidden')) drawGrid(scan.value.trim().toLowerCase()); };
         scan.addEventListener('input', () => { if (!grid.classList.contains('hidden')) drawGrid(scan.value.trim().toLowerCase()); });
         // a code from a handheld scanner (types it + Enter) or from the phone camera
+        const bare = (x) => String(x || '').replace(/^0+/, '');
         const lookupCode = async (v) => {
-          let p = (S.catalog || []).find((x) => (x.barcode || '') === v) || (S.catalog || []).find((x) => x.name.toLowerCase() === v.toLowerCase());
+          let p = (S.catalog || []).find((x) => x.barcode && (x.barcode === v || (bare(v) && bare(x.barcode) === bare(v))))
+            || (S.catalog || []).find((x) => x.name.toLowerCase() === v.toLowerCase());
           if (!p) { try { p = await call('svc.findByBarcode', { code: v }, { quiet: true }); } catch (err) {} }
-          if (p) { addProduct(p); scan.value = ''; if (!grid.classList.contains('hidden')) drawGrid(); }
-          else { scan.value = v; toast(t('no_match_scan')); }
-          scan.focus();
+          if (p) { addProduct(p); scan.value = ''; hideNew(); if (!grid.classList.contains('hidden')) drawGrid(); scan.focus(); return; }
+          // an unknown barcode: add the product right here (name + price once; next time it is found)
+          const looksLikeCode = /^[0-9A-Za-z-]{4,}$/.test(v) && /\d/.test(v);
+          const box = $('#qsNew');
+          if (box && looksLikeCode) {
+            box.dataset.code = v; $('#qsNewCode').textContent = v;
+            $('#qsNewName').value = ''; $('#qsNewPrice').value = ''; $('#qsNewErr').textContent = '';
+            box.classList.remove('hidden'); scan.value = '';
+            $('#qsNewName').focus();
+            box.scrollIntoView({ block: 'nearest' });
+          } else { scan.value = v; toast(t(box ? 'no_match_scan' : 'no_match_scan_staff')); scan.focus(); }
         };
+        const hideNew = () => { const box = $('#qsNew'); if (box) box.classList.add('hidden'); };
+        const saveNew = async () => {
+          const box = $('#qsNew'), name = $('#qsNewName').value.trim(), pv = $('#qsNewPrice').value.trim();
+          if (!name) { $('#qsNewErr').textContent = t('name_required'); $('#qsNewName').focus(); return; }
+          const price = pv ? M.toPaisa(pv) : 0;
+          if (Number.isNaN(price)) { $('#qsNewErr').textContent = t('bad_number'); $('#qsNewPrice').focus(); return; }
+          try {
+            await call('svc.saveProduct', { name, price, barcode: box.dataset.code });
+            S.catalog = await fl.call('svc.listProducts');
+            const p = S.catalog.find((x) => x.barcode === box.dataset.code);
+            if (p) addProduct(p);
+            hideNew(); toast(t('product_saved_added', { name })); scan.focus();
+          } catch (e) { $('#qsNewErr').textContent = e.message || String(e); }
+        };
+        if ($('#qsNew')) {
+          $('#qsNewSave').onclick = saveNew;
+          $('#qsNewNo').onclick = () => { hideNew(); scan.focus(); };
+          for (const id of ['#qsNewName', '#qsNewPrice']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (id === '#qsNewName') $('#qsNewPrice').focus(); else saveNew(); } });
+        }
         scan.addEventListener('keydown', (e) => {
           if (e.key !== 'Enter') return;
           e.preventDefault();

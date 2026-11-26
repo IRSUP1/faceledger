@@ -236,6 +236,11 @@ test('products & profit: catalogue, cost snapshot, round-off, profit report', ()
   assert.equal(be.svc.listProducts().length, 2);
   assert.equal(be.svc.findByBarcode({ code: '8900001' }).name, 'Rice');
   assert.equal(be.svc.findByBarcode({ code: 'nope' }), null);
+  // the same code with/without leading zeros (UPC-A vs EAN-13 from some scanners) is found
+  be.svc.saveProduct({ name: 'Cola', price: 2500, barcode: '036000291452' });
+  assert.equal(be.svc.findByBarcode({ code: '0036000291452' }).name, 'Cola');
+  assert.equal(be.svc.findByBarcode({ code: '36000291452' }).name, 'Cola');
+  assert.equal(be.svc.findByBarcode({ code: '000' }), null);
   // duplicate barcode is refused
   assert.throws(() => be.svc.saveProduct({ name: 'Other', barcode: '8900001' }), /barcode/i);
   // editing keeps the managed cost unless changed
