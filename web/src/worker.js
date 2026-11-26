@@ -41,9 +41,18 @@ const DB_NAME = '/faceledger.db';
 
 async function init({ serverUrl, publicKey, appVersion }) {
   const sqlite3 = await sqlite3InitModule({ print: () => {}, printErr: (m) => console.warn('[sqlite]', m) });
-  try {
-    pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'faceledger', initialCapacity: 6 });
-  } catch (e) {
+  // After a reload the previous page may still hold the database for a moment: wait and retry
+  // (up to ~8 s) before saying it is open in another tab.
+  let e = null;
+  for (let attempt = 0; attempt < 16; attempt++) {
+    try { pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'faceledger', initialCapacity: 6 }); e = null; break; }
+    catch (err) {
+      e = err;
+      if (!/lock|access handle|NoModificationAllowed|InvalidState/i.test(String(err && (err.name + err.message)))) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  if (e) {
     const busy = /lock|access handle|NoModificationAllowed|InvalidState/i.test(String(e && (e.name + e.message)));
     throw Object.assign(new Error(busy ? 'FaceLedger is already open in another tab or window. Close it there and reload this page.' : 'This browser cannot store data offline (' + e.message + '). Please update Chrome or Edge.'), { code: busy ? 'other_tab' : 'no_storage' });
   }
