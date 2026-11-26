@@ -91,13 +91,13 @@ const FAKE = () => {
     // an unknown barcode: add the product right there, then it is in the sale with name and price
     await page.evaluate(() => { window.__native.googleScanner = 'ok'; window.__native.googleCode = '8941100500012'; });
     await page.click('#scanCam');
-    await page.waitForSelector('#qsNew:not(.hidden)', { timeout: 10000 });
-    if ((await page.textContent('#qsNewCode')).trim() !== '8941100500012') throw new Error('new-product form lacks the scanned code');
+    await page.waitForSelector('#qsNew', { timeout: 10000 });
+    if (!(await page.textContent('#qsNew')).includes('8941100500012')) throw new Error('new-product form lacks the scanned code');
     await page.screenshot({ path: path.join(OUT, 'bc-new-product.png') });
     await page.fill('#qsNewName', 'Pran Mango Juice 250ml');
     await page.fill('#qsNewPrice', '30');
     await page.click('#qsNewSave');
-    await page.waitForFunction(() => { const r = [...document.querySelectorAll('#rows .it')].find((x) => x.querySelector('.nm').value === 'Pran Mango Juice 250ml'); return r && r.querySelector('.pr').value === '30' && document.querySelector('#qsNew').classList.contains('hidden'); }, null, { timeout: 10000 });
+    await page.waitForFunction(() => { const r = [...document.querySelectorAll('#rows .it')].find((x) => x.querySelector('.nm').value === 'Pran Mango Juice 250ml'); return r && r.querySelector('.pr').value === '30' && !document.querySelector('#qsNew'); }, null, { timeout: 10000 });
     ok('unknown barcode -> name + price once -> added to the sale with its price');
     await page.click('#scanCam');
     await page.waitForFunction(() => { const r = [...document.querySelectorAll('#rows .it')].find((x) => x.querySelector('.nm').value === 'Pran Mango Juice 250ml'); return r && r.querySelector('.qt').value === '2'; }, null, { timeout: 10000 });
