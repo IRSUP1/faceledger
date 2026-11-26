@@ -510,7 +510,50 @@ test('seen by the camera since the last payment (avoiding payment)', () => {
   // two days later the camera sees them again
   db.db.prepare('UPDATE entries SET created_at = created_at - ? WHERE customer_id = ?').run(2 * 86400000, id);
   db.db.prepare('UPDATE visits SET at = at - ? WHERE customer_id = ?').run(2 * 86400000, id);
+  be.svc.lastSeen.clear(); // (the clock moved: forget "in view a moment ago")
   const a = be.svc.recordVisit({ id, camera: 'c', gapMinutes: 10 });
   assert.equal(a.newVisit, true); assert.equal(a.seenSince, 1); assert.ok(a.lastPaid > 0);
   assert.equal(row().seen_since, 1);
+});
+
+test('every visit is recorded; the owner can delete visit history', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const a = be.svc.createCustomer({ name: 'Karim' }).id, b = be.svc.createCustomer({ name: 'Shirin' }).id;
+  const real = Date.now; let now = real() + 5 * 60000; Date.now = () => now; // 5 minutes after they were registered
+  try {
+    const count = (id) => be.svc.getCustomer({ id }).visits;
+    const n0 = count(a);
+    // stays in view for 10 minutes (seen every minute): one visit
+    let r; for (let m = 0; m < 10; m++) { r = be.svc.recordVisit({ id: a, camera: 'c', gapMinutes: 2 }); now += 60000; }
+    assert.equal(count(a), n0 + 1);
+    // walks past again 3 minutes after leaving: a new visit; and again: another
+    now += 3 * 60000; assert.equal(be.svc.recordVisit({ id: a, camera: 'c', gapMinutes: 2 }).newVisit, true);
+    now += 2.5 * 60000; assert.equal(be.svc.recordVisit({ id: a, camera: 'door', gapMinutes: 2 }).newVisit, true);
+    assert.equal(count(a), n0 + 3);
+    // the old default of 10 minutes is moved to 2
+    be.handlers['local.set']({ recognition: { visitGapMin: 10 } });
+    assert.equal(be.localSettings().recognition.visitGapMin, 2);
+    be.handlers['local.set']({ recognition: { visitGapMin: 10, gapReviewed: true } });
+    assert.equal(be.localSettings().recognition.visitGapMin, 10);
+    // delete one visit, then all of one customer, then everything
+    const log = be.svc.getCustomer({ id: a }).visitLog;
+    assert.equal(be.svc.deleteVisits({ visitId: log[0].id }).deleted, 1);
+    assert.equal(count(a), n0 + 2);
+    be.svc.recordVisit({ id: b, camera: 'c', gapMinutes: 2 });
+    assert.equal(be.svc.deleteVisits({ customerId: a }).deleted, n0 + 2);
+    assert.equal(count(a), 0); assert.ok(count(b) >= 1);
+    assert.equal(be.svc.getCustomer({ id: a }).customer.name, 'Karim'); // the customer stays
+    assert.ok(be.svc.deleteVisits({ all: true }).deleted >= 1);
+    assert.equal(be.svc.visitCount(), 0);
+    // a deletion is the only change a visit may take when syncing; never an edit or an undelete
+    const { wins } = require('../src/shared/schema');
+    const v = { id: 'v1', customer_id: a, at: 1, camera: 'c', deleted: 0, updated_at: 1 };
+    assert.equal(wins('visits', { ...v, deleted: 1, updated_at: 2 }, v), true);
+    assert.equal(wins('visits', { ...v, camera: 'x', updated_at: 2 }, v), false);
+    assert.equal(wins('visits', { ...v, updated_at: 3 }, { ...v, deleted: 1 }), false);
+    assert.equal(wins('entries', { ...v, deleted: 1, updated_at: 2 }, v), false); // money is never deleted
+  } finally { Date.now = real; }
 });

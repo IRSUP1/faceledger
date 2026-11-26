@@ -146,7 +146,7 @@ const FAKE_CAPACITOR = () => {
 
     // the registered customer comes back after the visit gap
     feed(null); await sleep(4000);
-    const wait = 62000 - (Date.now() - registeredAt);
+    const wait = 75000 - (Date.now() - registeredAt); // out of sight for over the 1-minute visit gap
     if (wait > 0) await sleep(wait);
     feed(FA);
     await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'notify' && /Karim/.test(c.o.title) && c.hidden), null, { timeout: 45000, polling: 250 });

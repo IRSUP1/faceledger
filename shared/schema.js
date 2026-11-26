@@ -344,7 +344,8 @@
   /** Should `incoming` replace `existing`? */
   function wins(table, incoming, existing) {
     if (!existing) return true;
-    if (TABLES[table].appendOnly) return false; // never overwritten
+    // never overwritten; the one exception: visit history may be deleted by the owner
+    if (TABLES[table].appendOnly) return table === 'visits' && incoming.deleted === 1 && !existing.deleted;
     if (incoming.updated_at !== existing.updated_at) return incoming.updated_at > existing.updated_at;
     return rowHash(incoming) > rowHash(existing);
   }

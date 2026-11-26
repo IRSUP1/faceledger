@@ -12,7 +12,7 @@ const licence = require('../shared/licence');
 const DEFAULT_LOCAL = {
   lang: 'bn',
   cameras: [], // {id, name, kind:'webcam'|'stream', deviceId, facing, url, preset, ip, user, pass, sub, bridgeId, enabled, fps}
-  recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 250, visitGapMin: 10, sound: true, minFace: 60 },
+  recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 250, visitGapMin: 2, sound: true, minFace: 60 },
   idleLockMin: 0,
   printer: { deviceName: '', silent: false, paper: '80mm', autoPrint: false },
   bridgeHost: { enabled: false }, // desktop only: share this PC's CCTV cameras with phones/tablets
@@ -60,7 +60,8 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     const s = db.kvGet('local.settings', {});
     return {
       ...DEFAULT_LOCAL, ...s,
-      recognition: { ...DEFAULT_LOCAL.recognition, ...(s.recognition || {}) },
+      // visits: 10 minutes was the old default; every visit is now recorded (2 minutes out of sight)
+      recognition: ((r) => (r.visitGapMin === 10 && !r.gapReviewed ? { ...r, visitGapMin: 2 } : r))({ ...DEFAULT_LOCAL.recognition, ...(s.recognition || {}) }),
       background: { ...DEFAULT_LOCAL.background, ...(s.background || {}) },
       printer: { ...DEFAULT_LOCAL.printer, ...(s.printer || {}) },
       bridgeHost: { ...DEFAULT_LOCAL.bridgeHost, ...(s.bridgeHost || {}) },
@@ -186,7 +187,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     } catch (e) { log.warn('[privacy] purge failed: ' + e.message); }
   }
   const svcCalls = ['listStaff', 'saveStaff', 'listCustomers', 'photos', 'getCustomer', 'faces', 'createCustomer', 'updateCustomer', 'addFace', 'removeFace',
-    'deleteCustomer', 'recordVisit', 'createSale', 'createReturn', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
+    'deleteCustomer', 'recordVisit', 'deleteVisits', 'visitCount', 'createSale', 'createReturn', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
     'listProducts', 'findByBarcode', 'saveProduct', 'archiveProduct', 'deleteProduct',
     'stockLevels', 'adjustStock', 'stockReport', 'listSuppliers', 'getSupplier', 'saveSupplier', 'deleteSupplier', 'createPurchase', 'paySupplier', 'voidPurchase',
     'customerStatement', 'exportData', 'analytics',

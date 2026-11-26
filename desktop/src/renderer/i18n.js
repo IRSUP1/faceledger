@@ -69,7 +69,7 @@
     cam_url_hint: 'Example: rtsp://admin:password@192.168.1.64:554/Streaming/Channels/102 — use the camera’s sub-stream for best speed.',
     cam_test: 'Test connection', cam_testing: 'Connecting…', cam_test_ok: 'Connected', cam_enabled: 'Enabled', cam_remove: 'Remove', cam_fps: 'Frames per second',
     rec_threshold: 'Match strictness', rec_strict: 'Stricter', rec_loose: 'Looser', rec_threshold_hint: 'If the wrong person is recognised, move left. If regulars are not recognised, add more face samples first.',
-    rec_mode: 'Detection mode', rec_fast: 'Fast', rec_accurate: 'Accurate (better for far CCTV views)', rec_visit_gap: 'New visit after (minutes)', rec_sound: 'Play a sound when a customer arrives',
+    rec_mode: 'Detection mode', rec_fast: 'Fast', rec_accurate: 'Accurate (better for far CCTV views)', rec_visit_gap: 'Count a new visit when a customer is seen again after (minutes out of sight)', rec_sound: 'Play a sound when a customer arrives',
     idle_lock: 'Lock screen after inactivity (minutes, 0 = never)',
     staff_add: '+ Add staff', staff_name: 'Name', role: 'Role', active: 'Active', new_pin: 'New PIN (leave empty to keep)', staff_title: 'Staff member',
     sms_template_bn: 'Bangla message', sms_template_en: 'English message', sms_default_lang: 'Default language', sms_vars: 'You can use {name}, {due}, {shop}, {phone}.', sms_usage: 'SMS used this month: {used} of {quota}',
@@ -208,6 +208,11 @@
     zone_hint: 'Drag a box over the place to watch, for example the door or the street in front. Only that part is checked for faces: faster, and faces farther away are found.', zone_all: 'Whole picture',
     zone_saved: 'Watch zone saved', zone_cleared: 'Watching the whole picture', zone_no_picture: 'No picture from this camera yet. Connect it first.',
     cam_refound: '{name} had a new address; found it again at {ip}',
+    cr_all_visits: 'All visits', cr_show_all_visits: 'Show all {n} visits', cr_fewer_visits: 'Show fewer', del_visit_history: 'Delete visit history',
+    del_visit_confirm: 'Delete this visit from the history?', del_visits_customer_confirm: 'Delete all {n} visits of {name}? Their account and purchases are kept.',
+    del_visits_done: '{n} visits deleted', del_visits_none: 'There is no visit history.', visit_history_h: 'Visit history',
+    visit_history_hint: 'Every time the camera sees a customer, a visit is recorded.', visit_history_count: '{n} visits recorded. Deleting them keeps customers, accounts and purchases.',
+    del_all_visits: 'Delete all visit history', del_all_visits_confirm: 'Delete all {n} visits of all customers? This cannot be undone. Customers, accounts and purchases are kept.',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -272,7 +277,7 @@
     cam_url_hint: 'উদাহরণ: rtsp://admin:password@192.168.1.64:554/Streaming/Channels/102 — দ্রুত কাজের জন্য ক্যামেরার সাব-স্ট্রিম ব্যবহার করুন।',
     cam_test: 'সংযোগ পরীক্ষা', cam_testing: 'সংযোগ হচ্ছে…', cam_test_ok: 'সংযুক্ত', cam_enabled: 'চালু', cam_remove: 'সরান', cam_fps: 'প্রতি সেকেন্ডে ফ্রেম',
     rec_threshold: 'মেলানোর কড়াকড়ি', rec_strict: 'বেশি কড়া', rec_loose: 'কম কড়া', rec_threshold_hint: 'ভুল মানুষ চিনলে বাঁয়ে সরান। নিয়মিত ক্রেতাকে না চিনলে আগে আরও মুখের নমুনা যোগ করুন।',
-    rec_mode: 'শনাক্তকরণ পদ্ধতি', rec_fast: 'দ্রুত', rec_accurate: 'নির্ভুল (দূরের সিসিটিভির জন্য ভালো)', rec_visit_gap: 'নতুন আগমন গণনা (মিনিট পর)', rec_sound: 'ক্রেতা এলে শব্দ বাজবে',
+    rec_mode: 'শনাক্তকরণ পদ্ধতি', rec_fast: 'দ্রুত', rec_accurate: 'নির্ভুল (দূরের সিসিটিভির জন্য ভালো)', rec_visit_gap: 'ক্যামেরার বাইরে কত মিনিট পর আবার দেখা গেলে নতুন আসা ধরা হবে', rec_sound: 'ক্রেতা এলে শব্দ বাজবে',
     idle_lock: 'নিষ্ক্রিয় থাকলে স্ক্রিন লক (মিনিট, ০ = কখনও না)',
     staff_add: '+ কর্মী যোগ', staff_name: 'নাম', role: 'পদ', active: 'সক্রিয়', new_pin: 'নতুন পিন (না বদলালে খালি রাখুন)', staff_title: 'কর্মী',
     sms_template_bn: 'বাংলা বার্তা', sms_template_en: 'ইংরেজি বার্তা', sms_default_lang: 'ডিফল্ট ভাষা', sms_vars: '{name}, {due}, {shop}, {phone} ব্যবহার করতে পারেন।', sms_usage: 'এ মাসে এসএমএস ব্যবহার: {quota}টির মধ্যে {used}টি',
@@ -411,6 +416,11 @@
     zone_hint: 'যে জায়গা দেখতে চান তার ওপর একটি বাক্স টানুন, যেমন দরজা বা সামনের রাস্তা। শুধু ওই অংশে মুখ খোঁজা হবে: দ্রুত, এবং দূরের মুখও ধরা পড়ে।', zone_all: 'পুরো ছবি',
     zone_saved: 'দেখার এলাকা সংরক্ষিত', zone_cleared: 'পুরো ছবি দেখা হচ্ছে', zone_no_picture: 'এই ক্যামেরা থেকে এখনও ছবি আসেনি। আগে যুক্ত করুন।',
     cam_refound: '{name}-এর ঠিকানা বদলে গিয়েছিল; {ip}-তে আবার পাওয়া গেছে',
+    cr_all_visits: 'সব আসা-যাওয়া', cr_show_all_visits: 'সব {n}টি দেখুন', cr_fewer_visits: 'কম দেখুন', del_visit_history: 'আসা-যাওয়ার ইতিহাস মুছুন',
+    del_visit_confirm: 'ইতিহাস থেকে এই আসাটি মুছবেন?', del_visits_customer_confirm: '{name}-এর সব {n}টি আসা-যাওয়া মুছবেন? হিসাব ও কেনাকাটা থেকে যাবে।',
+    del_visits_done: '{n}টি আসা-যাওয়া মোছা হয়েছে', del_visits_none: 'আসা-যাওয়ার কোনো ইতিহাস নেই।', visit_history_h: 'আসা-যাওয়ার ইতিহাস',
+    visit_history_hint: 'ক্যামেরা যতবার কোনো ক্রেতাকে দেখে, ততবার একটি আসা লেখা হয়।', visit_history_count: '{n}টি আসা-যাওয়া লেখা আছে। মুছলেও ক্রেতা, হিসাব ও কেনাকাটা থেকে যাবে।',
+    del_all_visits: 'সব আসা-যাওয়ার ইতিহাস মুছুন', del_all_visits_confirm: 'সব ক্রেতার মোট {n}টি আসা-যাওয়া মুছবেন? ফেরত আনা যাবে না। ক্রেতা, হিসাব ও কেনাকাটা থেকে যাবে।',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

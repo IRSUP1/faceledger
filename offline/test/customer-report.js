@@ -92,6 +92,36 @@ const ok = (m) => console.log('  ✓ ' + m);
     await page.evaluate(() => { document.querySelector('#v-customers').scrollTop = 0; });
     await page.screenshot({ path: path.join(OUT, 'cr-bn-dark.png') });
     ok('landscape, Bangla and dark mode fit');
+    // visit history: show all, delete one, delete this customer's, then the whole shop's
+    await page.evaluate(async () => { await window.fl.call('local.set', { lang: 'en', theme: 'light' }); });
+    await page.click('#nav [data-tab=customers]');
+    if (!(await page.locator('#detail-customers [data-view=report]').isVisible().catch(() => false))) { await page.waitForSelector('#custList .row'); await page.click('#custList .row'); }
+    await page.click('#detail-customers [data-view=report]');
+    await page.waitForSelector('#detail-customers [data-act=allvisits]');
+    await page.click('#detail-customers [data-act=allvisits]');
+    await page.waitForFunction(() => document.querySelectorAll('#detail-customers .crlist > div').length === 18);
+    page.once('dialog', (d) => d.accept());
+    await page.locator('#detail-customers [data-act=delvisit]').first().click();
+    await page.waitForFunction(() => document.querySelectorAll('#detail-customers .crlist > div').length === 17, null, { timeout: 10000 });
+    await page.screenshot({ path: path.join(OUT, 'cr-visits-all.png') });
+    ok('all 18 visits listed; one deleted -> 17');
+    page.once('dialog', (d) => d.accept());
+    await page.click('#detail-customers [data-act=delvisits]');
+    await page.waitForSelector('#detail-customers >> text=has not seen this customer yet', { timeout: 10000 });
+    if (!(await page.textContent('#detail-customers .crcards')).includes('6,250')) throw new Error('purchases must stay after deleting visits');
+    ok("customer's visit history deleted; purchases and account kept");
+    await page.evaluate(() => window.fl.call('svc.recordVisit', { id: window.__id, camera: 'Counter', gapMinutes: 2 }));
+    await page.click('#nav [data-tab=settings]'); await page.click('[data-st=privacy]');
+    await page.waitForSelector('#delAllVisits');
+    await page.waitForFunction(() => /^1 visits recorded/.test(document.querySelector('#visitCountTx').textContent), null, { timeout: 10000 });
+    page.once('dialog', (d) => d.accept());
+    await page.click('#delAllVisits');
+    for (let i = 0; i < 20 && (await page.evaluate(() => window.fl.call('svc.visitCount'))) !== 0; i++) await page.waitForTimeout(300);
+    if ((await page.evaluate(() => window.fl.call('svc.visitCount'))) !== 0) throw new Error('shop-wide delete failed: ' + (await page.evaluate(() => [window.fl.call ? 'ok' : '', document.querySelector('#toasts') ? document.querySelector('#toasts').innerText : ''].join('|'))) + ' count=' + (await page.evaluate(() => window.fl.call('svc.visitCount'))));
+    await page.screenshot({ path: path.join(OUT, 'cr-privacy-visits.png') });
+    ok('Settings > Privacy: all visit history deleted');
+    await page.click('#nav [data-tab=customers]');
+    if (!(await page.locator('#detail-customers [data-view=account]').isVisible().catch(() => false))) { await page.waitForSelector('#custList .row'); await page.click('#custList .row'); }
     // back to Account
     await page.click('#detail-customers [data-view=account]');
     await page.waitForSelector('#detail-customers table.hist');

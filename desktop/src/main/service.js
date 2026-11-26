@@ -186,7 +186,7 @@ class Service {
       topItems: [...items.values()].sort((a, b) => b.times - a.times || b.amount - a.amount).slice(0, 12),
       // for the customer's report: everything bought (by money spent) and when the camera saw them
       allItems: [...items.values()].sort((a, b) => b.amount - a.amount || b.times - a.times).slice(0, 100),
-      visitLog: this.db.all('SELECT at, camera FROM visits WHERE customer_id = ? AND deleted = 0 ORDER BY at DESC LIMIT 1000', id),
+      visitLog: this.db.all('SELECT id, at, camera FROM visits WHERE customer_id = ? AND deleted = 0 ORDER BY at DESC LIMIT 5000', id),
       visits: visits.n, lastVisit: visits.last, sms, ...this.seenSincePaid(id),
     };
   }
@@ -364,12 +364,31 @@ class Service {
     const seenSince = this.db.get('SELECT COUNT(*) n FROM visits WHERE customer_id = ? AND deleted = 0 AND at > ?', id, lastTx + 1800000).n;
     return { lastPaid, seenSince };
   }
+  /** Every visit is recorded: a new visit whenever the customer is seen again after being out of
+   *  the camera's sight for gapMinutes (default 2). While they stay in view it is the same visit. */
+  visitCount() { this.session.require('customer.view'); return this.db.get('SELECT COUNT(*) n FROM visits WHERE deleted = 0').n; }
+  /** Owner only: delete visit history - one visit (visitId), one customer's (customerId) or all (all). */
+  deleteVisits({ visitId, customerId, all }) {
+    this.session.require('customer.delete');
+    let rows;
+    if (visitId) rows = this.db.all('SELECT * FROM visits WHERE id = ? AND deleted = 0', String(visitId));
+    else if (customerId) { this.customerOrThrow(customerId); rows = this.db.all('SELECT * FROM visits WHERE customer_id = ? AND deleted = 0', String(customerId)); }
+    else if (all === true) rows = this.db.all('SELECT * FROM visits WHERE deleted = 0');
+    else throw err('Nothing to delete', 'invalid');
+    this.db.tx(() => { for (const r of rows) this.save('visits', { ...r, deleted: 1 }); });
+    if (this.lastSeen) { if (all === true) this.lastSeen.clear(); else for (const r of rows) this.lastSeen.delete(r.customer_id); }
+    this.audit('visits.deleted', customerId || visitId || 'all', { count: rows.length });
+    this.changed('visits');
+    return { deleted: rows.length };
+  }
   recordVisit({ id, camera, gapMinutes }) {
     this.session.requireWatch('customer.view');
     this.customerOrThrow(id);
-    const gap = Math.max(1, Math.min(24 * 60, Number(gapMinutes) || 10)) * 60000;
-    const last = this.db.get('SELECT MAX(at) at FROM visits WHERE customer_id = ? AND deleted = 0', id).at || 0;
+    const gap = Math.max(1, Math.min(24 * 60, Number(gapMinutes) || 2)) * 60000;
+    if (!this.lastSeen) this.lastSeen = new Map();
     const now = Date.now();
+    const last = this.lastSeen.has(id) ? this.lastSeen.get(id) : (this.db.get('SELECT MAX(at) at FROM visits WHERE customer_id = ? AND deleted = 0', id).at || 0);
+    this.lastSeen.set(id, now);
     if (now - last < gap) return { newVisit: false };
     this.save('visits', { id: uid(), customer_id: id, at: now, camera: str(camera, 80), device_id: this.ctx.deviceId() });
     this.changed('visits');

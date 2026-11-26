@@ -802,3 +802,6 @@ html.phone .crcards{grid-template-columns:1fr 1fr}
 .zone-pic{position:relative;user-select:none;touch-action:none;cursor:crosshair;border-radius:10px;overflow:hidden;background:#000;margin:8px 0 4px}
 .zone-pic img{display:block;width:100%;pointer-events:none}
 .zone-box{position:absolute;border:3px dashed #ffd60a;background:rgba(255,214,10,.14);box-shadow:0 0 0 100vmax rgba(0,0,0,.35);pointer-events:none}
+
+.crlist .vr{display:flex;align-items:center;gap:6px}
+.crvbtns{margin-top:10px;flex-wrap:wrap}

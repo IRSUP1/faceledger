@@ -992,6 +992,7 @@
     const dayTop = Math.max(...wd) ? new Date(2024, 0, 7 + wd.indexOf(Math.max(...wd))).toLocaleDateString(lang, { weekday: 'long' }) : '';
 
     const items = d.allItems || d.topItems || [];
+    const canDelVisits = can('customer.delete');
     return `
       <div class="cards crcards">
         ${tile(money(bought), t('cr_total_bought'))}${tile(money(paid), t('cr_total_paid'), 'ok')}
@@ -1003,8 +1004,9 @@
       <div class="sec"><h4>${t('cr_visits_h')}</h4>${visits.length ? `${visitChart}
         <h5 class="crsub">${t('cr_weekdays')}</h5>${weekChart}
         <p class="muted crnote">${t('cr_usually', { day: dayTop, time: todTop })}</p>
-        <h5 class="crsub">${t('cr_recent_visits')}</h5>
-        <div class="crlist">${visits.slice(0, 12).map((v) => `<div><span>${fmtDate(v.at, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span><small class="muted">${esc(v.camera || '')}</small></div>`).join('')}</div>`
+        <h5 class="crsub">${t(S.allVisits ? 'cr_all_visits' : 'cr_recent_visits')} · ${num(visits.length)}</h5>
+        <div class="crlist">${(S.allVisits ? visits : visits.slice(0, 12)).map((v) => `<div><span>${fmtDate(v.at, { weekday: 'short', day: 'numeric', month: 'short', year: new Date(v.at).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined, hour: 'numeric', minute: '2-digit' })}</span><span class="vr"><small class="muted">${esc(v.camera || '')}</small>${canDelVisits ? `<button class="x" data-act="delvisit" data-id="${esc(v.id)}" title="${t('delete')}" aria-label="${t('delete')}">✕</button>` : ''}</span></div>`).join('')}</div>
+        <div class="row-btns crvbtns">${visits.length > 12 ? `<button data-act="allvisits">${S.allVisits ? t('cr_fewer_visits') : t('cr_show_all_visits', { n: num(visits.length) })}</button>` : ''}${canDelVisits ? `<button class="danger ghost" data-act="delvisits">${t('del_visit_history')}</button>` : ''}</div>`
         : `<small class="muted">${t('cr_no_visits')}</small>`}</div>
       <div class="sec"><h4>${t('cr_items_h')}</h4>${items.length ? `<div class="scroll"><table class="ledger critems"><thead><tr><th>${t('item')}</th><th class="num">${t('qty')}</th><th class="num">${t('cr_times')}</th><th class="num">${t('amount')}</th><th class="num">${t('cr_last')}</th></tr></thead>
         <tbody>${items.map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${esc(fmtNum(i.qty))}</td><td class="num">${num(i.times)}</td><td class="num">${amountsHidden() && !S.revealDetail ? '•••' : fmt(i.amount, false)}</td><td class="num" style="white-space:nowrap">${fmtDate(i.last, { day: 'numeric', month: 'short' })}</td></tr>`).join('')}</tbody></table></div>`
@@ -1029,7 +1031,14 @@
       case 'back': S.custOpen = false; renderDetail(); renderCustomerList(); if (PHONE) { const v = $('#v-customers'); if (v) v.scrollTop = 0; } break;
       case 'close': S.current = null; S.detail = null; S.live = false; renderDetail(); renderCustomerList(); break;
       case 'sale': saleDialog(c); break;
-      case 'view': S.custView = b.dataset.view; renderDetail(); break;
+      case 'view': S.custView = b.dataset.view; S.allVisits = false; renderDetail(); break;
+      case 'allvisits': S.allVisits = !S.allVisits; renderDetail(); break;
+      case 'delvisit':
+        if (!confirm(t('del_visit_confirm'))) break;
+        call('svc.deleteVisits', { visitId: b.dataset.id }).then(() => { toast(t('deleted')); showCustomer(c.id, false, false); reloadCustomers(); }).catch(() => {}); break;
+      case 'delvisits':
+        if (!confirm(t('del_visits_customer_confirm', { name: c.name, n: d.visits }))) break;
+        call('svc.deleteVisits', { customerId: c.id }).then((r) => { toast(t('del_visits_done', { n: r.deleted })); showCustomer(c.id, false, false); reloadCustomers(); }).catch(() => {}); break;
       case 'again': saleDialog(c, [{ name: b.dataset.name, price: +b.dataset.price }]); break;
       case 'pay': paymentDialog(c, d.due); break;
       case 'sms': smsDialog(c); break;
@@ -2446,7 +2455,7 @@
     f.threshold.oninput = thv; thv();
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 10), sound: f.sound.checked, greet: f.greet.checked, greetDue: f.greetDue.checked } };
+      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 2), gapReviewed: true, sound: f.sound.checked, greet: f.greet.checked, greetDue: f.greetDue.checked } };
       if (f.idle) patch.idleLockMin = Math.max(0, +f.idle.value || 0);
       if (f.highdue || f.roundto) {
         const value = {};
@@ -2467,6 +2476,9 @@
         <label class="check"><input type="checkbox" id="hideAmt" ${amountsHidden() ? 'checked' : ''}> ${t('hide_amounts')}</label>
         <small class="muted" style="margin-top:-6px">${t('hide_amounts_hint')}</small>
       </div>
+      ${can('customer.delete') ? `<h3 style="margin-top:22px">${t('visit_history_h')}</h3>
+      <div class="form"><p class="muted" style="margin:0" id="visitCountTx">${t('visit_history_hint')}</p>
+        <div><button type="button" class="danger ghost" id="delAllVisits">${t('del_all_visits')}</button></div></div>` : ''}
       <h3 style="margin-top:22px">${t('retention_title')}</h3>
       <div class="form">
         <label>${t('retention_label')}<select id="ret" ${canManage ? '' : 'disabled'}>${months.map(([v, l]) => `<option value="${v}" ${v === retention ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -2476,6 +2488,17 @@
       ${OFFLINE ? '<div id="vaultBox"></div>' : ''}
       <p class="muted" style="margin-top:18px"><small>${t('privacy_law_note')}</small></p>`;
     if (OFFLINE) renderVault();
+    const dav = $('#delAllVisits');
+    if (dav) {
+      fl.call('svc.visitCount').then((n) => { const el = $('#visitCountTx'); if (el) el.textContent = t('visit_history_count', { n }); }).catch(() => {});
+      dav.onclick = async () => {
+        const n = await fl.call('svc.visitCount');
+        if (!n) { toast(t('del_visits_none')); return; }
+        if (!confirm(t('del_all_visits_confirm', { n }))) return;
+        const r = await call('svc.deleteVisits', { all: true });
+        toast(t('del_visits_done', { n: r.deleted })); reloadCustomers(); renderSettings();
+      };
+    }
     $('#hideAmt').onchange = async (e) => { await saveLocal({ hideAmounts: e.target.checked }); };
     const ret = $('#ret');
     if (ret && canManage) ret.onchange = async () => { S.settings = await call('svc.saveSettings', { key: 'privacy', value: { faceRetentionMonths: ret.value } }); toast(t('saved')); };
