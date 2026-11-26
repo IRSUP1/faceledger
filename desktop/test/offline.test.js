@@ -487,3 +487,30 @@ test('money.toWords: amount in words (Indian numbering)', () => {
   assert.equal(M.toWords(123456700), 'Twelve Lakh Thirty Four Thousand Five Hundred Sixty Seven Taka only');
   assert.equal(M.toWords(10000000000), 'Ten Crore Taka only');
 });
+
+test('seen by the camera since the last payment (avoiding payment)', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const id = be.svc.createCustomer({ name: 'Karim', openingDue: 50000 }).id;
+  const row = () => be.svc.listCustomers().find((c) => c.id === id);
+  // adding the customer logged a first visit: that is the day they took the credit, not avoidance
+  assert.equal(row().seen_since, 0);
+  // the due was given 10 days ago; seen three times since, never paid
+  db.db.prepare('UPDATE entries SET created_at = ? WHERE customer_id = ?').run(Date.now() - 10 * 86400000, id);
+  for (const daysAgo of [9, 6, 3]) be.svc.save('visits', { id: crypto.randomUUID(), customer_id: id, at: Date.now() - daysAgo * 86400000, camera: 'c', device_id: 'd' });
+  assert.equal(row().seen_since, 4); // the three sightings + today's (when the customer was added)
+  assert.equal(row().last_paid, null);
+  assert.equal(be.svc.getCustomer({ id }).seenSince, 4);
+  // pays something: the count starts again (and the same stay is not counted)
+  be.svc.createPayment({ customerId: id, amount: 10000 });
+  assert.equal(row().seen_since, 0); assert.ok(row().last_paid > 0);
+  assert.equal(be.svc.recordVisit({ id, camera: 'c', gapMinutes: 1 }).newVisit, false);
+  // two days later the camera sees them again
+  db.db.prepare('UPDATE entries SET created_at = created_at - ? WHERE customer_id = ?').run(2 * 86400000, id);
+  db.db.prepare('UPDATE visits SET at = at - ? WHERE customer_id = ?').run(2 * 86400000, id);
+  const a = be.svc.recordVisit({ id, camera: 'c', gapMinutes: 10 });
+  assert.equal(a.newVisit, true); assert.equal(a.seenSince, 1); assert.ok(a.lastPaid > 0);
+  assert.equal(row().seen_since, 1);
+});

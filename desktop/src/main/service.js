@@ -134,12 +134,24 @@ class Service {
           MAX(created_at) AS last_tx
         FROM entries WHERE deleted = 0 AND type != 'void' AND id NOT IN (SELECT ref_id FROM voided)
         GROUP BY customer_id),
-      vis AS (SELECT customer_id, COUNT(*) AS n, MAX(at) AS last FROM visits WHERE deleted = 0 GROUP BY customer_id)
+      vis AS (SELECT customer_id, COUNT(*) AS n, MAX(at) AS last FROM visits WHERE deleted = 0 GROUP BY customer_id),
+      -- last time money was actually received (a payment, or a sale with something paid)
+      paid AS (
+        SELECT customer_id, MAX(created_at) AS last_paid FROM entries
+        WHERE deleted = 0 AND id NOT IN (SELECT ref_id FROM voided) AND ((type = 'payment' AND amount > 0) OR (type = 'sale' AND paid > 0))
+        GROUP BY customer_id),
+      -- times the camera saw the customer after their last dealing with the shop (sale, payment, due entry;
+      -- 30 minutes' grace for the same stay): seen, but did not come to pay
+      seen AS (
+        SELECT v.customer_id, COUNT(*) AS n FROM visits v LEFT JOIN dues p ON p.customer_id = v.customer_id
+        WHERE v.deleted = 0 AND v.at > COALESCE(p.last_tx, 0) + 1800000 GROUP BY v.customer_id)
       SELECT c.id, c.name, c.phone, c.notes, c.sms_opt_out, c.credit_limit, c.tags, c.updated_at, c.created_at,
         CASE WHEN c.descriptors IS NULL OR c.descriptors IN ('null', '[]') THEN 0 ELSE json_array_length(c.descriptors) END AS faces,
         CASE WHEN c.photo IS NULL OR c.photo = '' THEN 0 ELSE 1 END AS has_photo,
-        COALESCE(d.due, 0) AS due, d.last_tx, COALESCE(v.n, 0) AS visits, v.last AS last_visit
+        COALESCE(d.due, 0) AS due, d.last_tx, COALESCE(v.n, 0) AS visits, v.last AS last_visit,
+        pd.last_paid, COALESCE(sn.n, 0) AS seen_since
       FROM customers c LEFT JOIN dues d ON d.customer_id = c.id LEFT JOIN vis v ON v.customer_id = c.id
+        LEFT JOIN paid pd ON pd.customer_id = c.id LEFT JOIN seen sn ON sn.customer_id = c.id
       WHERE c.deleted = 0`);
   }
   photos({ ids }) {
@@ -172,7 +184,7 @@ class Service {
       due: sum.due, billed: sum.billed, collected: sum.collected,
       entries: entries.map((e) => ({ ...e, voided: sum.voided.has(e.id), staff: staffNames[e.staff_id] || '' })),
       topItems: [...items.values()].sort((a, b) => b.times - a.times || b.amount - a.amount).slice(0, 12),
-      visits: visits.n, lastVisit: visits.last, sms,
+      visits: visits.n, lastVisit: visits.last, sms, ...this.seenSincePaid(id),
     };
   }
   faces() {
@@ -338,6 +350,17 @@ class Service {
   purgeFacesNow() { this.session.require('settings.manage'); return this.purgeExpiredFaces(); }
 
   /** Called by the recogniser. Returns whether this counts as a new visit. */
+  /** { lastPaid: when money was last received, seenSince: sightings after the last dealing with the shop }. */
+  seenSincePaid(id) {
+    const lastPaid = this.db.get(`SELECT MAX(created_at) t FROM entries WHERE customer_id = ? AND deleted = 0
+      AND id NOT IN (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL)
+      AND ((type = 'payment' AND amount > 0) OR (type = 'sale' AND paid > 0))`, id).t || 0;
+    const lastTx = this.db.get(`SELECT MAX(created_at) t FROM entries WHERE customer_id = ? AND deleted = 0 AND type != 'void'
+      AND id NOT IN (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL)`, id).t || 0;
+    // seen after the last dealing with the shop (30 minutes' grace for the same stay)
+    const seenSince = this.db.get('SELECT COUNT(*) n FROM visits WHERE customer_id = ? AND deleted = 0 AND at > ?', id, lastTx + 1800000).n;
+    return { lastPaid, seenSince };
+  }
   recordVisit({ id, camera, gapMinutes }) {
     this.session.requireWatch('customer.view');
     this.customerOrThrow(id);
@@ -347,7 +370,7 @@ class Service {
     if (now - last < gap) return { newVisit: false };
     this.save('visits', { id: uid(), customer_id: id, at: now, camera: str(camera, 80), device_id: this.ctx.deviceId() });
     this.changed('visits');
-    return { newVisit: true };
+    return { newVisit: true, ...this.seenSincePaid(id) };
   }
 
   // ---------- ledger ----------

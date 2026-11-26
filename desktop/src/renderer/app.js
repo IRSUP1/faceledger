@@ -716,7 +716,8 @@
         const r = await fl.call('svc.recordVisit', { id, camera: cam.name, gapMinutes: S.app.local.recognition.visitGapMin });
         if (r.newVisit) {
           const hi = highDueThreshold() > 0 && c.due >= highDueThreshold();
-          if (document.hidden || S.app.locked) alertArrival(c, hi);
+          c.seen_since = r.seenSince; c.last_paid = r.lastPaid; // keep the list current
+          if (document.hidden || S.app.locked) alertArrival(c, hi || isAvoiding(c.due, r.seenSince), r);
           chime(c.due > 0, hi);
           greet(c);
           if (S.app.locked) return; // behind the lock: logged and alerted, nothing opened
@@ -730,11 +731,19 @@
     if (!$('#dlg').open && S.current !== id && S.tab === 'counter' && !manualHold && (!S.live || now - (S.liveSince || 0) > 8000)) showCustomer(id, true, false);
     if (S.unknown) hideUnknown();
   }
+  // "Avoiding payment": owes money and the camera has seen them 3 times or more since they last paid.
+  const AVOID_AFTER = 3;
+  const isAvoiding = (due, seenSince) => due > 0 && (seenSince || 0) >= AVOID_AFTER;
+  const daysAgo = (ts) => Math.max(0, Math.floor((Date.now() - ts) / 86400000));
+  const seenLine = (seenSince, lastPaid) => (!seenSince ? '' : lastPaid
+    ? t(seenSince === 1 ? 'seen_since_1' : 'seen_since', { n: seenSince, d: daysAgo(lastPaid) })
+    : t(seenSince === 1 ? 'seen_never_paid_1' : 'seen_never_paid', { n: seenSince }));
   /** Phone app hidden or locked: tell the owner with a notification. */
-  function alertArrival(c, urgent) {
+  function alertArrival(c, urgent, r) {
     const bg = S.app.local.background || {};
     if (!fl.notify || bg.notify === 'off' || (bg.notify !== 'all' && !(c.due > 0))) return;
-    const body = amountsHidden() ? t('notif_arrived') : c.due > 0 ? `${t('amount_due')} ${fmt(c.due)}` : t('no_dues');
+    const seen = c.due > 0 && r ? seenLine(r.seenSince, r.lastPaid) : '';
+    const body = amountsHidden() ? t('notif_arrived') : c.due > 0 ? `${t('amount_due')} ${fmt(c.due)}${seen ? ' · ' + seen : ''}` : t('no_dues');
     fl.notify({ title: c.name, body: (urgent ? '⚠ ' : '') + body, customerId: c.id, urgent: !!urgent });
   }
   function onUnknown(info) {
@@ -923,6 +932,7 @@
         ${back ? '' : `<button class="ghost closebtn" data-act="close" title="${t('close')}" aria-label="${t('close')}">✕</button>`}
       </div>
       ${highDueThreshold() > 0 && due >= highDueThreshold() ? `<div class="high-due-alert">${t('high_due_alert')}</div>` : ''}
+      ${due > 0 && d.seenSince ? `<div class="seen-line ${isAvoiding(due, d.seenSince) ? 'avoid' : ''}">${isAvoiding(due, d.seenSince) ? `<b>${t('avoiding')}</b> · ` : ''}${seenLine(d.seenSince, d.lastPaid)}</div>` : ''}
       <div class="due-box ${due > 0 ? 'owes' : 'clear'} ${S.flash ? 'flash' : ''}" ${amountsHidden() ? `data-act="revealDue" title="${t('tap_to_show')}" style="cursor:pointer"` : ''}><span>${due > 0 ? t('amount_due') : due < 0 ? t('advance') : t('no_dues')}</span><strong>${fmtDue(Math.abs(due), S.revealDetail)}</strong></div>
       <div class="actions">
         ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}<kbd>S</kbd></button>` : ''}
@@ -977,7 +987,7 @@
     $('#v-customers').innerHTML = `<div class="split">
       <section class="panel list-col">
         <div class="tools"><input type="search" id="q" placeholder="${t('search')}">
-          <select id="sort"><option value="due">${t('sort_due')}</option><option value="name">${t('sort_name')}</option><option value="recent">${t('sort_recent')}</option></select>
+          <select id="sort"><option value="due">${t('sort_due')}</option><option value="name">${t('sort_name')}</option><option value="recent">${t('sort_recent')}</option><option value="avoid">${t('sort_avoid')}</option></select>
           <label><input type="checkbox" id="onlyDue"> ${t('with_dues')}</label>
           <select id="tagFilter"><option value="">${t('all_tags')}</option><option value="vip" ${S.tagFilter === 'vip' ? 'selected' : ''}>${t('tag_vip')}</option><option value="bad-debt" ${S.tagFilter === 'bad-debt' ? 'selected' : ''}>${t('tag_bad')}</option></select>
           <button id="heldBtn" class="${heldBills().length ? '' : 'hidden'}">${t('held')} (<span id="heldN">${heldBills().length}</span>)</button>
@@ -1001,12 +1011,13 @@
     const total = all.reduce((s, c) => s + Math.max(0, c.due), 0);
     $('#custSummary').innerHTML = `${t('customers_count', { n: all.length })} · ${t('owing', { n: all.filter((c) => c.due > 0).length })} · ${t('total_outstanding')} <b>${fmt(total)}</b>`;
     let list = all.filter((c) => (!q || (c.name + ' ' + (c.phone || '')).toLowerCase().includes(q)) && (!S.onlyDue || c.due > 0) && (!S.tagFilter || (c.tags || '').split(',').includes(S.tagFilter)));
-    list.sort(S.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : S.sort === 'recent' ? (a, b) => (b.last_visit || 0) - (a.last_visit || 0) : (a, b) => b.due - a.due || a.name.localeCompare(b.name));
+    if (S.sort === 'avoid') list = list.filter((c) => c.due > 0 && c.seen_since > 0);
+    list.sort(S.sort === 'avoid' ? (a, b) => b.seen_since - a.seen_since || b.due - a.due : S.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : S.sort === 'recent' ? (a, b) => (b.last_visit || 0) - (a.last_visit || 0) : (a, b) => b.due - a.due || a.name.localeCompare(b.name));
     const shown = list.slice(0, 300);
     el.innerHTML = shown.length ? shown.map((c) => `<div class="row ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}">${avatar(c)}
-      <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
+      <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${isAvoiding(c.due, c.seen_since) || S.sort === 'avoid' ? `<span class="avoidtx">${seenLine(c.seen_since, c.last_paid)}</span>` : esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
       <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
-      : `<div class="empty"><span class="ico">${all.length ? '🔍' : '👤'}</span>${all.length ? t('no_matches') : t('no_customers')}</div>`;
+      : `<div class="empty"><span class="ico">${all.length ? '🔍' : '👤'}</span>${S.sort === 'avoid' && all.length ? t('avoid_none') : all.length ? t('no_matches') : t('no_customers')}</div>`;
   }
 
   function updateHeldBadge() {

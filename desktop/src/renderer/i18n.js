@@ -191,6 +191,9 @@
     scan_hint: 'Point the camera at the barcode. It reads it by itself.', scan_no_camera: 'The camera could not be opened for scanning. Allow the camera, or use a handheld scanner.',
     scan_camera: 'Scan a barcode with the camera', scan_short: 'Scan', scan_or_search_phone: 'Search or scan',
     scan_unavailable: 'Camera scanning is not available here. Use a handheld scanner or type the code.',
+    avoiding: 'Avoiding payment', sort_avoid: 'Seen but not paying', avoid_none: 'Nobody who owes money has been seen by the camera since they last dealt with the shop.',
+    seen_since: 'seen {n} times without paying · last paid {d} days ago', seen_since_1: 'seen once without paying · last paid {d} days ago',
+    seen_never_paid: 'seen {n} times without paying · never paid', seen_never_paid_1: 'seen once without paying · never paid',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -377,6 +380,9 @@
     scan_hint: 'ক্যামেরা বারকোডের দিকে ধরুন। নিজে থেকেই পড়ে নেবে।', scan_no_camera: 'স্ক্যানের জন্য ক্যামেরা খোলা যায়নি। ক্যামেরার অনুমতি দিন, অথবা হাতের স্ক্যানার ব্যবহার করুন।',
     scan_camera: 'ক্যামেরা দিয়ে বারকোড স্ক্যান করুন', scan_short: 'স্ক্যান', scan_or_search_phone: 'খুঁজুন বা স্ক্যান',
     scan_unavailable: 'এখানে ক্যামেরা দিয়ে স্ক্যান করা যাচ্ছে না। হাতের স্ক্যানার ব্যবহার করুন বা কোড লিখুন।',
+    avoiding: 'বকেয়া এড়িয়ে যাচ্ছেন', sort_avoid: 'দেখা গেছে কিন্তু দিচ্ছেন না', avoid_none: 'বকেয়া আছে এমন কাউকে শেষ পরিশোধের পর ক্যামেরায় দেখা যায়নি।',
+    seen_since: 'পরিশোধ না করে {n} বার দেখা গেছে · শেষ পরিশোধ {d} দিন আগে', seen_since_1: 'পরিশোধ না করে ১ বার দেখা গেছে · শেষ পরিশোধ {d} দিন আগে',
+    seen_never_paid: 'পরিশোধ না করে {n} বার দেখা গেছে · কখনও পরিশোধ করেননি', seen_never_paid_1: 'পরিশোধ না করে ১ বার দেখা গেছে · কখনও পরিশোধ করেননি',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 
