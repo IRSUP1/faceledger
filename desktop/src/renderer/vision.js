@@ -234,6 +234,8 @@
         if (seq) this.drawnSeq = seq;
         if (this.display.width !== bmp.width || this.display.height !== bmp.height) { this.display.width = bmp.width; this.display.height = bmp.height; }
         this.dctx.drawImage(bmp, 0, 0);
+        // movement sample taken from the decoded picture (memory), never read back from the screen
+        if (Date.now() - this.lastFaceAt > 2500) this.mgrey = this.sample(bmp);
         bmp.close();
         this.shown = (this.shown || 0) + 1; // pictures shown, for tests and diagnostics
         this.ready = true; this.fresh = true;
@@ -259,13 +261,21 @@
       return { x, y, w: Math.max(8, Math.min(w - x, Math.round(z.w * w))), h: Math.max(8, Math.min(h - y, Math.round(z.h * h))) };
     }
     // How much the picture (inside the zone) changed since the last look: 0..1. Very cheap (64x36 grey).
-    motion() {
+    // 64x36 grey copy of the watched part of a picture (a CPU canvas: cheap to read)
+    sample(src) {
       const r = this.zoneRect() || { x: 0, y: 0, w: this.width, h: this.height };
-      if (!r.w || !r.h) return 1;
+      if (!r.w || !r.h) return null;
       if (!this.mctx) { const c = document.createElement('canvas'); c.width = 64; c.height = 36; this.mctx = c.getContext('2d', { willReadFrequently: true }); }
-      try { this.mctx.drawImage(this.display, r.x, r.y, r.w, r.h, 0, 0, 64, 36); } catch (e) { return 1; }
+      try { this.mctx.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, 64, 36); } catch (e) { return null; }
       const px = this.mctx.getImageData(0, 0, 64, 36).data, g = new Uint8Array(64 * 36);
       for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
+      return g;
+    }
+    motion() {
+      // Wi-Fi pictures: the sample made when the picture was decoded; live video: sample it now
+      const g = this.framed ? this.mgrey : this.sample(this.display);
+      if (!g) return 1;
+      if (g === this.mprev) return 0; // no new picture since the last look
       const prev = this.mprev; this.mprev = g;
       if (!prev) return 1;
       let changed = 0;
