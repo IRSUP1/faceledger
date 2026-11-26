@@ -2096,8 +2096,9 @@
   // "brand + IP + login" into the right address, so shopkeepers never have to type a stream URL.
   const camCred = (o) => (o.user || o.pass ? `${encodeURIComponent(o.user || '')}:${encodeURIComponent(o.pass || '')}@` : '');
   const CAM_PRESETS = {
-    imou: { label: 'Imou / Dahua', user: 'admin', sub: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/cam/realmonitor?channel=1&subtype=${o.sub ? 1 : 0}` },
-    hikvision: { label: 'Hikvision / Ezviz', user: 'admin', sub: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/Streaming/Channels/${o.sub ? 102 : 101}` },
+    imou: { label: 'Imou / Dahua (camera or DVR)', user: 'admin', sub: true, dvr: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/cam/realmonitor?channel=${o.channel || 1}&subtype=${o.sub ? 1 : 0}` },
+    cpplus: { label: 'CP Plus (camera or DVR)', user: 'admin', sub: true, dvr: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/cam/realmonitor?channel=${o.channel || 1}&subtype=${o.sub ? 1 : 0}` },
+    hikvision: { label: 'Hikvision / Ezviz (camera or DVR)', user: 'admin', sub: true, dvr: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/Streaming/Channels/${o.channel || 1}0${o.sub ? 2 : 1}` },
     tapo: { label: 'TP-Link Tapo', user: '', sub: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/${o.sub ? 'stream2' : 'stream1'}` },
     reolink: { label: 'Reolink', user: 'admin', sub: true, url: (o) => `rtsp://${camCred(o)}${o.ip}:554/h264Preview_01_${o.sub ? 'sub' : 'main'}` },
     ipwebcam: { label: 'Phone: IP Webcam app', user: '', sub: false, url: (o) => `http://${camCred(o)}${o.ip}:8080/video` },
@@ -2111,6 +2112,110 @@
   };
   window.FLCamPresets = { CAM_PRESETS, camUrlFor }; // used by the automated tests
   const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+
+  // A tiny fingerprint of what a camera sees (8x8 average hash): picks the right camera when several
+  // on the Wi-Fi accept the same password.
+  async function sceneHashOf(src) {
+    try {
+      let el = src;
+      if (typeof src === 'string') { el = new Image(); el.src = src; await el.decode(); }
+      const c = document.createElement('canvas'); c.width = 8; c.height = 8;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(el, 0, 0, 8, 8);
+      const d = g.getImageData(0, 0, 8, 8).data, v = [];
+      for (let i = 0; i < 256; i += 4) v.push(d[i] * 3 + d[i + 1] * 6 + d[i + 2]);
+      const avg = v.reduce((a, b) => a + b, 0) / 64;
+      let hex = '';
+      for (let i = 0; i < 64; i += 4) hex += ((v[i] > avg) << 3 | (v[i + 1] > avg) << 2 | (v[i + 2] > avg) << 1 | (v[i + 3] > avg)).toString(16);
+      return hex;
+    } catch (e) { return ''; }
+  }
+  const hashDistance = (a, b) => { let n = 0; for (let i = 0; i < 16; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { n += x & 1; x >>= 1; } } return n; };
+
+  // Draw the watch zone on a picture from the camera: only that part is checked for faces.
+  async function zoneDialog(cam, onDone) {
+    let img = '';
+    const view = vision && vision.views && vision.views.get(cam.id);
+    if (view && view.width) { const c = document.createElement('canvas'); c.width = view.width; c.height = view.height; c.getContext('2d').drawImage(view.display, 0, 0); img = c.toDataURL('image/jpeg', 0.8); }
+    else if (cam.kind === 'stream' && cam.url) { try { toast(t('cam_testing')); img = await fl.call('camera.test', { url: cam.url, bridgeId: cam.bridgeId }); } catch (e) { toast(t('zone_no_picture'), 'bad'); return; } }
+    else { toast(t('zone_no_picture'), 'bad'); return; }
+    let z = cam.zone ? { ...cam.zone } : null;
+    openDialog({
+      wide: true,
+      html: `<h2>${t('zone_title')}</h2><p class="muted" style="margin-top:-4px">${t('zone_hint')}</p>
+        <div class="zone-pic" id="zonePic"><img src="${img}" draggable="false"><div class="zone-box hidden" id="zoneBox"></div></div>
+        <div class="dlg-foot"><button type="button" id="zoneAll">${t('zone_all')}</button><button type="button" data-close>${t('cancel')}</button><button type="button" class="primary" id="zoneSave">${t('save')}</button></div>`,
+      onOpen() {
+        const pic = $('#zonePic'), box = $('#zoneBox');
+        const show = () => {
+          if (!z) { box.classList.add('hidden'); return; }
+          box.classList.remove('hidden');
+          Object.assign(box.style, { left: z.x * 100 + '%', top: z.y * 100 + '%', width: z.w * 100 + '%', height: z.h * 100 + '%' });
+        };
+        const at = (e) => { const r = pic.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
+        let start = null;
+        pic.addEventListener('pointerdown', (e) => { e.preventDefault(); pic.setPointerCapture(e.pointerId); start = at(e); z = { x: start.x, y: start.y, w: 0, h: 0 }; show(); });
+        pic.addEventListener('pointermove', (e) => { if (!start) return; const p = at(e); z = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) }; show(); });
+        pic.addEventListener('pointerup', () => { start = null; if (z && (z.w < 0.05 || z.h < 0.05)) z = null; show(); });
+        show();
+        $('#zoneAll').onclick = () => { z = null; show(); };
+        $('#zoneSave').onclick = async () => {
+          cam.zone = z ? { x: +z.x.toFixed(4), y: +z.y.toFixed(4), w: +z.w.toFixed(4), h: +z.h.toFixed(4) } : null;
+          // a camera that is already saved gets its zone straight away
+          const saved = (S.app.local.cameras || []).map((c) => (c.id === cam.id ? { ...c, zone: cam.zone } : c));
+          if (saved.some((c) => c.id === cam.id)) { await saveLocal({ cameras: saved }); applyCameras(); }
+          closeDialog(); toast(t(cam.zone ? 'zone_saved' : 'zone_cleared')); onDone();
+        };
+      },
+    });
+  }
+
+  // ---------- find a Wi-Fi camera again when its address changed (power cut, router restart) ----------
+  const camDown = new Map(), refindAt = new Map();
+  let refinding = false;
+  if (window.fl && window.fl.on) window.fl.on('cam-status', (id, st) => {
+    if (st === 'live') { camDown.delete(id); setTimeout(() => rememberScene(id), 4000); }
+    else if (st === 'error' && !camDown.has(id)) camDown.set(id, Date.now());
+  });
+  async function rememberScene(id) {
+    if (!S.app || !can('cameras.manage')) return;
+    const c = (S.app.local.cameras || []).find((x) => x.id === id);
+    const v = vision && vision.views && vision.views.get(id);
+    if (!c || c.sceneHash || c.kind !== 'stream' || !v || !v.width) return;
+    const h = await sceneHashOf(v.display);
+    if (h) await saveLocal({ cameras: (S.app.local.cameras || []).map((x) => (x.id === id ? { ...x, sceneHash: h } : x)) });
+  }
+  async function refindLost() {
+    if (refinding || !S.app || S.screen !== 'main' || !can('cameras.manage')) return;
+    const after = window.__flRefindAfterMs || 60000;
+    for (const [id, since] of camDown) {
+      if (Date.now() - since < after || Date.now() - (refindAt.get(id) || 0) < (window.__flRefindAfterMs ? 0 : 5 * 60000)) continue;
+      const cams = S.app.local.cameras || [], c = cams.find((x) => x.id === id);
+      const pr = c && CAM_PRESETS[c.preset];
+      if (!c || !c.enabled || c.kind !== 'stream' || !c.ip || !pr || pr.custom || c.bridgeId) continue;
+      refindAt.set(id, Date.now()); refinding = true;
+      try {
+        const r = await fl.call('camera.scan');
+        const used = new Set(cams.filter((x) => x.id !== id && x.ip).map((x) => x.ip));
+        const port = c.preset === 'ipwebcam' ? 8080 : c.preset === 'droidcam' ? 4747 : 554;
+        const cand = ((r && r.found) || []).filter((h) => h.ip !== c.ip && !used.has(h.ip) && h.ports.some((p) => p === port || (port === 554 && p === 8554))).slice(0, 10);
+        const ok = (await Promise.all(cand.map((h) => { const url = camUrlFor({ ...c, ip: h.ip }); return fl.call('camera.test', { url }).then((img) => ({ ip: h.ip, url, img }), () => null); }))).filter(Boolean);
+        if (ok.length) {
+          let best = ok[0];
+          if (ok.length > 1 && c.sceneHash) {
+            let bestD = 99;
+            for (const o of ok) { const h = await sceneHashOf(o.img); const d = h ? hashDistance(h, c.sceneHash) : 99; if (d < bestD) { bestD = d; best = o; } }
+          }
+          const h = await sceneHashOf(best.img);
+          await saveLocal({ cameras: (S.app.local.cameras || []).map((x) => (x.id === id ? { ...x, ip: best.ip, url: best.url, sceneHash: h || x.sceneHash } : x)) });
+          camDown.delete(id); applyCameras();
+          toast(t('cam_refound', { name: c.name, ip: best.ip }));
+        }
+      } catch (e) { /* try again later */ } finally { refinding = false; }
+      break;
+    }
+  }
+  setInterval(refindLost, 10000);
+  window.__flRefind = refindLost; // tests
 
   // What a camera's sticker QR tells us: brand, serial number and the code that is its password.
   //   Imou / Dahua: {SN:...,DT:IPC-...,SC:L2ABCDEF,NC:...}   (SC = safety code)
@@ -2155,7 +2260,7 @@
           say(t('cam_qr_trying', { n: tryList.length }));
           const attempt = async (h) => { const url = camUrlFor({ ...cam, ip: h.ip }); const img = await fl.call('camera.test', { url, bridgeId: cam.bridgeId }); return { ip: h.ip, url, img }; };
           const okd = await new Promise((res) => { let left = tryList.length; tryList.forEach((h) => attempt(h).then(res, () => { if (--left === 0) res(null); })); });
-          if (okd) { cam.ip = okd.ip; cam.url = okd.url; result = okd.img; closeDialog(); toast(t('cam_qr_done', { ip: okd.ip })); }
+          if (okd) { cam.ip = okd.ip; cam.url = okd.url; result = okd.img; cam.sceneHash = (await sceneHashOf(okd.img)) || ''; closeDialog(); toast(t('cam_qr_done', { ip: okd.ip })); }
           else say(t('cam_qr_failed'));
         } catch (e) { say(esc(e.message || String(e))); }
         resolve();
@@ -2222,9 +2327,11 @@
                  ${canScan && CAN_CAM_SCAN ? `<button type="button" class="cqr">${ICON.scan}<span>${t('cam_qr')}</span></button>` : ''}
                  ${pr.noAuth ? '' : `<div class="grid2"><label>${t('cam_user')}<input class="cuser" value="${esc(c.user != null ? c.user : pr.user)}" autocomplete="off"></label><label>${t('cam_pass')}<input class="cpass" type="password" value="${esc(c.pass || '')}" autocomplete="new-password"></label></div>`}
                  ${pr.sub ? `<label class="check"><input type="checkbox" class="csub" ${c.sub !== false ? 'checked' : ''}> ${t('cam_sub')}</label>` : ''}
+                 ${pr.dvr ? `<div class="grid2 cdvr-row"><label>${t('cam_channel')}<input class="cch" type="number" min="1" max="64" inputmode="numeric" value="${c.channel || 1}"></label><div style="align-self:end"><button type="button" class="cnextch">${t('cam_next_channel')}</button></div></div><small class="muted">${t('cam_channel_hint')}</small>` : ''}
                  <small class="muted">${t('cam_help_' + pk)}</small>`}
                <div class="grid2"><label>${t('cam_fps')}<input class="cfps" type="number" min="1" max="10" value="${c.fps || 4}"></label><div style="align-self:end"><button type="button" class="ctest">${t('cam_test')}</button></div></div><div class="ctestres"></div>`;
             })()}
+          <div class="czone-row"><span>${c.zone ? `<b>${t('zone_on')}</b>` : t('zone_off')}</span><button type="button" class="czone">${t(c.zone ? 'zone_change' : 'zone_set')}</button></div>
         </div>`).join('')}</div>
         ${OFFLINE && helper && !helper.native && !helper.available ? `<div class="helper-box"><b>${t('helper_title')}</b><p class="muted" style="margin:4px 0 8px">${t('helper_body')}</p><button type="button" id="helperRecheck">${t('helper_check')}</button></div>` : ''}
         <div class="actions"><button id="addWeb">${t(isPhone ? 'cam_add_phone' : 'cam_add_webcam')}</button><button id="addStream">${t('cam_add_wifi')}</button><span style="flex:1"></span><button class="primary" id="camSave">${t('save')}</button></div>
@@ -2245,6 +2352,7 @@
             c.ip = (v('.cip') || '').trim();
             if ($('.cuser', el)) { c.user = v('.cuser').trim(); c.pass = v('.cpass'); }
             const sb = $('.csub', el); if (sb) c.sub = sb.checked;
+            const ch = $('.cch', el); if (ch) c.channel = Math.min(64, Math.max(1, Math.round(+ch.value || 1)));
             c.url = camUrlFor(c);
           }
           c.fps = Math.max(1, Math.min(10, +v('.cfps') || 4));
@@ -2257,7 +2365,7 @@
         const el = b.closest('.cam-cfg'), res = $('.ctestres', el), c = cams[+el.dataset.i];
         if (ONLINE_WEB && !c.bridgeId) { res.innerHTML = `<small class="err">${t('bridge_needed')}</small>`; return; }
         res.innerHTML = `<small>${t('cam_testing')}</small>`;
-        try { const img = await fl.call('camera.test', { url: c.url, bridgeId: c.bridgeId }); res.innerHTML = `<small class="minus">${t('cam_test_ok')}</small><br><img src="${img}">`; }
+        try { const img = await fl.call('camera.test', { url: c.url, bridgeId: c.bridgeId }); res.innerHTML = `<small class="minus">${t('cam_test_ok')}</small><br><img src="${img}">`; sceneHashOf(img).then((h) => { if (h) c.sceneHash = h; }); }
         catch (e) { const m = String(e.message || e); res.innerHTML = `<small class="err">${esc(/^[a-z_]+$/.test(m) ? t(m) : m)}</small>`; }
       }));
       $('#addWeb').onclick = () => { read(); cams.push({ id: crypto.randomUUID(), name: (isPhone ? t('cam_phone_name') : 'Camera') + ' ' + (cams.length + 1), kind: 'webcam', deviceId: isPhone ? '' : (devices[0] || {}).deviceId || '', facing: 'environment', enabled: true }); draw(); };
@@ -2274,6 +2382,16 @@
         if (p && !p.custom) c.url = camUrlFor(c);
         draw();
       }));
+      $$('.cnextch', body).forEach((b) => (b.onclick = () => {
+        read();
+        const c = cams[+b.closest('.cam-cfg').dataset.i];
+        if (cams.length >= 8) { toast(t('cam_max'), 'bad'); return; }
+        const n = { ...c, id: crypto.randomUUID(), channel: (c.channel || 1) + 1, zone: null, sceneHash: '' };
+        n.name = `${t('cam_wifi_name')} ${cams.length + 1} (${t('cam_channel')} ${n.channel})`;
+        n.url = camUrlFor(n);
+        cams.push(n); draw();
+      }));
+      $$('.czone', body).forEach((b) => (b.onclick = () => { read(); const c = cams[+b.closest('.cam-cfg').dataset.i]; zoneDialog(c, () => draw()); }));
       $$('.cqr', body).forEach((b) => (b.onclick = async () => {
         read();
         const el = b.closest('.cam-cfg'), c = cams[+el.dataset.i];

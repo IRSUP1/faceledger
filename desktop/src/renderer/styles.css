@@ -796,3 +796,9 @@ html.phone .crcards{grid-template-columns:1fr 1fr}
 
 .cqr{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;margin:2px 0 4px;border:1px dashed var(--accent);color:var(--accent);background:none;border-radius:10px;font-weight:600}
 .cqr svg{width:22px;height:22px}
+
+/* watch zone */
+.czone-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line2);font-size:14px}
+.zone-pic{position:relative;user-select:none;touch-action:none;cursor:crosshair;border-radius:10px;overflow:hidden;background:#000;margin:8px 0 4px}
+.zone-pic img{display:block;width:100%;pointer-events:none}
+.zone-box{position:absolute;border:3px dashed #ffd60a;background:rgba(255,214,10,.14);box-shadow:0 0 0 100vmax rgba(0,0,0,.35);pointer-events:none}

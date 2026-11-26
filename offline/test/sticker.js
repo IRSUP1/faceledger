@@ -12,6 +12,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-st-'));
 const OUT = path.join(__dirname, 'out'); fs.mkdirSync(OUT, { recursive: true });
 const APP = path.join(TMP, 'FaceLedger.htm');
 personalise(path.join(__dirname, '..', 'dist', 'FaceLedger-template.htm'), APP, { trialDays: 7, name: 'Rafiq Tech' });
+const until = async (page, fn, arg, ms, what) => { const end = Date.now() + ms; while (Date.now() < end) { if (await page.evaluate(fn, arg).catch(() => false)) return; await new Promise((r) => setTimeout(r, 400)); } throw new Error('timed out: ' + what); };
 const ok = (m) => console.log('  ✓ ' + m);
 const JPEG = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=';
 
@@ -82,7 +83,7 @@ const FAKE = (jpeg) => {
     if (tried.includes('192.168.0.1')) throw new Error('tried the router');
     await page.screenshot({ path: path.join(OUT, 'st-connected.png') });
     await page.click('#camSave');
-    await page.waitForFunction(async () => ((await window.fl.call('local.get')).cameras || []).some((c) => c.url === 'rtsp://admin:L2AB34CD@192.168.0.47:554/cam/realmonitor?channel=1&subtype=1'), null, { timeout: 10000 });
+    await until(page, async () => ((await window.fl.call('local.get')).cameras || []).some((c) => c.url === 'rtsp://admin:L2AB34CD@192.168.0.47:554/cam/realmonitor?channel=1&subtype=1'), null, 10000, 'camera saved');
     ok('right sticker -> found on 192.168.0.47 among 2 cameras, picture shown, saved');
 
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));

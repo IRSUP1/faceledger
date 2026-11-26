@@ -141,7 +141,12 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
           deviceId: String(c.deviceId || ''), url: String(c.url || '').slice(0, 500), bridgeId: String(c.bridgeId || ''), enabled: !!c.enabled,
           fps: Math.min(10, Math.max(1, +c.fps || 5)),
           // Wi-Fi camera form (brand preset + address) and the phone's lens choice
-          preset: ['imou', 'hikvision', 'tapo', 'reolink', 'ipwebcam', 'droidcam', 'custom'].includes(c.preset) ? c.preset : (c.kind === 'stream' ? 'custom' : ''),
+          preset: ['imou', 'cpplus', 'hikvision', 'tapo', 'reolink', 'ipwebcam', 'droidcam', 'custom'].includes(c.preset) ? c.preset : (c.kind === 'stream' ? 'custom' : ''),
+          channel: Math.min(64, Math.max(1, Math.round(+c.channel || 1))), // camera number on a DVR/NVR
+          // watch zone (fractions of the picture) and a tiny picture fingerprint to find the camera again
+          zone: c.zone && [c.zone.x, c.zone.y, c.zone.w, c.zone.h].every((n) => Number.isFinite(+n) && +n >= 0 && +n <= 1) && +c.zone.w > 0.02 && +c.zone.h > 0.02
+            ? { x: +c.zone.x, y: +c.zone.y, w: Math.min(+c.zone.w, 1 - +c.zone.x), h: Math.min(+c.zone.h, 1 - +c.zone.y) } : null,
+          sceneHash: /^[0-9a-f]{16}$/.test(String(c.sceneHash || '')) ? String(c.sceneHash) : '',
           ip: String(c.ip || '').trim().slice(0, 100), user: String(c.user || '').slice(0, 100), pass: String(c.pass || '').slice(0, 200),
           sub: c.sub !== false, facing: c.facing === 'user' ? 'user' : 'environment',
         }));

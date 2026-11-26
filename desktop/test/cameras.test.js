@@ -31,6 +31,11 @@ test('camera presets build the right addresses', () => {
   assert.equal(camUrlFor({ preset: 'ipwebcam', ip: '1.2.3.4' }), 'http://1.2.3.4:8080/video');
   assert.equal(camUrlFor({ preset: 'droidcam', ip: '1.2.3.4', user: 'x', pass: 'y' }), 'http://1.2.3.4:4747/video');
   assert.equal(camUrlFor({ preset: 'custom', url: ' rtsp://cam/x ' }), 'rtsp://cam/x');
+  // DVR / NVR channels
+  assert.equal(camUrlFor({ preset: 'imou', ip: '10.0.0.9', user: 'admin', pass: 'p', sub: true, channel: 3 }), 'rtsp://admin:p@10.0.0.9:554/cam/realmonitor?channel=3&subtype=1');
+  assert.equal(camUrlFor({ preset: 'cpplus', ip: '10.0.0.9', user: 'admin', pass: 'p', sub: false, channel: 2 }), 'rtsp://admin:p@10.0.0.9:554/cam/realmonitor?channel=2&subtype=0');
+  assert.equal(camUrlFor({ preset: 'hikvision', ip: '10.0.0.9', user: 'admin', pass: 'p', sub: true, channel: 4 }), 'rtsp://admin:p@10.0.0.9:554/Streaming/Channels/402');
+  assert.equal(camUrlFor({ preset: 'hikvision', ip: '10.0.0.9', user: 'admin', pass: 'p', sub: false, channel: 12 }), 'rtsp://admin:p@10.0.0.9:554/Streaming/Channels/1201');
   assert.equal(camUrlFor({ preset: 'imou', ip: '' }), '');
 });
 

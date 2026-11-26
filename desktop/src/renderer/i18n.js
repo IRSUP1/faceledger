@@ -202,6 +202,12 @@
     cam_qr_done: 'Camera connected at {ip}', cam_qr_none: 'No camera was found on this Wi-Fi. The camera must first be put on the same Wi-Fi with its own app (for example Imou Life). The password from the sticker is filled in.',
     cam_qr_failed: 'Cameras were found, but none accepted the code from the sticker. If you changed the camera password in its app, type that password. On Imou, also turn on RTSP/ONVIF in the camera settings if your model has it.',
     cam_qr_unknown: 'This QR code is not a camera sticker the app knows (Imou/Dahua, Hikvision/Ezviz). Fill in the IP and password by hand.', cam_qr_nopass: 'This sticker has no password in it. Type the camera password, then tap Find.',
+    cam_channel: 'Channel', cam_next_channel: '+ Next channel', cam_channel_hint: 'A single camera: 1. A DVR/NVR: the camera number on the DVR (add one camera per channel; "+ Next channel" copies the settings).', cam_max: 'Up to 8 cameras.',
+    cam_help_cpplus: 'Username admin and the password of the camera or DVR (set in the CP Plus app or on the DVR screen). For a DVR, type the DVR’s IP address and pick the channel.',
+    zone_off: 'Watch zone: the whole picture', zone_on: 'Watch zone is set', zone_set: 'Set watch zone', zone_change: 'Change zone', zone_title: 'Watch zone',
+    zone_hint: 'Drag a box over the place to watch, for example the door or the street in front. Only that part is checked for faces: faster, and faces farther away are found.', zone_all: 'Whole picture',
+    zone_saved: 'Watch zone saved', zone_cleared: 'Watching the whole picture', zone_no_picture: 'No picture from this camera yet. Connect it first.',
+    cam_refound: '{name} had a new address; found it again at {ip}',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -399,6 +405,12 @@
     cam_qr_done: 'ক্যামেরা যুক্ত হয়েছে: {ip}', cam_qr_none: 'এই ওয়াই-ফাইতে কোনো ক্যামেরা পাওয়া যায়নি। আগে ক্যামেরার নিজের অ্যাপ (যেমন Imou Life) দিয়ে ক্যামেরাকে একই ওয়াই-ফাইতে যুক্ত করতে হবে। স্টিকারের পাসওয়ার্ড বসানো হয়েছে।',
     cam_qr_failed: 'ক্যামেরা পাওয়া গেছে, কিন্তু কোনোটি স্টিকারের কোড নেয়নি। ক্যামেরার অ্যাপে পাসওয়ার্ড বদলে থাকলে সেটি লিখুন। Imou হলে ক্যামেরার সেটিংসে RTSP/ONVIF চালু করুন (মডেলে থাকলে)।',
     cam_qr_unknown: 'এই QR কোডটি অ্যাপের চেনা ক্যামেরা স্টিকার নয় (Imou/Dahua, Hikvision/Ezviz)। IP ও পাসওয়ার্ড হাতে লিখুন।', cam_qr_nopass: 'এই স্টিকারে পাসওয়ার্ড নেই। ক্যামেরার পাসওয়ার্ড লিখে "খুঁজুন" চাপুন।',
+    cam_channel: 'চ্যানেল', cam_next_channel: '+ পরের চ্যানেল', cam_channel_hint: 'একটি ক্যামেরা: ১। DVR/NVR: DVR-এ ক্যামেরার নম্বর (প্রতি চ্যানেলে একটি ক্যামেরা যোগ করুন; "+ পরের চ্যানেল" সেটিংস কপি করে)।', cam_max: 'সর্বোচ্চ ৮টি ক্যামেরা।',
+    cam_help_cpplus: 'ইউজারনেম admin এবং ক্যামেরা বা DVR-এর পাসওয়ার্ড (CP Plus অ্যাপে বা DVR-এর স্ক্রিনে দেওয়া)। DVR হলে DVR-এর IP লিখে চ্যানেল বেছে নিন।',
+    zone_off: 'দেখার এলাকা: পুরো ছবি', zone_on: 'দেখার এলাকা ঠিক করা আছে', zone_set: 'দেখার এলাকা ঠিক করুন', zone_change: 'এলাকা বদলান', zone_title: 'দেখার এলাকা',
+    zone_hint: 'যে জায়গা দেখতে চান তার ওপর একটি বাক্স টানুন, যেমন দরজা বা সামনের রাস্তা। শুধু ওই অংশে মুখ খোঁজা হবে: দ্রুত, এবং দূরের মুখও ধরা পড়ে।', zone_all: 'পুরো ছবি',
+    zone_saved: 'দেখার এলাকা সংরক্ষিত', zone_cleared: 'পুরো ছবি দেখা হচ্ছে', zone_no_picture: 'এই ক্যামেরা থেকে এখনও ছবি আসেনি। আগে যুক্ত করুন।',
+    cam_refound: '{name}-এর ঠিকানা বদলে গিয়েছিল; {ip}-তে আবার পাওয়া গেছে',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

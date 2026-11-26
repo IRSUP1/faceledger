@@ -251,11 +251,43 @@
       c.getContext('2d').drawImage(this.display, sx, sy, side, side, 0, 0, 160, 160);
       return c.toDataURL('image/jpeg', 0.8);
     }
+    // Watch zone: the part of the picture the owner wants watched (the door, the street), in pixels.
+    zoneRect() {
+      const z = this.cam.zone, w = this.width, h = this.height;
+      if (!z || !(z.w > 0.02 && z.h > 0.02) || !w || !h) return null;
+      const x = Math.max(0, Math.round(z.x * w)), y = Math.max(0, Math.round(z.y * h));
+      return { x, y, w: Math.max(8, Math.min(w - x, Math.round(z.w * w))), h: Math.max(8, Math.min(h - y, Math.round(z.h * h))) };
+    }
+    // How much the picture (inside the zone) changed since the last look: 0..1. Very cheap (64x36 grey).
+    motion() {
+      const r = this.zoneRect() || { x: 0, y: 0, w: this.width, h: this.height };
+      if (!r.w || !r.h) return 1;
+      if (!this.mctx) { const c = document.createElement('canvas'); c.width = 64; c.height = 36; this.mctx = c.getContext('2d', { willReadFrequently: true }); }
+      try { this.mctx.drawImage(this.display, r.x, r.y, r.w, r.h, 0, 0, 64, 36); } catch (e) { return 1; }
+      const px = this.mctx.getImageData(0, 0, 64, 36).data, g = new Uint8Array(64 * 36);
+      for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
+      const prev = this.mprev; this.mprev = g;
+      if (!prev) return 1;
+      let changed = 0;
+      for (let j = 0; j < g.length; j++) if (Math.abs(g[j] - prev[j]) > 18) changed++;
+      return changed / g.length;
+    }
+    // the source the detector looks at: only the zone, when one is set (so faces are bigger to it)
+    detectSource() {
+      const r = this.zoneRect();
+      if (!r) return { src: this.display, dx: 0, dy: 0 };
+      if (!this.zc) { this.zc = document.createElement('canvas'); this.zctx = this.zc.getContext('2d'); }
+      if (this.zc.width !== r.w || this.zc.height !== r.h) { this.zc.width = r.w; this.zc.height = r.h; }
+      this.zctx.drawImage(this.display, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+      return { src: this.zc, dx: r.x, dy: r.y };
+    }
     draw(faces) {
       const w = this.width, h = this.height;
       if (this.overlay.width !== w || this.overlay.height !== h) { this.overlay.width = w; this.overlay.height = h; }
       const ctx = this.octx;
       ctx.clearRect(0, 0, w, h);
+      const zr = this.zoneRect();
+      if (zr) { ctx.save(); ctx.setLineDash([Math.max(6, w / 90), Math.max(4, w / 140)]); ctx.lineWidth = Math.max(2, w / 400); ctx.strokeStyle = 'rgba(255,214,10,.85)'; ctx.strokeRect(zr.x, zr.y, zr.w, zr.h); ctx.restore(); }
       const lw = Math.max(2, w / 360), fs = Math.max(14, Math.round(w / 50));
       ctx.font = `600 ${fs}px "Noto Sans Bengali", system-ui, sans-serif`;
       for (const f of faces) {
@@ -283,7 +315,7 @@
       this.views = new Map();
       this.index = new FaceIndex();
       this.ready = false; this.running = false; this.rr = 0; this.enroll = null;
-      this.stats = { loops: 0, detections: 0, background: 0, faces: 0 }; // for tests and diagnostics
+      this.stats = { loops: 0, detections: 0, background: 0, faces: 0, skipped: 0 }; // for tests and diagnostics
       this.lastFaceAt = 0;
       root.fl.on('cam-frame', (id, bytes) => {
         const v = this.views.get(id);
@@ -331,6 +363,7 @@
       const key = (c) => [c.id, c.kind, c.deviceId, c.url, c.name].join('|');
       for (const [id, v] of this.views) if (!wanted.find((c) => c.id === id && key(c) === key(v.cam))) { v.destroy(); this.views.delete(id); }
       for (const c of wanted) if (!this.views.has(c.id)) { const v = new CameraView(c, host); this.views.set(c.id, v); v.start(); }
+        else this.views.get(c.id).cam = c; // settings that need no restart (watch zone)
       // keep DOM order as configured
       for (const c of wanted) host.appendChild(this.views.get(c.id).el);
       host.dataset.n = String(Math.min(4, wanted.length));
@@ -349,7 +382,11 @@
         const views = [...this.views.values()].filter((v) => v.canDetect());
         if (this.ready && views.length) {
           const v = views[this.rr++ % views.length];
-          await this.detect(v, s, bg);
+          // nothing moving and nobody in view: skip the (expensive) face check. A full check still
+          // runs every few seconds, and any movement or a face brings full checks straight back.
+          if (bg) await v.decodePending();
+          const still = !this.enroll && Date.now() - v.lastFaceAt > 3000 && Date.now() - (v.lastCheck || 0) < (bg ? 8000 : 4000) && v.motion() < 0.004;
+          if (still) { this.stats.skipped++; v.fresh = false; } else { v.lastCheck = Date.now(); await this.detect(v, s, bg); }
         }
       } catch (e) { console.error('[vision]', e); }
       this.stats.loops++;
@@ -375,7 +412,9 @@
       const spec = s.mode === 'accurate'
         ? (this.engine.hasSsd ? { accurate: true, minConfidence: 0.5 } : { inputSize: 608, scoreThreshold: 0.45 })
         : { inputSize: background ? 320 : 416, scoreThreshold: 0.5 };
-      const dets = await this.engine.detect(v.display, spec);
+      const { src, dx, dy } = v.detectSource();
+      let dets = await this.engine.detect(src, spec);
+      if (dx || dy) dets = dets.map((d) => ({ ...d, box: { ...d.box, x: d.box.x + dx, y: d.box.y + dy }, landmarks: d.landmarks.map((p) => ({ x: p.x + dx, y: p.y + dy })) }));
       const minFace = s.minFace || 60;
       const faces = dets.map((d) => {
         const box = d.box;
@@ -392,6 +431,7 @@
       });
       if (background) { if (!v.blank) { v.clearOverlay(); v.blank = true; } } else { v.draw(faces); v.blank = false; }
       if (faces.length) { this.stats.faces++; this.lastFaceAt = Date.now(); }
+      this.lastFaces = faces.map((f) => ({ box: f.box, cam: v.cam.id })); // diagnostics / tests
       this.o.onFaceCount && this.o.onFaceCount(v.cam.id, faces.length);
       const primary = faces.filter((f) => f.box.width >= minFace).sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
 

@@ -15,6 +15,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-wifi-'));
 const OUT = path.join(__dirname, 'out'); fs.mkdirSync(OUT, { recursive: true });
 const APP = path.join(TMP, 'FaceLedger.htm');
 personalise(path.join(__dirname, '..', 'dist', 'FaceLedger-template.htm'), APP, { trialDays: 7, name: 'Rafiq Tech' });
+const until = async (page, fn, arg, ms, what) => { const end = Date.now() + ms; while (Date.now() < end) { if (await page.evaluate(fn, arg).catch(() => false)) return; await new Promise((r) => setTimeout(r, 400)); } throw new Error('timed out: ' + what); };
 const ok = (m) => console.log('  ✓ ' + m);
 // the same bundled ffmpeg the desktop app and camera bridge ship with
 const FFMPEG = require(require.resolve('ffmpeg-static', { paths: [path.join(__dirname, '..', '..', 'desktop'), path.join(__dirname, '..', '..', 'bridge')] }));
@@ -47,7 +48,7 @@ const quiet = { info() {}, warn() {}, error: (...a) => console.error(...a), log(
     await page.fill('.cip', '192.168.1.37');
     await page.fill('.cpass', 'L2AB34');
     await page.click('#camSave');
-    await page.waitForFunction(async () => (await window.fl.call('local.get')).cameras.some((c) => c.kind === 'stream'), null, { timeout: 10000 }).catch(() => {});
+    await until(page, async () => (await window.fl.call('local.get')).cameras.some((c) => c.kind === 'stream'), null, 10000, 'camera saved');
     const saved = await page.evaluate(async () => (await window.fl.call('local.get')).cameras.find((c) => c.kind === 'stream'));
     const want = 'rtsp://admin:L2AB34@192.168.1.37:554/cam/realmonitor?channel=1&subtype=1';
     if (!saved || saved.url !== want || saved.preset !== 'imou' || saved.ip !== '192.168.1.37') throw new Error('saved camera wrong: ' + JSON.stringify(saved));
