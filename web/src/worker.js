@@ -36,15 +36,15 @@ class WasmDriver {
   close() { this.d.close(); }
 }
 
-let backend = null, pool = null, ready = null;
+let backend = null, pool = null, ready = null, driver = null;
 const DB_NAME = '/faceledger.db';
 
 async function init({ serverUrl, publicKey, appVersion }) {
   const sqlite3 = await sqlite3InitModule({ print: () => {}, printErr: (m) => console.warn('[sqlite]', m) });
   // After a reload the previous page may still hold the database for a moment: wait and retry
-  // (up to ~8 s) before saying it is open in another tab.
+  // (up to ~20 s) before saying it is open in another tab.
   let e = null;
-  for (let attempt = 0; attempt < 16; attempt++) {
+  for (let attempt = 0; attempt < 40; attempt++) {
     try { pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'faceledger', initialCapacity: 6 }); e = null; break; }
     catch (err) {
       e = err;
@@ -56,7 +56,8 @@ async function init({ serverUrl, publicKey, appVersion }) {
     const busy = /lock|access handle|NoModificationAllowed|InvalidState/i.test(String(e && (e.name + e.message)));
     throw Object.assign(new Error(busy ? 'FaceLedger is already open in another tab or window. Close it there and reload this page.' : 'This browser cannot store data offline (' + e.message + '). Please update Chrome or Edge.'), { code: busy ? 'other_tab' : 'no_storage' });
   }
-  const db = new LocalDB(new WasmDriver(new pool.OpfsSAHPoolDb(DB_NAME)));
+  driver = new WasmDriver(new pool.OpfsSAHPoolDb(DB_NAME));
+  const db = new LocalDB(driver);
   backend = createBackend({
     db, config: { serverUrl, licencePublicKey: publicKey }, appVersion, platform: 'web', emit, log,
     newId: () => crypto.randomUUID(),
@@ -94,6 +95,15 @@ self.onmessage = async (e) => {
   const m = e.data || {};
   if (m.t === 'init') {
     ready = init(m).catch((err) => { console.error(err); postMessage({ t: 'fatal', code: err.code || 'init_failed', message: err.message }); throw err; });
+    return;
+  }
+  // the page is closing or reloading: let go of the database now, so the next page can open it
+  if (m.t === 'close') {
+    try { await ready; } catch (err) { /* never opened */ }
+    try { if (driver) driver.close(); } catch (err) { /* already closed */ }
+    try { if (pool && pool.pauseVfs) pool.pauseVfs(); } catch (err) { /* nothing to release */ }
+    driver = null; backend = null;
+    postMessage({ t: 'closed' });
     return;
   }
   if (m.t === 'call') {

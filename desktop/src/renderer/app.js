@@ -489,6 +489,13 @@
     return code;
   }
 
+  // diagnostics: time spent drawing the screen (see vision.js trace)
+  const traced = (name, fn) => function (...a) { const t0 = performance.now(); try { return fn.apply(this, a); } finally { if (window.__flTraceAdd) window.__flTraceAdd(name, t0); } };
+  setTimeout(() => {
+    renderDetail = traced('renderDetail', renderDetail); renderArrivals = traced('renderArrivals', renderArrivals); renderCustomerList = traced('renderCustomerList', renderCustomerList);
+    renderBanners = traced('renderBanners', renderBanners); applyCameras = traced('applyCameras', applyCameras); onUnknown = traced('onUnknown', onUnknown); onRecognized = traced('onRecognized', onRecognized);
+  }, 0);
+
   // ---------- one-time setup checklist ----------
   function setupTasks() {
     const out = [];
@@ -2182,11 +2189,14 @@
   const camDown = new Map(), refindAt = new Map();
   let refinding = false;
   if (window.fl && window.fl.on) window.fl.on('cam-status', (id, st) => {
-    if (st === 'live') { camDown.delete(id); setTimeout(() => rememberScene(id), 4000); }
+    if (st === 'live') { camDown.delete(id); setTimeout(() => rememberScene(id), window.__flSceneAfterMs || 20000); }
     else if (st === 'error' && !camDown.has(id)) camDown.set(id, Date.now());
   });
   async function rememberScene(id) {
     if (!S.app || !can('cameras.manage')) return;
+    // a quiet moment only: saving settings redraws the screen
+    const quiet = window.__flSceneAfterMs ? 0 : 15000;
+    if (quiet && vision && Date.now() - (vision.lastFaceAt || 0) < quiet) { setTimeout(() => rememberScene(id), 30000); return; }
     const c = (S.app.local.cameras || []).find((x) => x.id === id);
     const v = vision && vision.views && vision.views.get(id);
     if (!c || c.sceneHash || c.kind !== 'stream' || !v || !v.width) return;

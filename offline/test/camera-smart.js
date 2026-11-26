@@ -60,6 +60,7 @@ const FAKE = (pics) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true,
     userAgent: 'Mozilla/5.0 (Linux; Android 13; SM-A145F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36' });
   await ctx.addInitScript(FAKE, { face: FA[10], other: OTHER });
+  await ctx.addInitScript(() => { window.__flSceneAfterMs = 3000; });
   const page = await ctx.newPage();
   const errs = []; page.on('pageerror', (e) => errs.push(e.message));
   let feed = null, fi = 0;

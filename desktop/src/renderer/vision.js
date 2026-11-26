@@ -145,6 +145,10 @@
     }
   }
 
+  // diagnostics: main-thread work that took long (tests read root.__flTrace)
+  const trace = (name, t0) => { const d = performance.now() - t0; if (d < 40) return; const a = (root.__flTrace = root.__flTrace || []); a.push([name, Math.round(t0), Math.round(d)]); if (a.length > 300) a.shift(); };
+  root.__flTraceAdd = trace;
+
   // Timers in a hidden page are slowed to once a minute by the browser; a worker's are not.
   // While watching in the background the recogniser's pauses come from this worker.
   let ticker = null, tickId = 0;
@@ -233,9 +237,11 @@
         if (seq && seq < (this.drawnSeq || 0)) { bmp.close(); return; }
         if (seq) this.drawnSeq = seq;
         if (this.display.width !== bmp.width || this.display.height !== bmp.height) { this.display.width = bmp.width; this.display.height = bmp.height; }
+        const td = performance.now();
         this.dctx.drawImage(bmp, 0, 0);
         // movement sample taken from the decoded picture (memory), never read back from the screen
-        if (Date.now() - this.lastFaceAt > 2500) this.mgrey = this.sample(bmp);
+        if (Date.now() - this.lastFaceAt > 2500) this.mgrey = await this.sample(bmp);
+        trace('decode', td);
         bmp.close();
         this.shown = (this.shown || 0) + 1; // pictures shown, for tests and diagnostics
         this.ready = true; this.fresh = true;
@@ -262,18 +268,21 @@
     }
     // How much the picture (inside the zone) changed since the last look: 0..1. Very cheap (64x36 grey).
     // 64x36 grey copy of the watched part of a picture (a CPU canvas: cheap to read)
-    sample(src) {
+    async sample(src) {
       const r = this.zoneRect() || { x: 0, y: 0, w: this.width, h: this.height };
       if (!r.w || !r.h) return null;
       if (!this.mctx) { const c = document.createElement('canvas'); c.width = 64; c.height = 36; this.mctx = c.getContext('2d', { willReadFrequently: true }); }
-      try { this.mctx.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, 64, 36); } catch (e) { return null; }
+      // the browser shrinks the picture off the main thread; only 64x36 pixels are read here
+      let small;
+      try { small = await createImageBitmap(src, r.x, r.y, r.w, r.h, { resizeWidth: 64, resizeHeight: 36, resizeQuality: 'low' }); } catch (e) { return null; }
+      this.mctx.drawImage(small, 0, 0); small.close();
       const px = this.mctx.getImageData(0, 0, 64, 36).data, g = new Uint8Array(64 * 36);
       for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
       return g;
     }
-    motion() {
+    async motion() {
       // Wi-Fi pictures: the sample made when the picture was decoded; live video: sample it now
-      const g = this.framed ? this.mgrey : this.sample(this.display);
+      const g = this.framed ? this.mgrey : await this.sample(this.display);
       if (!g) return 1;
       if (g === this.mprev) return 0; // no new picture since the last look
       const prev = this.mprev; this.mprev = g;
@@ -395,7 +404,7 @@
           // nothing moving and nobody in view: skip the (expensive) face check. A full check still
           // runs every few seconds, and any movement or a face brings full checks straight back.
           if (bg) await v.decodePending();
-          const still = !this.enroll && Date.now() - v.lastFaceAt > 3000 && Date.now() - (v.lastCheck || 0) < (bg ? 8000 : 4000) && v.motion() < 0.004;
+          const still = !this.enroll && Date.now() - v.lastFaceAt > 3000 && Date.now() - (v.lastCheck || 0) < (bg ? 8000 : 4000) && (await v.motion()) < 0.004;
           if (still) { this.stats.skipped++; v.fresh = false; } else { v.lastCheck = Date.now(); await this.detect(v, s, bg); }
         }
       } catch (e) { console.error('[vision]', e); }

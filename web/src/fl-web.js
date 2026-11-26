@@ -21,6 +21,8 @@
   };
   worker.onerror = (e) => showFatal('The app could not start: ' + (e.message || 'worker error'));
   worker.postMessage({ t: 'init', serverUrl: CFG.serverUrl || location.origin, publicKey: CFG.licencePublicKey || '', appVersion: CFG.version || 'web' });
+  // reload / close: the database is released before the next page asks for it
+  addEventListener('pagehide', (e) => { if (!e.persisted) worker.postMessage({ t: 'close' }); });
   const workerCall = (name, args) => new Promise((resolve) => { const id = ++seq; pending.set(id, resolve); worker.postMessage({ t: 'call', id, name, args }); });
 
   function showFatal(msg) {
