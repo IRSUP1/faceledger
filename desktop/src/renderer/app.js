@@ -837,7 +837,7 @@
   }
 
   async function showCustomer(id, live, flash) {
-    if (S.current !== id) S.revealDetail = false;
+    if (S.current !== id) { S.revealDetail = false; S.custView = 'account'; }
     S.current = id; S.live = !!live; S.flash = !!flash;
     if (S.tab === 'customers' && !live) S.custOpen = true;
     if (live) S.liveSince = Date.now(); else S.manualAt = Date.now();
@@ -942,10 +942,73 @@
         ${can('customer.edit') ? `<button data-act="edit">${t('edit')}<kbd>E</kbd></button>` : ''}
         <div class="menu"><button data-act="menu">${t('more')} ▾</button><div class="menu-list">${PHONE ? `<div class="menu-title">${esc(c.name)}</div>` : ''}${more}${PHONE ? `<button data-act="menuclose" class="menu-cancel">${t('cancel')}</button>` : ''}</div></div>
       </div>
+      <div class="seg" role="tablist"><button data-act="view" data-view="account" class="${S.custView !== 'report' ? 'on' : ''}">${t('cv_account')}</button><button data-act="view" data-view="report" class="${S.custView === 'report' ? 'on' : ''}">${t('cv_report')}</button></div>
+      ${S.custView === 'report' ? customerReportHtml(d) : `
       <div class="sec"><h4>${t('usually_buys')}</h4>${d.topItems.length ? `<div class="chips">${d.topItems.map((i) => `<button data-act="again" data-name="${esc(i.name)}" data-price="${i.price}">${esc(i.name)} · ${esc(fmtNum(i.qty))}</button>`).join('')}</div>` : `<small class="muted">${t('no_purchases')}</small>`}</div>
       <div class="sec"><h4>${t('history')}</h4>${rows ? `<table class="hist"><thead><tr><th>${t('col_date')}</th><th>${t('col_details')}</th><th class="num">${t('col_bill')}</th><th class="num">${t('col_paid')}</th><th class="num">${t('col_change')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<small class="muted">${t('no_tx')}</small>`}</div>
-      ${d.sms.length ? `<div class="sec"><h4>${t('sms_history')}</h4><div class="sms-list">${d.sms.map((s) => `<div>${fmtDate(s.created_at)} — <b>${t('sms_status_' + s.status)}</b>${s.error ? ' · ' + esc(s.error) : ''}</div>`).join('')}</div></div>` : ''}
+      ${d.sms.length ? `<div class="sec"><h4>${t('sms_history')}</h4><div class="sms-list">${d.sms.map((s) => `<div>${fmtDate(s.created_at)} — <b>${t('sms_status_' + s.status)}</b>${s.error ? ' · ' + esc(s.error) : ''}</div>`).join('')}</div></div>` : ''}`}
     </div>`;
+  }
+
+  // ---------- customer report: totals, charts, visits, items bought ----------
+  function customerReportHtml(d) {
+    const lang = I18N.getLang() === 'bn' ? 'bn-BD' : 'en-GB';
+    const num = (n) => new Intl.NumberFormat(lang).format(n);
+    const money = (p) => (amountsHidden() && !S.revealDetail ? '•••' : fmt(p));
+    const live = d.entries.filter((e) => !e.voided && e.type !== 'void');
+    const sales = live.filter((e) => e.type === 'sale');
+    const paidOf = (e) => (e.type === 'sale' ? e.paid || 0 : e.type === 'payment' ? e.amount || 0 : e.type === 'return' ? -(e.refunded || 0) : 0);
+    const boughtOf = (e) => (e.type === 'sale' ? e.total || 0 : e.type === 'return' ? -(e.amount || 0) : 0);
+    const bought = live.reduce((s, e) => s + boughtOf(e), 0), paid = live.reduce((s, e) => s + paidOf(e), 0);
+    const first = live.length ? Math.min(...live.map((e) => e.created_at)) : d.customer.created_at;
+    const visits = d.visitLog || [];
+    const tile = (v, l, cls = '') => `<div class="stat ${cls}"><b>${v}</b><span>${l}</span></div>`;
+
+    // last 6 months: bought and paid
+    const months = [];
+    const now = new Date();
+    for (let i = 5; i >= 0; i--) { const m = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push({ y: m.getFullYear(), m: m.getMonth(), label: m.toLocaleDateString(lang, { month: 'short' }), bought: 0, paid: 0, visits: 0 }); }
+    const slot = (ts) => { const x = new Date(ts); return months.find((q) => q.y === x.getFullYear() && q.m === x.getMonth()); };
+    for (const e of live) { const q = slot(e.created_at); if (q) { q.bought += Math.max(0, boughtOf(e)); q.paid += Math.max(0, paidOf(e)); } }
+    for (const v of visits) { const q = slot(v.at); if (q) q.visits++; }
+    const maxMoney = Math.max(1, ...months.map((q) => Math.max(q.bought, q.paid)));
+    const maxVis = Math.max(1, ...months.map((q) => q.visits));
+    const pct = (v, max) => (v > 0 ? Math.max(3, Math.round((v / max) * 100)) : 0);
+    const short = (p) => { const tk = p / 100; return tk >= 100000 ? num(Math.round(tk / 1000)) + 'k' : tk >= 10000 ? num(Math.round(tk / 100) / 10) + 'k' : num(Math.round(tk)); };
+    const moneyChart = `<div class="bars">${months.map((q) => `<div class="bcol"><div class="bpair">
+        <div class="bar b1" style="height:${pct(q.bought, maxMoney)}%" title="${money(q.bought)}"></div><div class="bar b2" style="height:${pct(q.paid, maxMoney)}%" title="${money(q.paid)}"></div></div>
+        <small class="bval">${amountsHidden() && !S.revealDetail ? '' : (q.bought || q.paid ? short(q.bought) : '')}</small><small>${q.label}</small></div>`).join('')}</div>
+      <div class="legend"><span><i class="b1"></i>${t('cr_bought')}</span><span><i class="b2"></i>${t('cr_paid')}</span></div>`;
+    const visitChart = `<div class="bars low">${months.map((q) => `<div class="bcol"><div class="bpair"><div class="bar b3" style="height:${pct(q.visits, maxVis)}%"></div></div><small class="bval">${q.visits ? num(q.visits) : ''}</small><small>${q.label}</small></div>`).join('')}</div>`;
+
+    // which days of the week and what time of day the camera sees them
+    const wd = [0, 0, 0, 0, 0, 0, 0], tod = [0, 0, 0, 0];
+    for (const v of visits) { const x = new Date(v.at); wd[x.getDay()]++; const h = x.getHours(); tod[h < 12 ? 0 : h < 16 ? 1 : h < 20 ? 2 : 3]++; }
+    const order = [6, 0, 1, 2, 3, 4, 5]; // the week starts on Saturday
+    const maxWd = Math.max(1, ...wd);
+    const dayName = (i) => new Date(2024, 0, 7 + i).toLocaleDateString(lang, { weekday: 'short' });
+    const weekChart = `<div class="bars low">${order.map((i) => `<div class="bcol"><div class="bpair"><div class="bar b3" style="height:${pct(wd[i], maxWd)}%"></div></div><small class="bval">${wd[i] ? num(wd[i]) : ''}</small><small>${dayName(i)}</small></div>`).join('')}</div>`;
+    const todMax = Math.max(...tod), todTop = todMax ? t(['cr_morning', 'cr_noon', 'cr_evening', 'cr_night'][tod.indexOf(todMax)]) : '';
+    const dayTop = Math.max(...wd) ? new Date(2024, 0, 7 + wd.indexOf(Math.max(...wd))).toLocaleDateString(lang, { weekday: 'long' }) : '';
+
+    const items = d.allItems || d.topItems || [];
+    return `
+      <div class="cards crcards">
+        ${tile(money(bought), t('cr_total_bought'))}${tile(money(paid), t('cr_total_paid'), 'ok')}
+        ${tile(money(Math.abs(d.due)), d.due < 0 ? t('advance') : t('amount_due'), d.due > 0 ? 'due' : '')}${tile(num(d.visits), t('cr_visits'))}
+        ${tile(sales.length ? money(Math.round(sales.reduce((s, e) => s + e.total, 0) / sales.length)) : '—', t('cr_avg_bill', { n: num(sales.length) }))}
+        ${tile(fmtDate(first, { day: 'numeric', month: 'short', year: 'numeric' }), t('cr_since'))}
+      </div>
+      <div class="sec"><h4>${t('cr_money_h')}</h4>${live.length ? moneyChart : `<small class="muted">${t('no_purchases')}</small>`}</div>
+      <div class="sec"><h4>${t('cr_visits_h')}</h4>${visits.length ? `${visitChart}
+        <h5 class="crsub">${t('cr_weekdays')}</h5>${weekChart}
+        <p class="muted crnote">${t('cr_usually', { day: dayTop, time: todTop })}</p>
+        <h5 class="crsub">${t('cr_recent_visits')}</h5>
+        <div class="crlist">${visits.slice(0, 12).map((v) => `<div><span>${fmtDate(v.at, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span><small class="muted">${esc(v.camera || '')}</small></div>`).join('')}</div>`
+        : `<small class="muted">${t('cr_no_visits')}</small>`}</div>
+      <div class="sec"><h4>${t('cr_items_h')}</h4>${items.length ? `<div class="scroll"><table class="ledger critems"><thead><tr><th>${t('item')}</th><th class="num">${t('qty')}</th><th class="num">${t('cr_times')}</th><th class="num">${t('amount')}</th><th class="num">${t('cr_last')}</th></tr></thead>
+        <tbody>${items.map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${esc(fmtNum(i.qty))}</td><td class="num">${num(i.times)}</td><td class="num">${amountsHidden() && !S.revealDetail ? '•••' : fmt(i.amount, false)}</td><td class="num" style="white-space:nowrap">${fmtDate(i.last, { day: 'numeric', month: 'short' })}</td></tr>`).join('')}</tbody></table></div>`
+        : `<small class="muted">${t('no_purchases')}</small>`}</div>`;
   }
 
   // one listener for all customer actions
@@ -966,6 +1029,7 @@
       case 'back': S.custOpen = false; renderDetail(); renderCustomerList(); if (PHONE) { const v = $('#v-customers'); if (v) v.scrollTop = 0; } break;
       case 'close': S.current = null; S.detail = null; S.live = false; renderDetail(); renderCustomerList(); break;
       case 'sale': saleDialog(c); break;
+      case 'view': S.custView = b.dataset.view; renderDetail(); break;
       case 'again': saleDialog(c, [{ name: b.dataset.name, price: +b.dataset.price }]); break;
       case 'pay': paymentDialog(c, d.due); break;
       case 'sms': smsDialog(c); break;

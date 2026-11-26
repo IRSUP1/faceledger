@@ -194,6 +194,10 @@
     avoiding: 'Avoiding payment', sort_avoid: 'Seen but not paying', avoid_none: 'Nobody who owes money has been seen by the camera since they last dealt with the shop.',
     seen_since: 'seen {n} times without paying · last paid {d} days ago', seen_since_1: 'seen once without paying · last paid {d} days ago',
     seen_never_paid: 'seen {n} times without paying · never paid', seen_never_paid_1: 'seen once without paying · never paid',
+    cv_account: 'Account', cv_report: 'Report', cr_bought: 'Bought', cr_paid: 'Paid', cr_total_bought: 'Total bought', cr_total_paid: 'Total paid', cr_visits: 'Times seen by the camera',
+    cr_avg_bill: 'Average bill ({n} sales)', cr_since: 'Customer since', cr_money_h: 'Bought and paid, last 6 months', cr_visits_h: 'Visits, last 6 months', cr_weekdays: 'By day of the week',
+    cr_usually: 'Usually seen on {day}, in the {time}.', cr_morning: 'morning', cr_noon: 'afternoon', cr_evening: 'evening', cr_night: 'night', cr_recent_visits: 'Latest visits', cr_no_visits: 'The camera has not seen this customer yet.',
+    cr_items_h: 'Items bought', cr_times: 'Times', cr_last: 'Last',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -383,6 +387,10 @@
     avoiding: 'বকেয়া এড়িয়ে যাচ্ছেন', sort_avoid: 'দেখা গেছে কিন্তু দিচ্ছেন না', avoid_none: 'বকেয়া আছে এমন কাউকে শেষ পরিশোধের পর ক্যামেরায় দেখা যায়নি।',
     seen_since: 'পরিশোধ না করে {n} বার দেখা গেছে · শেষ পরিশোধ {d} দিন আগে', seen_since_1: 'পরিশোধ না করে ১ বার দেখা গেছে · শেষ পরিশোধ {d} দিন আগে',
     seen_never_paid: 'পরিশোধ না করে {n} বার দেখা গেছে · কখনও পরিশোধ করেননি', seen_never_paid_1: 'পরিশোধ না করে ১ বার দেখা গেছে · কখনও পরিশোধ করেননি',
+    cv_account: 'হিসাব', cv_report: 'রিপোর্ট', cr_bought: 'কিনেছেন', cr_paid: 'দিয়েছেন', cr_total_bought: 'মোট কেনা', cr_total_paid: 'মোট পরিশোধ', cr_visits: 'ক্যামেরায় দেখা গেছে',
+    cr_avg_bill: 'গড় বিল ({n}টি বিক্রি)', cr_since: 'গ্রাহক হয়েছেন', cr_money_h: 'কেনা ও পরিশোধ, গত ৬ মাস', cr_visits_h: 'আসা-যাওয়া, গত ৬ মাস', cr_weekdays: 'সপ্তাহের দিন অনুযায়ী',
+    cr_usually: 'সাধারণত {day}, {time} দেখা যায়।', cr_morning: 'সকালে', cr_noon: 'দুপুরে', cr_evening: 'সন্ধ্যায়', cr_night: 'রাতে', cr_recent_visits: 'সর্বশেষ আসা', cr_no_visits: 'ক্যামেরা এখনও এই গ্রাহককে দেখেনি।',
+    cr_items_h: 'যা কিনেছেন', cr_times: 'বার', cr_last: 'শেষ',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 

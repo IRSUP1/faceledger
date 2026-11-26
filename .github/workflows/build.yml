@@ -59,6 +59,9 @@ jobs:
           F=$(node -p "require(require.resolve('ffmpeg-static',{paths:['../desktop','../bridge']}))")
           "$F" -loglevel error -y -loop 1 -i test/fixtures/ean-8901234567890.png -t 6 -r 10 -pix_fmt yuv420p /tmp/ean.y4m
           xvfb-run -a -s "-screen 0 1366x900x24" node test/barcode.js /tmp/ean.y4m 8901234567890
+      - name: Phone app - customer report (totals, charts, visits, items)
+        working-directory: offline
+        run: xvfb-run -a -s "-screen 0 1366x900x24" node test/customer-report.js
       - name: Offline edition - power-cut test
         working-directory: offline
         run: node test/powercut.js

@@ -184,6 +184,9 @@ class Service {
       due: sum.due, billed: sum.billed, collected: sum.collected,
       entries: entries.map((e) => ({ ...e, voided: sum.voided.has(e.id), staff: staffNames[e.staff_id] || '' })),
       topItems: [...items.values()].sort((a, b) => b.times - a.times || b.amount - a.amount).slice(0, 12),
+      // for the customer's report: everything bought (by money spent) and when the camera saw them
+      allItems: [...items.values()].sort((a, b) => b.amount - a.amount || b.times - a.times).slice(0, 100),
+      visitLog: this.db.all('SELECT at, camera FROM visits WHERE customer_id = ? AND deleted = 0 ORDER BY at DESC LIMIT 1000', id),
       visits: visits.n, lastVisit: visits.last, sms, ...this.seenSincePaid(id),
     };
   }
