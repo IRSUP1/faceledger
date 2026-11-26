@@ -122,7 +122,7 @@ test('clock memory survives wiping one copy', () => {
 
 test('data-protection: old face data is auto-erased, ledger kept; off = keep', () => {
   const db = freshDb();
-  let now = Date.UTC(2026, 10, 24, 6);
+  let now = Date.now(); // "now", not a fixed date: records written by the app carry the real time
   const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365, now: () => now });
   const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
   const call = (n, a) => { const r = be.handlers[n] ? be.handlers[n](a) : null; return r; };

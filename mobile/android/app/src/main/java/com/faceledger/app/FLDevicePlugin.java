@@ -60,7 +60,45 @@ public class FLDevicePlugin extends Plugin {
     private static FLDevicePlugin instance;
 
     @Override
-    public void load() { instance = this; }
+    public void load() {
+        instance = this;
+        prefetchScanner();
+    }
+
+    // ---------- barcode scanning with the phone's camera (Google's code scanner, Play services) ----------
+
+    /** Google downloads the scanner on first use; fetch it now, while the phone may be online, so the
+     *  first scan also works without internet later. */
+    private void prefetchScanner() {
+        try {
+            com.google.android.gms.common.moduleinstall.ModuleInstallClient mi = com.google.android.gms.common.moduleinstall.ModuleInstall.getClient(getContext());
+            com.google.android.gms.common.moduleinstall.ModuleInstallRequest req = com.google.android.gms.common.moduleinstall.ModuleInstallRequest.newBuilder()
+                    .addApi(com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(getContext())).build();
+            mi.installModules(req);
+        } catch (Throwable ignored) { /* no Play services: the scan button explains it when used */ }
+    }
+
+    /** Opens the camera scanner; resolves {code, format} or {cancelled:true}. */
+    @PluginMethod
+    public void scanBarcode(final PluginCall call) {
+        try {
+            com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions opts = new com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_ALL_FORMATS)
+                    .enableAutoZoom()
+                    .build();
+            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(getActivity(), opts).startScan()
+                    .addOnSuccessListener((b) -> {
+                        JSObject o = new JSObject();
+                        o.put("code", b.getRawValue() == null ? "" : b.getRawValue());
+                        o.put("format", b.getFormat());
+                        call.resolve(o);
+                    })
+                    .addOnCanceledListener(() -> { JSObject o = new JSObject(); o.put("cancelled", true); call.resolve(o); })
+                    .addOnFailureListener((e) -> call.reject("scan_unavailable", e instanceof Exception ? (Exception) e : null));
+        } catch (Throwable e) {
+            call.reject("scan_unavailable");
+        }
+    }
 
     /** Called by MainActivity when the app is opened from an alert. */
     static void openCustomer(String id) {

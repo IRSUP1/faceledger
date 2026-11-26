@@ -344,6 +344,12 @@ function platformHandlers() {
     'device.status': () => bg.status(),
     'device.openSettings': ({ what }) => bg.openSettings(String(what || 'app')),
     'device.notify': (o) => bg.notify(o || {}),
+    // Android app: scan a barcode with the phone camera -> {code} or {cancelled:true}
+    'device.scanBarcode': () => {
+      const cap = nativeApp();
+      if (!cap) throw new Error('scan_unavailable');
+      return cap.nativePromise('FLDevice', 'scanBarcode', {});
+    },
     'bridge.list': () => [],
     'backup.list': () => [],
     'backup.status': async () => ({ lastExport: localDb.kvGet('backup.lastExport', 0), customers: localDb.get('SELECT COUNT(*) n FROM customers WHERE deleted = 0').n, auto: await autoBackup.status() }),

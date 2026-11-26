@@ -26,6 +26,7 @@ export function createBackground({ backend, emit }) {
   /** Should the app keep watching while hidden? */
   function watching() {
     if (!cap) return false;
+    if (window.__flScanning) return false; // the barcode scanner has the camera for a moment
     const bg = settings().background || {};
     return bg.watch !== false && signedIn() && cams().length > 0;
   }

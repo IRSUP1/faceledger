@@ -37,6 +37,7 @@
     lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
     logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+    scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13 8v8M16 8v8" stroke-width="1.6"/><path d="M3 12h18" stroke="#e5484d" stroke-width="1.6"/></svg>',
   };
 
   const S = {
@@ -405,6 +406,89 @@
     el.querySelector('span').textContent = txt;
     el.title = s.error || '';
   }
+  // ---------- barcode with the phone camera (Android app) ----------
+  const CAN_CAM_SCAN = NATIVE || PHONE;
+  const camScanBtn = (id) => (CAN_CAM_SCAN ? `<button type="button" class="scanbtn" id="${id}" title="${t('scan_camera')}" aria-label="${t('scan_camera')}">${ICON.scan}<span>${t('scan_short')}</span></button>` : '');
+  // Google's scanner screen in the Android app; on phones without Google Play services (or in a
+  // phone browser) our own scanner on the camera picture.
+  async function camScan() {
+    window.__flScanning = true; // the app may go to the background for the scanner: don't start watching
+    try {
+      if (NATIVE) {
+        try {
+          const r = await fl.call('device.scanBarcode');
+          if (r && r.cancelled) return null;
+          if (r && r.code) return String(r.code).trim();
+        } catch (e) { /* no Google scanner on this phone: use our own */ }
+      }
+      return await pageScan();
+    } finally { setTimeout(() => { window.__flScanning = false; }, 1500); }
+  }
+
+  async function pageScan() {
+    const hasDetector = 'BarcodeDetector' in window, Z = window.ZXing;
+    if (!hasDetector && !Z) { toast(t('scan_unavailable'), 'bad'); return null; }
+    S.scanPause = true; applyCameras();
+    const dlg = document.createElement('dialog');
+    dlg.className = 'scan-dlg';
+    dlg.innerHTML = `<div class="scan-box"><video playsinline muted></video><div class="scan-frame"></div></div>
+      <p class="scan-hint">${t('scan_hint')}</p><div class="scan-foot"><button type="button" class="scan-cancel">${t('cancel')}</button></div>`;
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    const video = dlg.querySelector('video');
+    let stream = null, reader = null, timer = null, done;
+    const result = new Promise((r) => { done = r; });
+    const finish = (code) => { if (done) { const d = done; done = null; d(code); } };
+    dlg.querySelector('.scan-cancel').onclick = () => finish(null);
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(null); });
+    try {
+      const constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      video.srcObject = stream; await video.play();
+      // read a picture from the camera ~5 times a second until a barcode is found
+      let det = null, canvas = null, ctx = null;
+      if (hasDetector) {
+        let formats; try { formats = await window.BarcodeDetector.getSupportedFormats(); } catch (e) { formats = undefined; }
+        det = new window.BarcodeDetector(formats && formats.length ? { formats } : undefined);
+      } else {
+        const F = Z.BarcodeFormat, hints = new Map();
+        hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.CODE_93, F.ITF, F.CODABAR, F.QR_CODE, F.DATA_MATRIX]);
+        hints.set(Z.DecodeHintType.TRY_HARDER, true);
+        reader = new Z.MultiFormatReader(); reader.setHints(hints);
+        canvas = document.createElement('canvas'); ctx = canvas.getContext('2d', { willReadFrequently: true });
+      }
+      const tick = async () => {
+        if (!done) return;
+        if (video.videoWidth) {
+          try {
+            if (det) {
+              const r = await det.detect(video);
+              if (r && r[0] && r[0].rawValue) return finish(String(r[0].rawValue).trim());
+            } else {
+              const k = Math.min(1, 1280 / video.videoWidth);
+              canvas.width = Math.round(video.videoWidth * k); canvas.height = Math.round(video.videoHeight * k);
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+              const res = reader.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas))));
+              if (res && res.getText()) return finish(String(res.getText()).trim());
+            }
+          } catch (e) { /* no barcode in this picture yet */ }
+        }
+        timer = setTimeout(tick, 200);
+      };
+      tick();
+    } catch (e) {
+      toast(t('scan_no_camera'), 'bad');
+      finish(null);
+    }
+    const code = await result;
+    clearTimeout(timer);
+    if (stream) stream.getTracks().forEach((tr) => tr.stop());
+    dlg.close(); dlg.remove();
+    S.scanPause = false; applyCameras();
+    if (code) { try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) { /* no vibration */ } }
+    return code;
+  }
+
   // ---------- one-time setup checklist ----------
   function setupTasks() {
     const out = [];
@@ -614,7 +698,8 @@
     const host = $('#camGrid');
     if (!host || !vision) return;
     S.camKey = camKey();
-    const cams = (S.app.local.cameras || []).filter((c) => c.enabled);
+    // while the barcode scanner uses the phone camera, the counter's own phone camera pauses
+    const cams = (S.app.local.cameras || []).filter((c) => c.enabled && !(S.scanPause && c.kind === 'webcam'));
     vision.setCameras(cams, host);
     $('#camsEmpty').classList.toggle('hidden', cams.length > 0);
   }
@@ -1190,7 +1275,7 @@
     openDialog({
       wide: true,
       html: `<h2>${t('sale_title', { name: esc(c.name) })}</h2>
-        <div class="qsbar"><input id="scan" placeholder="${t('scan_or_search')}" autocomplete="off" inputmode="search"><button type="button" id="qsToggle" class="ghost">${t('pick_product')}</button></div>
+        <div class="qsbar"><input id="scan" placeholder="${t(CAN_CAM_SCAN ? 'scan_or_search_phone' : 'scan_or_search')}" autocomplete="off" inputmode="search">${camScanBtn('scanCam')}<button type="button" id="qsToggle" class="ghost">${t('pick_product')}</button></div>
         <div id="qsGrid" class="qsgrid hidden"></div>
         <div class="items"><div class="it ih"><span>${t('item')}</span><span>${t('qty')}</span><span>${t('unit_price')}</span><span class="lt">${t('total')}</span><span></span></div>
         <div id="rows">${(prefill && prefill.length ? prefill : [{}]).map(row).join('')}</div></div>
@@ -1270,16 +1355,21 @@
         };
         $('#qsToggle').onclick = () => { grid.classList.toggle('hidden'); if (!grid.classList.contains('hidden')) drawGrid(scan.value.trim().toLowerCase()); };
         scan.addEventListener('input', () => { if (!grid.classList.contains('hidden')) drawGrid(scan.value.trim().toLowerCase()); });
-        scan.addEventListener('keydown', async (e) => {
-          if (e.key !== 'Enter') return;
-          e.preventDefault();
-          const v = scan.value.trim(); if (!v) return;
+        // a code from a handheld scanner (types it + Enter) or from the phone camera
+        const lookupCode = async (v) => {
           let p = (S.catalog || []).find((x) => (x.barcode || '') === v) || (S.catalog || []).find((x) => x.name.toLowerCase() === v.toLowerCase());
           if (!p) { try { p = await call('svc.findByBarcode', { code: v }, { quiet: true }); } catch (err) {} }
           if (p) { addProduct(p); scan.value = ''; if (!grid.classList.contains('hidden')) drawGrid(); }
-          else { toast(t('no_match_scan')); }
+          else { scan.value = v; toast(t('no_match_scan')); }
           scan.focus();
+        };
+        scan.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter') return;
+          e.preventDefault();
+          const v = scan.value.trim(); if (v) lookupCode(v);
         });
+        const sc = $('#scanCam');
+        if (sc) sc.onclick = async () => { const code = await camScan(); if (code) lookupCode(code); };
         f.addEventListener('input', (e) => { if (e.target.name === 'paid') paidTouched = true; if (e.target.classList && e.target.classList.contains('nm')) setUnit(e.target.closest('.it')); recalc(); });
         $('#addRow').onclick = () => { $('#rows').insertAdjacentHTML('beforeend', row()); const r = $('#rows').lastElementChild; wire(r); r.querySelector('.nm').focus(); };
         $('#pFull').onclick = () => { paidTouched = false; recalc(); };
@@ -1738,12 +1828,14 @@
         <label>${t('category')}<input name="category" value="${p ? esc(p.category || '') : ''}" autocomplete="off"></label></div>
         <div class="grid2"><label>${t('stock_on_hand')}<input name="stock" inputmode="decimal" value="${p ? esc(fmtNum(curStock)) : ''}" placeholder="0"></label>
         <label>${t('reorder_at')}<input name="reorder" inputmode="decimal" value="${esc(reorderQty)}" placeholder="0"></label></div>
-        <div class="grid2"><label>${t('barcode')}<input name="barcode" value="${p ? esc(p.barcode || '') : ''}" autocomplete="off" placeholder="${t('barcode_hint')}"></label>
+        <div class="grid2"><label>${t('barcode')}<span class="paidrow"><input name="barcode" value="${p ? esc(p.barcode || '') : ''}" autocomplete="off" placeholder="${t('barcode_hint')}">${camScanBtn('barcodeCam')}</span></label>
         <label>${t('expiry_date')}<input name="expiry" type="date" value="${p && p.expiry ? toDateInput(p.expiry) : ''}"></label></div>
         ${p ? `<label class="check"><input type="checkbox" name="active" ${p.active !== 0 ? 'checked' : ''}> ${t('active_in_quicksell')}</label>` : ''}
         <div class="err"></div>
         <div class="dlg-foot">${p ? `<button type="button" class="danger ghost" id="delProd">${t('delete')}</button>` : '<span></span>'}<div><button type="button" class="ghost" data-close>${t('cancel')}</button><button class="primary">${t('save')}</button></div></div>`,
       onOpen(f) {
+        const bc = $('#barcodeCam');
+        if (bc) bc.onclick = async (e) => { e.preventDefault(); const code = await camScan(); if (code) { f.barcode.value = code; f.barcode.dispatchEvent(new Event('input', { bubbles: true })); } };
         if (p) $('#delProd').onclick = async () => { if (!confirm(t('delete_product_confirm', { name: p.name }))) return; await call('svc.deleteProduct', { id: p.id }); closeDialog(); toast(t('deleted')); };
       },
       async onSubmit(f) {

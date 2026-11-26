@@ -47,6 +47,9 @@
             </intent-filter>
         </receiver>
 
+        <!-- download the barcode scanner module ahead of time, so the first scan is instant -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

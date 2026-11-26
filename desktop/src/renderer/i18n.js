@@ -187,6 +187,9 @@
     auto_paused_phone: 'Automatic backup is paused: the backup folder can no longer be used. Choose it again.',
     fin_left: '{n} more steps to finish setting up', fin_left_1: '1 more step to finish setting up', fin_title: 'Finish setting up', fin_all_done: 'All done — FaceLedger is fully set up.', fin_later: 'Remind me later',
     fin_backup: 'Automatic backup', fin_background: 'Keep watching when the screen is off', fin_choose_folder: 'Choose folder',
+    scan_hint: 'Point the camera at the barcode. It reads it by itself.', scan_no_camera: 'The camera could not be opened for scanning. Allow the camera, or use a handheld scanner.',
+    scan_camera: 'Scan a barcode with the camera', scan_short: 'Scan', scan_or_search_phone: 'Search or scan',
+    scan_unavailable: 'Camera scanning is not available here. Use a handheld scanner or type the code.',
     install_app: 'Install app', web_backup: 'Your data is saved on this device and on the server whenever you are online. You can also download a backup file.',
   };
 
@@ -369,6 +372,9 @@
     auto_paused_phone: 'স্বয়ংক্রিয় ব্যাকআপ বন্ধ আছে: ব্যাকআপ ফোল্ডারটি আর ব্যবহার করা যাচ্ছে না। আবার বেছে নিন।',
     fin_left: 'সেট আপ শেষ করতে আরও {n}টি ধাপ', fin_left_1: 'সেট আপ শেষ করতে আরও ১টি ধাপ', fin_title: 'সেট আপ শেষ করুন', fin_all_done: 'সব শেষ — FaceLedger পুরোপুরি সেট আপ হয়েছে।', fin_later: 'পরে মনে করিয়ে দিন',
     fin_backup: 'স্বয়ংক্রিয় ব্যাকআপ', fin_background: 'স্ক্রিন বন্ধ থাকলেও দেখতে থাকা', fin_choose_folder: 'ফোল্ডার বেছে নিন',
+    scan_hint: 'ক্যামেরা বারকোডের দিকে ধরুন। নিজে থেকেই পড়ে নেবে।', scan_no_camera: 'স্ক্যানের জন্য ক্যামেরা খোলা যায়নি। ক্যামেরার অনুমতি দিন, অথবা হাতের স্ক্যানার ব্যবহার করুন।',
+    scan_camera: 'ক্যামেরা দিয়ে বারকোড স্ক্যান করুন', scan_short: 'স্ক্যান', scan_or_search_phone: 'খুঁজুন বা স্ক্যান',
+    scan_unavailable: 'এখানে ক্যামেরা দিয়ে স্ক্যান করা যাচ্ছে না। হাতের স্ক্যানার ব্যবহার করুন বা কোড লিখুন।',
     install_app: 'অ্যাপ ইনস্টল', web_backup: 'আপনার তথ্য এই ডিভাইসে এবং অনলাইনে থাকলে সার্ভারে সংরক্ষিত থাকে। চাইলে ব্যাকআপ ফাইলও ডাউনলোড করতে পারেন।',
   };
 
