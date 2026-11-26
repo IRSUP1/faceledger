@@ -685,6 +685,7 @@
     if (!vision) {
       vision = new Vision({
         settings: () => S.app.local.recognition,
+        onLearn: (id, descriptor) => { fl.call('svc.learnFace', { id, descriptor }).catch(() => {}); },
         labelFor: (id) => {
           const c = S.byId.get(id);
           if (!c) return null;
@@ -712,9 +713,12 @@
   }
   function setVisionMsg(m) { const el = $('#visionMsg'); if (el) { el.textContent = m; el.classList.toggle('hidden', !m); } }
 
-  async function onRecognized(id, cam) {
+  async function onRecognized(id, cam, primary = true) {
     const c = S.byId.get(id);
     if (!c) return;
+    // someone else in view at the same time: their visit is recorded and the owner alerted,
+    // but the screen stays on the nearest customer
+    if (!primary) { if (S.current === id) primary = true; }
     const now = Date.now();
     const last = S.lastVisitCall.get(id) || 0;
     if (now - last > 60000) {
@@ -728,12 +732,13 @@
           chime(c.due > 0, hi);
           greet(c);
           if (S.app.locked) return; // behind the lock: logged and alerted, nothing opened
+          if (!primary) { toast(`${c.name} — ${c.due > 0 ? t('amount_due') + ' ' + fmt(c.due) : t('no_dues')}`); return; }
           if (S.tab !== 'counter') toast(`${c.name} — ${c.due > 0 ? t('amount_due') + ' ' + fmt(c.due) : t('no_dues')}`);
           if (!$('#dlg').open && now - (S.manualAt || 0) > 60000) { showCustomer(id, true, true); return; }
         }
       } catch (e) {}
     }
-    if (S.app.locked) return;
+    if (S.app.locked || !primary) return;
     const manualHold = !S.live && S.current && now - (S.manualAt || 0) < 60000;
     if (!$('#dlg').open && S.current !== id && S.tab === 'counter' && !manualHold && (!S.live || now - (S.liveSince || 0) > 8000)) showCustomer(id, true, false);
     if (S.unknown) hideUnknown();
@@ -2453,6 +2458,7 @@
       <label>${t('rec_mode')}<select name="mode"><option value="fast">${t('rec_fast')}</option><option value="accurate">${t('rec_accurate')}</option></select></label>
       <label>${t('rec_visit_gap')}<input name="gap" type="number" min="1" max="1440" value="${r.visitGapMin}"></label>
       <label class="check"><input type="checkbox" name="sound" ${r.sound ? 'checked' : ''}> ${t('rec_sound')}</label>
+      <label class="check"><input type="checkbox" name="learn" ${r.learn !== false ? 'checked' : ''}> ${t('rec_learn')}<small class="muted" style="display:block;font-weight:400">${t('rec_learn_hint')}</small></label>
       <label class="check"><input type="checkbox" name="greet" ${r.greet ? 'checked' : ''}> ${t('rec_greet')}</label>
       <label class="check"><input type="checkbox" name="greetDue" ${r.greetDue !== false ? 'checked' : ''}> ${t('rec_greet_due')}</label>
       ${can('settings.manage') ? `<label>${t('high_due_setting')}<input name="highdue" inputmode="decimal" value="${highDueThreshold() ? esc(M.toInputString(highDueThreshold())) : ''}" placeholder="${t('high_due_off')}"></label>` : ''}
@@ -2465,7 +2471,7 @@
     f.threshold.oninput = thv; thv();
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 2), gapReviewed: true, sound: f.sound.checked, greet: f.greet.checked, greetDue: f.greetDue.checked } };
+      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 2), gapReviewed: true, sound: f.sound.checked, learn: f.learn.checked, greet: f.greet.checked, greetDue: f.greetDue.checked } };
       if (f.idle) patch.idleLockMin = Math.max(0, +f.idle.value || 0);
       if (f.highdue || f.roundto) {
         const value = {};

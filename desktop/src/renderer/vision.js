@@ -7,7 +7,7 @@
  */
 (function (root) {
   'use strict';
-  const { FaceIndex, TemporalVoter, enrollmentQuality, distance } = root.FLMatcher;
+  const { FaceIndex, TemporalVoter, FaceTracker, enrollmentQuality, distance, meanDescriptor, shouldLearn } = root.FLMatcher;
   // Wi-Fi cameras arrive as JPEG frames. The phone's own camera is live video while the app is on screen
   // (smooth); only in the background (Android app, watching) does the native reader send it as frames.
   const framed = (cam) => cam.kind !== 'webcam' || !!(root.fl && root.fl.nativeWebcam && hidden() && bgWatch());
@@ -188,7 +188,7 @@
       this.display.className = 'display';
       this.el.prepend(this.display);
       host.appendChild(this.el);
-      this.voter = new TemporalVoter({ window: 5, need: 3 });
+      this.tracker = new FaceTracker({ window: 5, need: 3, keep: 4, forgetMs: 4000 });
       this.ready = false; this.stopped = false; this.fresh = false; this.seq = 0; this.drawnSeq = 0;
       this.unknownSince = 0; this.lastFaceAt = 0; this.unknownReported = false;
       this.setStatus('connecting');
@@ -277,7 +277,9 @@
       try { small = await createImageBitmap(src, r.x, r.y, r.w, r.h, { resizeWidth: 64, resizeHeight: 36, resizeQuality: 'low' }); } catch (e) { return null; }
       this.mctx.drawImage(small, 0, 0); small.close();
       const px = this.mctx.getImageData(0, 0, 64, 36).data, g = new Uint8Array(64 * 36);
-      for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
+      let sum = 0;
+      for (let i = 0, j = 0; j < g.length; i += 4, j++) { g[j] = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10; sum += g[j]; }
+      this.luma = sum / g.length; // how bright the scene is (0-255)
       return g;
     }
     async motion() {
@@ -430,54 +432,100 @@
       if (background) this.stats.background++;
       const spec = s.mode === 'accurate'
         ? (this.engine.hasSsd ? { accurate: true, minConfidence: 0.5 } : { inputSize: 608, scoreThreshold: 0.45 })
-        : { inputSize: background ? 320 : 416, scoreThreshold: 0.5 };
+        : { inputSize: 416, scoreThreshold: 0.4 }; // 0.4: finds faces in dim light too; who it is is checked separately
+      // the closer look found someone far away a moment ago: keep looking closely while they are there
+      const close = { inputSize: 608, scoreThreshold: 0.35 };
+      if (s.mode !== 'accurate' && Date.now() < (v.closeUntil || 0)) Object.assign(spec, close);
       const { src, dx, dy } = v.detectSource();
       let dets = await this.engine.detect(src, spec);
+      // no face found: look again more closely, for a face far from the camera or in poor light (finds
+      // far faces the quick look misses). At most every 1.2 s, so it costs little.
+      if (!dets.length && !this.enroll && s.retry !== false && spec.inputSize < 608 && Date.now() - (v.retryAt || 0) > 1200) {
+        v.retryAt = Date.now(); this.stats.retries = (this.stats.retries || 0) + 1;
+        dets = await this.engine.detect(src, close);
+        if (dets.length) { this.stats.retryFound = (this.stats.retryFound || 0) + 1; v.closeUntil = Date.now() + 6000; }
+      } else if (dets.length && spec.inputSize === 608 && s.mode !== 'accurate') {
+        this.stats.closeChecks = (this.stats.closeChecks || 0) + 1;
+        if (dets.some((d) => d.box.width < 90)) v.closeUntil = Date.now() + 6000; // still far: stay close
+      }
       if (dx || dy) dets = dets.map((d) => ({ ...d, box: { ...d.box, x: d.box.x + dx, y: d.box.y + dy }, landmarks: d.landmarks.map((p) => ({ x: p.x + dx, y: p.y + dy })) }));
-      const minFace = s.minFace || 60;
-      const faces = dets.map((d) => {
-        const box = d.box;
-        const f = { box: { ...box }, score: d.score, descriptor: d.descriptor, landmarks: d.landmarks, id: null, color: '#9aa0a6', label: '' };
-        if (box.width < minFace) return f; // too far to trust
-        const m = this.index.match(d.descriptor, { threshold: s.threshold || 0.5, margin: s.margin || 0.04 });
-        f.id = m.id; f.ambiguous = m.ambiguous; f.distance = m.distance;
-        if (m.id) {
-          const info = this.o.labelFor(m.id) || { name: '?', due: 0 };
+      const minFace = s.minFace || 45;
+      const threshold = s.threshold || 0.5, margin = s.margin || 0.04;
+      // per face: 'id' sure, 'unsure' (close to someone, or between two people), 'unknown' clearly new
+      const labelOf = (m) => m.id ? m.id : (m.ambiguous || m.distance < threshold + 0.06) ? 'unsure' : 'unknown';
+      const now = Date.now();
+      const faces = dets.map((d) => ({ box: { ...d.box }, score: d.score, descriptor: d.descriptor, landmarks: d.landmarks, id: null, color: '#9aa0a6', label: '' }));
+      const big = faces.filter((f) => f.box.width >= minFace); // smaller: too far to trust
+      const primary = big.slice().sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
+      if (!this.enroll) v.tracker.update(big, now);
+      for (const f of big) {
+        const m = this.index.match(f.descriptor, { threshold, margin });
+        f.match = m; f.ambiguous = m.ambiguous; f.distance = m.distance;
+        let lab = labelOf(m);
+        // the same face over the last few checks, averaged: steadier in poor light or at an angle
+        const t = f.track;
+        if (t && t.descs.length >= 2) {
+          const mm = this.index.match(meanDescriptor(t.descs), { threshold, margin });
+          const ml = labelOf(mm);
+          if (ml !== 'unknown' && ml !== 'unsure' && (lab === 'unknown' || lab === 'unsure' || lab === ml)) lab = ml;
+        }
+        f.vote = t ? t.voter.push(lab) : null;
+        const shown = f.vote && f.vote !== 'unknown' && f.vote !== 'unsure' ? f.vote : (lab !== 'unknown' && lab !== 'unsure' ? lab : null);
+        f.id = shown;
+        if (shown) {
+          const info = this.o.labelFor(shown) || { name: '?', due: 0 };
           f.color = info.due > 0 ? '#ff5a4e' : '#2fd38a';
           f.label = info.label || info.name;
         } else { f.color = '#f5a524'; f.label = '?'; }
-        return f;
-      });
+      }
       if (background) { if (!v.blank) { v.clearOverlay(); v.blank = true; } } else { v.draw(faces); v.blank = false; }
       if (faces.length) { this.stats.faces++; this.lastFaceAt = Date.now(); }
-      this.lastFaces = faces.map((f) => ({ box: f.box, cam: v.cam.id })); // diagnostics / tests
+      this.lastFaces = faces.map((f) => ({ box: f.box, cam: v.cam.id, id: f.id })); // diagnostics / tests
       this.o.onFaceCount && this.o.onFaceCount(v.cam.id, faces.length);
-      const primary = faces.filter((f) => f.box.width >= minFace).sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
 
       if (this.enroll) { this.enrollStep(v, primary); return; }
 
-      const voted = v.voter.push(primary ? (primary.id || 'unknown') : null);
-      const now = Date.now();
       if (primary) v.lastFaceAt = now;
-      if (voted && voted !== 'unknown') {
-        v.unknownSince = 0;
-        this.o.onRecognized(voted, v.cam);
-      } else if (voted === 'unknown' && primary && !primary.id && !primary.ambiguous) {
-        if (!v.unknownSince) v.unknownSince = now;
-        if (!v.unknownReported && now - v.unknownSince > 1500) {
-          const q = enrollmentQuality({ box: primary.box, score: primary.score, landmarks: primary.landmarks, frameWidth: v.width });
-          if (q.ok) {
-            v.unknownReported = true;
-            this.o.onUnknown({ cam: v.cam, descriptor: Array.from(primary.descriptor), photo: v.crop(primary.box) });
+      // every person in view is recognised and recorded, not only the nearest one
+      for (const f of big) {
+        const t = f.track, voted = f.vote;
+        if (voted && voted !== 'unknown' && voted !== 'unsure') {
+          t.unknownSince = 0;
+          this.stats.recognized = (this.stats.recognized || 0) + 1;
+          this.o.onRecognized(voted, v.cam, f === primary);
+          this.maybeLearn(voted, f, v, s);
+        } else if (f === primary && voted === 'unknown' && !f.ambiguous) {
+          if (!t.unknownSince) t.unknownSince = now;
+          if (!t.unknownReported && now - t.unknownSince > 1500) {
+            const q = enrollmentQuality({ box: f.box, score: f.score, landmarks: f.landmarks, frameWidth: v.width });
+            if (q.ok) {
+              t.unknownReported = true;
+              this.o.onUnknown({ cam: v.cam, descriptor: Array.from(f.descriptor), photo: v.crop(f.box) });
+            }
           }
         }
       }
-      if (!primary && now - v.lastFaceAt > 3000) { v.unknownSince = 0; v.unknownReported = false; v.voter.reset(); }
+    }
+
+    /**
+     * A customer seen certainly, from a new angle or in different light: keep that look too, so this
+     * camera knows them better next time. Very strict, so a wrong person is never learned.
+     */
+    maybeLearn(id, f, v, s) {
+      if (s.learn === false || !this.o.onLearn || !f.match || f.match.id !== id) return;
+      if (!this.learnedAt) this.learnedAt = new Map();
+      if (Date.now() - (this.learnedAt.get(id) || 0) < (root.__flLearnEveryMs || 10 * 60000)) return;
+      const quality = enrollmentQuality({ box: f.box, score: f.score, landmarks: f.landmarks, frameWidth: v.width, minSize: 80, minScore: 0.7 });
+      if (!shouldLearn({ match: { ...f.match, vec: f.descriptor }, stored: this.index.vectorsOf(id), quality })) return;
+      this.learnedAt.set(id, Date.now());
+      this.index.add(id, f.descriptor);
+      this.stats.learned = (this.stats.learned || 0) + 1;
+      this.o.onLearn(id, Array.from(f.descriptor));
     }
 
     /** Enrollment: collect diverse, good-quality samples of the largest face. */
     beginEnroll({ onSample, onHint, max = 6 }) { this.enroll = { onSample, onHint, max, samples: [], last: 0 }; }
-    endEnroll() { this.enroll = null; for (const v of this.views.values()) { v.voter.reset(); v.unknownReported = false; } }
+    endEnroll() { this.enroll = null; for (const v of this.views.values()) v.tracker.reset(); }
     enrollStep(v, f) {
       const e = this.enroll;
       if (e.samples.length >= e.max) return;

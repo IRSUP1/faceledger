@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const { validateRow, validateEntry, validatePurchase, summarize, summarizePurchases, dueDelta, toQtyMilli, fromQtyMilli } = require('../shared/schema');
 const { normalizeBD, fillTemplate, smsParts } = require('../shared/phone');
 const money = require('../shared/money');
-const { pruneDescriptors } = require('../shared/matcher');
+const { pruneDescriptors, distance } = require('../shared/matcher');
 const { hashPin, validPin, err } = require('./auth');
 
 const uid = () => crypto.randomUUID();
@@ -234,6 +234,25 @@ class Service {
     this.changed('customers');
     return { id };
   }
+  /**
+   * The camera recognised this customer for certain from a new angle or light: keep that look.
+   * Checked again here: it must be close to the customer's kept looks and clearly new, and the
+   * customer must have agreed to face recognition. At most one new look per customer per 10 minutes.
+   */
+  learnFace({ id, descriptor }) {
+    this.session.requireWatch('customer.view');
+    const c = this.customerOrThrow(id);
+    if (!c.consent_at || !Array.isArray(c.descriptors) || !c.descriptors.length) return { learned: false };
+    if (!Array.isArray(descriptor) || descriptor.length !== 128 || descriptor.some((n) => typeof n !== 'number' || !isFinite(n))) throw err('Bad face sample', 'invalid');
+    if (!this.learnedAt) this.learnedAt = new Map();
+    if (Date.now() - (this.learnedAt.get(id) || 0) < 10 * 60000) return { learned: false };
+    const near = Math.min(...c.descriptors.map((d) => distance(d, descriptor)));
+    if (near > 0.45 || near < 0.2) return { learned: false }; // not clearly them, or nothing new
+    this.learnedAt.set(id, Date.now());
+    this.save('customers', { ...c, descriptors: pruneDescriptors([...c.descriptors, descriptor], 12) });
+    return { learned: true };
+  }
+
   addFace({ id, descriptors, photo, setPhoto, consent }) {
     this.session.require('customer.face');
     this.requireWritable('face');

@@ -557,3 +557,61 @@ test('every visit is recorded; the owner can delete visit history', () => {
     assert.equal(wins('entries', { ...v, deleted: 1, updated_at: 2 }, v), false); // money is never deleted
   } finally { Date.now = real; }
 });
+
+test('face recognition: each face followed, steady averaging, and only certain new looks learned', () => {
+  const { FaceTracker, FaceIndex, meanDescriptor, shouldLearn, distance } = require('../src/shared/matcher');
+  // a random unit-ish face vector, and the same face with a little noise
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  const face = () => Array.from({ length: 128 }, () => rnd() * 0.18);
+  const noisy = (v, k) => v.map((x) => x + rnd() * k);
+  const karim = face(), shirin = face();
+  // two people in view: each keeps their own track as they move
+  const tr = new FaceTracker({ forgetMs: 4000 });
+  const at = (x, d) => ({ box: { x, y: 50, width: 100, height: 100 }, descriptor: d });
+  let fs = tr.update([at(50, karim), at(400, shirin)], 0); const k1 = fs[0].track.key, s1 = fs[1].track.key;
+  fs = tr.update([at(430, shirin), at(80, karim)], 500);
+  assert.equal(fs[1].track.key, k1); assert.equal(fs[0].track.key, s1);
+  assert.notEqual(k1, s1);
+  // gone for longer than forgetMs: a new track
+  assert.notEqual(tr.update([at(80, karim)], 6000)[0].track.key, k1);
+  // averaging several noisy looks lands closer to the person than a single look
+  const looks = [0, 1, 2, 3].map(() => noisy(karim, 0.06));
+  assert.ok(distance(meanDescriptor(looks), karim) < distance(looks[0], karim));
+  // learning: only a close, clear match that is a new look
+  const idx = FaceIndex.from([{ id: 'k', descriptors: [karim] }, { id: 's', descriptors: [shirin] }]);
+  const good = { ok: true };
+  const tryLearn = (v) => { const m = idx.match(v, { threshold: 0.5 }); return shouldLearn({ match: { ...m, vec: v }, stored: idx.vectorsOf('k'), quality: good }); };
+  assert.equal(tryLearn(karim), false); // nothing new
+  const newLook = karim.map((x, i) => x + (i % 2 ? 0.026 : -0.026)); // ~0.29 away
+  assert.ok(distance(newLook, karim) > 0.2 && distance(newLook, karim) < 0.42);
+  assert.equal(tryLearn(newLook), true);
+  assert.equal(shouldLearn({ match: { ...idx.match(newLook), vec: newLook }, stored: [karim], quality: { ok: false } }), false); // blurry/side face
+  const between = karim.map((x, i) => (x + shirin[i]) / 2); // looks like both
+  assert.equal(tryLearn(between), false);
+});
+
+test('a learned look is kept only for a consenting customer, if it is clearly them, at most every 10 minutes', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const base = Array.from({ length: 128 }, (_, i) => Math.sin(i) * 0.08);
+  const a = be.svc.createCustomer({ name: 'Karim', descriptors: [base], photo: '', consent: true }).id;
+  const noFace = be.svc.createCustomer({ name: 'Rina' }).id;
+  const look = base.map((x, i) => x + (i % 2 ? 0.026 : -0.026));
+  const stranger = base.map((x, i) => x + (i % 2 ? 0.06 : -0.06));
+  const faces = (id) => be.svc.faces().find((f) => f.id === id);
+  const real = Date.now; let now = real(); Date.now = () => now;
+  try {
+    assert.equal(be.svc.learnFace({ id: a, descriptor: stranger }).learned, false); // too far: maybe not them
+    assert.equal(be.svc.learnFace({ id: a, descriptor: base }).learned, false); // nothing new
+    assert.equal(be.svc.learnFace({ id: a, descriptor: look }).learned, true);
+    assert.equal(faces(a).descriptors.length, 2);
+    const look2 = base.map((x, i) => x + (i % 3 ? 0.027 : -0.03));
+    assert.equal(be.svc.learnFace({ id: a, descriptor: look2 }).learned, false); // too soon
+    now += 11 * 60000;
+    assert.equal(be.svc.learnFace({ id: a, descriptor: look2 }).learned, true);
+    assert.equal(be.svc.learnFace({ id: noFace, descriptor: look }).learned, false); // never agreed to face recognition
+    assert.throws(() => be.svc.learnFace({ id: a, descriptor: [1, 2] }));
+  } finally { Date.now = real; }
+});

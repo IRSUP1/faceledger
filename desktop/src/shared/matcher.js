@@ -29,6 +29,8 @@
       return idx;
     }
     get size() { return this.entries.length; }
+    vectorsOf(id) { return this.entries.filter((e) => e.id === id).map((e) => e.vec); }
+    add(id, vec) { this.entries.push({ id, vec: Float32Array.from(vec) }); }
 
     /**
      * @returns {{id:string|null, distance:number, second:number, ambiguous:boolean}}
@@ -71,10 +73,10 @@
    * but saving a blurry/side/small face would poison future matches.
    * box: {width,height}, score: detector confidence, landmarks: 68 points [{x,y}]
    */
-  function enrollmentQuality({ box, score, landmarks, frameWidth }) {
+  function enrollmentQuality({ box, score, landmarks, frameWidth, minSize = 90, minScore = 0.75 }) {
     const reasons = [];
-    if (box.width < 90 || box.height < 90) reasons.push('too_small');
-    if (score < 0.75) reasons.push('low_confidence');
+    if (box.width < minSize || box.height < minSize) reasons.push('too_small');
+    if (score < minScore) reasons.push('low_confidence');
     if (landmarks && landmarks.length >= 68) {
       // yaw estimate: nose tip relative to eye centres
       const eyeL = avg(landmarks.slice(36, 42)), eyeR = avg(landmarks.slice(42, 48)), nose = landmarks[30];
@@ -105,5 +107,57 @@
     return out;
   }
 
-  return { distance, FaceIndex, TemporalVoter, enrollmentQuality, pruneDescriptors };
+  /** Average of a few looks of the same face (steadier than any single frame). */
+  function meanDescriptor(list) {
+    const n = list.length, out = new Float32Array(list[0].length);
+    for (const d of list) for (let i = 0; i < out.length; i++) out[i] += d[i] / n;
+    return out;
+  }
+
+  function iou(a, b) {
+    const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y), x2 = Math.min(a.x + a.width, b.x + b.width), y2 = Math.min(a.y + a.height, b.y + b.height);
+    const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+    return inter / (a.width * a.height + b.width * b.height - inter || 1);
+  }
+
+  /**
+   * Follows each face from frame to frame (by where it is), so every person in view
+   * gets their own vote and their own short history of looks.
+   */
+  class FaceTracker {
+    constructor({ window = 5, need = 3, keep = 4, forgetMs = 4000 } = {}) { Object.assign(this, { window, need, keep, forgetMs }); this.tracks = []; this.next = 1; }
+    update(faces, now = Date.now()) {
+      this.tracks = this.tracks.filter((t) => now - t.seen <= this.forgetMs);
+      const free = new Set(this.tracks);
+      for (const f of faces.slice().sort((a, b) => b.box.width - a.box.width)) {
+        let best = null, bestScore = 0;
+        for (const t of free) {
+          const o = iou(f.box, t.box);
+          const cx = (f.box.x + f.box.width / 2) - (t.box.x + t.box.width / 2), cy = (f.box.y + f.box.height / 2) - (t.box.y + t.box.height / 2);
+          const near = Math.hypot(cx, cy) < 0.8 * Math.max(f.box.width, t.box.width) ? 0.2 : 0; // moved quickly between checks
+          const sc = Math.max(o, near);
+          if (sc > bestScore) { best = t; bestScore = sc; }
+        }
+        if (!best || bestScore < 0.2) { best = { key: this.next++, voter: new TemporalVoter({ window: this.window, need: this.need }), descs: [], unknownSince: 0, unknownReported: false }; this.tracks.push(best); }
+        else free.delete(best);
+        best.box = { ...f.box }; best.seen = now;
+        if (f.descriptor) { best.descs.push(f.descriptor); if (best.descs.length > this.keep) best.descs.shift(); }
+        f.track = best;
+      }
+      return faces;
+    }
+    reset() { this.tracks = []; }
+  }
+
+  /**
+   * Learn a new look of a customer only when it is certainly them: a very close match,
+   * far from everyone else, a good clear face, and different from the looks already kept.
+   */
+  function shouldLearn({ match, stored, quality, close = 0.42, clear = 0.12, newLook = 0.2 }) {
+    if (!match || !match.id || !quality || !quality.ok) return false;
+    if (!(match.distance < close) || !(match.second - match.distance >= clear)) return false;
+    return !stored.length || Math.min(...stored.map((v) => distance(match.vec, v))) > newLook;
+  }
+
+  return { distance, FaceIndex, TemporalVoter, FaceTracker, enrollmentQuality, pruneDescriptors, meanDescriptor, shouldLearn, iou };
 });

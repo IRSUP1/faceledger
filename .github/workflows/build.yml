@@ -68,6 +68,9 @@ jobs:
       - name: Phone app - DVR channels, motion check, watch zone, camera found again after IP change
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/camera-smart.js ../web/test/videos/face_a.mp4
+      - name: Phone app - face recognition (two customers at once, far from the camera, learning new looks)
+        working-directory: offline
+        run: xvfb-run -a -s "-screen 0 1366x900x24" node test/recognition.js ../web/test/videos/face_a.mp4 ../web/test/videos/face_b.mp4
       - name: Offline edition - power-cut test
         working-directory: offline
         run: node test/powercut.js
