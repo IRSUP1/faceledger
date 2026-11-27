@@ -1878,7 +1878,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.tab === 'settings' && S.settingsTab === 'background') renderSettings(); });
 
   // quiet: a save the app makes by itself (no "Saved" message the owner did not ask for)
-  const saveLocal = async (patch, quiet) => { S.app.local = await call('local.set', patch); if (!quiet) toast(t('saved')); };
+  const saveLocal = async (patch, quiet) => { const t0 = performance.now(); S.app.local = await call('local.set', patch); if (window.__flTraceAdd) window.__flTraceAdd('saveLocal:' + Object.keys(patch).join(','), t0); if (!quiet) toast(t('saved')); };
 
   function setAbout(body) {
     const a = S.app, L = a.licence || {}, s = a.sync || {};

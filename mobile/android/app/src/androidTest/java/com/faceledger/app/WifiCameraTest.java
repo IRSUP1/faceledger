@@ -185,18 +185,20 @@ public class WifiCameraTest {
         c.src.id = "t4k";
         android.media.ImageReader screen = android.media.ImageReader.newInstance(960, 540, android.graphics.PixelFormat.RGBA_8888, 4);
         final java.util.concurrent.atomic.AtomicInteger onScreen = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicBoolean closing = new java.util.concurrent.atomic.AtomicBoolean();
         final int[] centre = new int[1];
         android.os.HandlerThread ht = new android.os.HandlerThread("t4k-screen");
         ht.start();
         screen.setOnImageAvailableListener((r) -> {
-            android.media.Image im = r.acquireLatestImage();
-            if (im == null) return;
-            onScreen.incrementAndGet();
-            java.nio.ByteBuffer b = im.getPlanes()[0].getBuffer();
-            int stride = im.getPlanes()[0].getRowStride();
-            int o = (im.getHeight() / 2) * stride + (im.getWidth() / 2) * 4;
-            centre[0] = (b.get(o) & 0xff) + (b.get(o + 1) & 0xff) + (b.get(o + 2) & 0xff);
-            im.close();
+            if (closing.get()) return;
+            try (android.media.Image im = r.acquireLatestImage()) {
+                if (im == null) return;
+                onScreen.incrementAndGet();
+                java.nio.ByteBuffer b = im.getPlanes()[0].getBuffer();
+                int stride = im.getPlanes()[0].getRowStride();
+                int o = (im.getHeight() / 2) * stride + (im.getWidth() / 2) * 4;
+                centre[0] = (b.get(o) & 0xff) + (b.get(o + 1) & 0xff) + (b.get(o + 2) & 0xff);
+            } catch (IllegalStateException e) { /* the reader is closing */ }
         }, new android.os.Handler(ht.getLooper()));
         c.src.start();
         try {
@@ -217,10 +219,15 @@ public class WifiCameraTest {
             assertTrue("recognition pictures still made: " + c.frames.size(), c.frames.size() >= 3);
             assertRealPicture(c.frames.get(c.frames.size() - 1), 1280);
         } finally {
+            // stop drawing into the stand-in screen before closing it
+            GlGrabber g = VideoLayer.grabber("t4k");
+            if (g != null) g.setDisplay(null, 0, 0);
             c.src.stop();
-            SystemClock.sleep(500);
-            screen.close();
+            SystemClock.sleep(800);
+            closing.set(true);
             ht.quitSafely();
+            ht.join(2000);
+            screen.close();
         }
     }
 }

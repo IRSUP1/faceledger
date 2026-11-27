@@ -394,7 +394,9 @@
       let pending = false;
       const run = () => {
         pending = false;
+        const t0 = performance.now();
         for (const v of this.views.values()) if (v.nativeVideo) root.fl.videoPlace(v.cam.id, v.nativePlace());
+        trace('nativePlace', t0);
       };
       const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(run); } };
       this.nativeSchedule = schedule;
