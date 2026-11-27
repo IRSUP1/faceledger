@@ -138,7 +138,7 @@ public class BackgroundWatchTest {
         Log.i(TAG, "SMOOTH on screen: " + sm);
         // the camera's own video is shown by the app over its tile, at the camera's full rate
         final int[] views = new int[1];
-        sc.onActivity((a) -> views[0] = VideoLayer.shown());
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> views[0] = VideoLayer.shown());
         long d0 = VideoLayer.drawn("w1");
         SystemClock.sleep(3000);
         long d1 = VideoLayer.drawn("w1");
