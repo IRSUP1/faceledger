@@ -56,13 +56,19 @@ const FAKE = (pics) => {
       N.calls.push({ plugin, method, o: JSON.parse(JSON.stringify(o || {})) });
       const emit = (ev, d) => (listeners['FLCamera:' + ev] || []).forEach((cb) => cb(d));
       // the phone engine: answered by test/face-server.py with the real models
+      if (plugin === 'FLCamera' && method === 'faceCodes') {
+        const jpeg = N.pullStore && N.pullStore[o.id + '/' + o.seq];
+        if (!jpeg) return Promise.reject(new Error('no_picture'));
+        N.codeCalls = (N.codeCalls || 0) + 1;
+        return fetch('http://127.0.0.1:47321/codes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jpeg, faces: o.faces }) }).then((r) => r.json());
+      }
       if (plugin === 'FLCamera' && (method === 'faceEngine' || method === 'faces')) {
         if (method === 'faceEngine') return Promise.resolve({ ready: true, engine: 'yunet+sface', loadMs: 5 });
         let jpeg = o.jpeg, seq = o.seq || 0;
         if (!jpeg) { jpeg = N.pullStore && N.pullStore[o.id + '/' + o.seq]; if (!jpeg) { seq = N.seq; jpeg = N.pullStore[o.id + '/' + N.seq]; } }
         if (!jpeg) return Promise.reject(new Error('no_picture'));
         N.engineCalls = (N.engineCalls || 0) + 1;
-        return fetch('http://127.0.0.1:47321/faces', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jpeg, width: o.width, score: o.score, roi: o.roi }) })
+        return fetch('http://127.0.0.1:47321/faces', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jpeg, width: o.width, score: o.score, roi: o.roi, features: o.features }) })
           .then((r) => r.json()).then((r) => ({ ...r, seq }));
       }
       if (plugin === 'FLCamera' && method === 'start') {
@@ -156,6 +162,9 @@ const FAKE = (pics) => {
     const named = await page.evaluate((k) => (window.__fl.vision.lastFaces || []).some((f) => f.id === k), ids.karim);
     const after = await page.evaluate(() => window.__fl.vision.stats.oldChecks);
     if (!named) throw new Error('Karim not recognised by the phone engine after moving');
+    const cr = await page.evaluate(() => ({ coded: window.__fl.vision.stats.coded, reused: window.__fl.vision.stats.reused }));
+    if (!(cr.reused > cr.coded)) throw new Error('face codes should mostly be reused while the same people stay: ' + JSON.stringify(cr));
+    ok(`face codes made only when needed: ${cr.coded} made, ${cr.reused} reused for people still in place`);
     ok(`after moving, the phone engine recognises Karim by itself (classic checks since: ${after - before}); toMove = ${await page.evaluate(() => window.__fl.vision.stats.toMove)}`);
     await page.screenshot({ path: path.join(OUT, 'pe-two.png') });
 

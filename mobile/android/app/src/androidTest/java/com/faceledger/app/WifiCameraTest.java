@@ -303,8 +303,9 @@ public class WifiCameraTest {
     @Test
     public void faceEngineFindsAndCodesFaces() throws Exception {
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        Collector c = run(arg("faceRtsp", "rtsp://shop:L2AB34@10.0.2.2:8554/face"), 12, 1280, 90);
-        assertTrue("got pictures of the face; statuses " + c.statuses, c.frames.size() >= 12);
+        // 8 s of the test video (it has 5 s with nobody in it, so at least 3 s show the face)
+        Collector c = run(arg("faceRtsp", "rtsp://shop:L2AB34@10.0.2.2:8554/face"), 40, 1280, 120);
+        assertTrue("got pictures; statuses " + c.statuses, c.frames.size() >= 40);
         FaceEngine eng = FaceEngine.get(ctx);
         final com.getcapacitor.JSObject[] st = new com.getcapacitor.JSObject[1];
         final CountDownLatch ready = new CountDownLatch(1);
@@ -349,7 +350,7 @@ public class WifiCameraTest {
         }
         android.util.Log.i("FLTest", "FACE ENGINE on this device: face found in " + withFace + "/" + n + " pictures; per picture: decode " + decode / n
                 + " ms, find faces " + detect / n + " ms, face codes " + feature / Math.max(1, withFace) + " ms; same person: farthest " + Math.round(worst * 1000) / 1000.0 + " (match limit 0.5)");
-        assertTrue("the face is found in most pictures: " + withFace + "/" + n, withFace >= n * 0.6);
+        assertTrue("the face is found in the pictures that show it: " + withFace + "/" + n, withFace >= 12);
         assertTrue("the same person stays well inside the match limit: " + worst, worst < 0.4);
     }
 }

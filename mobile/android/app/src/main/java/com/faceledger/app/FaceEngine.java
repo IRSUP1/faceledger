@@ -49,6 +49,9 @@ final class FaceEngine {
     private volatile String error;
     private volatile boolean ready;
     private long loadMs;
+    // the last picture decoded (for face codes asked for afterwards, see codes())
+    private Mat cached;
+    private String cachedKey;
 
     private FaceEngine(Context c) {
         ctx = c.getApplicationContext();
@@ -118,7 +121,10 @@ final class FaceEngine {
      * Faces in a JPEG picture. detectWidth: the picture is shrunk to this width for finding faces (YuNet
      * works best around 640); face codes are made from the full picture. roi: only this part (zone).
      */
-    void faces(byte[] jpeg, long seq, int detectWidth, float score, boolean features, int[] roi, Done d) {
+    void faces(byte[] jpeg, long seq, int detectWidth, float score, boolean features, int[] roi, Done d) { faces(jpeg, seq, null, detectWidth, score, features, roi, d); }
+
+    /** key: names the picture (camera + number), so face codes asked for later can reuse it. */
+    void faces(byte[] jpeg, long seq, String key, int detectWidth, float score, boolean features, int[] roi, Done d) {
         h.post(() -> {
             if (!ready) { d.failed(error != null ? error : "face_engine_loading"); return; }
             long t0 = SystemClock.elapsedRealtime();
@@ -129,6 +135,7 @@ final class FaceEngine {
                 if (bmp == null) { d.failed("bad picture"); return; }
                 Utils.bitmapToMat(bmp, rgba);
                 Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR);
+                if (key != null) { if (cached != null) cached.release(); cached = bgr.clone(); cachedKey = key; }
                 long tDecode = SystemClock.elapsedRealtime();
                 int W = bgr.cols(), H = bgr.rows();
                 // the watch zone only (fractions of the picture are turned into pixels by the page)
@@ -189,6 +196,60 @@ final class FaceEngine {
                 d.failed(String.valueOf(e.getMessage()));
             } finally {
                 rgba.release(); bgr.release(); small.release(); faces.release();
+                if (bmp != null) bmp.recycle();
+            }
+        });
+    }
+
+    /**
+     * Face codes for faces already found in a picture (rows: x, y, w, h, 10 landmark numbers), only for
+     * the faces that need one now: a face recognised a moment ago and still in place is not coded again.
+     */
+    void codes(byte[] jpeg, String key, float[][] rows, Done d) {
+        h.post(() -> {
+            if (!ready) { d.failed("face_engine_loading"); return; }
+            long t0 = SystemClock.elapsedRealtime();
+            Mat bgr = null, rgba = new Mat(), row = new Mat(1, 15, org.opencv.core.CvType.CV_32F), aligned = new Mat(), feat = new Mat();
+            Bitmap bmp = null;
+            boolean own = false;
+            try {
+                if (key != null && key.equals(cachedKey) && cached != null) bgr = cached;
+                else {
+                    if (jpeg == null) { d.failed("no_picture"); return; }
+                    bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+                    if (bmp == null) { d.failed("bad picture"); return; }
+                    Utils.bitmapToMat(bmp, rgba);
+                    bgr = new Mat(); own = true;
+                    Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR);
+                }
+                JSArray list = new JSArray();
+                for (float[] r : rows) {
+                    float[] f = new float[15];
+                    System.arraycopy(r, 0, f, 0, Math.min(14, r.length));
+                    f[14] = 1f;
+                    row.put(0, 0, f);
+                    rec.alignCrop(bgr, row, aligned);
+                    rec.feature(aligned, feat);
+                    float[] v = new float[(int) feat.total()];
+                    feat.get(0, 0, v);
+                    double n = 0;
+                    for (float x : v) n += x * x;
+                    n = Math.sqrt(n);
+                    JSArray dv = new JSArray();
+                    for (float x : v) dv.put(Double.valueOf(Math.round(x / n * SCALE * 1e6) / 1e6));
+                    list.put(dv);
+                }
+                JSObject r = new JSObject();
+                r.put("codes", list);
+                r.put("featureMs", SystemClock.elapsedRealtime() - t0);
+                r.put("reused", !own);
+                d.done(r);
+            } catch (Throwable e) {
+                Log.w(TAG, "face codes failed", e);
+                d.failed(String.valueOf(e.getMessage()));
+            } finally {
+                if (own && bgr != null) bgr.release();
+                rgba.release(); row.release(); aligned.release(); feat.release();
                 if (bmp != null) bmp.recycle();
             }
         });

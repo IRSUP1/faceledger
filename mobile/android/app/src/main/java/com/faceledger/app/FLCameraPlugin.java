@@ -17,6 +17,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.util.Map;
+import org.json.JSONObject;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -159,11 +160,36 @@ public class FLCameraPlugin extends Plugin {
         int[] roi = null;
         JSObject r = call.getObject("roi", null);
         if (r != null) roi = new int[]{r.optInt("x"), r.optInt("y"), r.optInt("w"), r.optInt("h")};
-        FaceEngine.get(getContext()).faces(jpeg, seq, call.getInt("width", 640), call.getFloat("score", 0.6f),
+        String key = b64 == null ? call.getString("id") + "/" + seq : null;
+        FaceEngine.get(getContext()).faces(jpeg, seq, key, call.getInt("width", 640), call.getFloat("score", 0.6f),
                 !Boolean.FALSE.equals(call.getBoolean("features", true)), roi, new FaceEngine.Done() {
                     @Override public void done(JSObject res) { call.resolve(res); }
                     @Override public void failed(String e) { call.reject(e); }
                 });
+    }
+
+    /** faceCodes({id, seq, faces: [{x, y, w, h, lm: [10]}]}): face codes for faces found by faces(). */
+    @PluginMethod
+    public void faceCodes(PluginCall call) {
+        String id = call.getString("id");
+        long seq = (long) (double) call.getDouble("seq", 0d);
+        if (id == null) { call.reject("id is needed"); return; }
+        JSArray faces = call.getArray("faces", new JSArray());
+        float[][] rows = new float[faces.length()][];
+        try {
+            for (int i = 0; i < faces.length(); i++) {
+                JSONObject f = faces.getJSONObject(i);
+                org.json.JSONArray lm = f.getJSONArray("lm");
+                float[] r = new float[14];
+                r[0] = (float) f.getDouble("x"); r[1] = (float) f.getDouble("y"); r[2] = (float) f.getDouble("w"); r[3] = (float) f.getDouble("h");
+                for (int k = 0; k < 10 && k < lm.length(); k++) r[4 + k] = (float) lm.getDouble(k);
+                rows[i] = r;
+            }
+        } catch (Exception e) { call.reject("bad faces"); return; }
+        FaceEngine.get(getContext()).codes(FrameStore.get(id, seq), id + "/" + seq, rows, new FaceEngine.Done() {
+            @Override public void done(JSObject res) { call.resolve(res); }
+            @Override public void failed(String e) { call.reject(e); }
+        });
     }
 
     // ---------- recording ----------

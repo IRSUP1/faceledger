@@ -194,9 +194,18 @@
         descriptor: f.d ? Float32Array.from(f.d) : null,
       }));
     }
-    /** A camera's picture, already in the app (by its number): nothing is copied. */
-    async camera(id, seq, spec, roi) {
-      return this.conv(await nat('faces', { id, seq: seq || 0, width: spec.nativeWidth || 640, score: spec.nativeScore || 0.6, roi: roi || null }));
+    /** A camera's picture, already in the app (by its number): nothing is copied. codes false: find faces only (see codes()). */
+    async camera(id, seq, spec, roi, codes = true) {
+      const r = await nat('faces', { id, seq: seq || 0, width: spec.nativeWidth || 640, score: spec.nativeScore || 0.6, roi: roi || null, features: codes });
+      const dets = this.conv(r);
+      dets.from = { id, seq: r.seq };
+      return dets;
+    }
+    /** Face codes for some of the faces just found (the app still has that picture). */
+    async codes(from, faces) {
+      const r = await nat('faceCodes', { id: from.id, seq: from.seq, faces: faces.map((f) => ({ x: f.box.x, y: f.box.y, w: f.box.width, h: f.box.height, lm: f.landmarks.flatMap((p) => [p.x, p.y]) })) });
+      this.lastCodesMs = r.featureMs;
+      return r.codes || [];
     }
     /** A picture from the page (phone camera on screen, a photo): sent over as a JPEG. */
     async detect(source, spec) {
@@ -642,14 +651,15 @@
         const nspec = { nativeWidth: s.mode === 'accurate' ? 960 : 640, nativeScore: 0.6 };
         const z = v.zoneRect();
         const t0 = performance.now();
-        if (v.framed && v.nseq) dets = await this.engine.camera(v.cam.id, v.nseq, nspec, z ? { x: Math.round(z.x), y: Math.round(z.y), w: Math.round(z.w), h: Math.round(z.h) } : null);
+        // find faces first; face codes only for the faces that need one (afterDetect)
+        if (v.framed && v.nseq) dets = await this.engine.camera(v.cam.id, v.nseq, nspec, z ? { x: Math.round(z.x), y: Math.round(z.y), w: Math.round(z.w), h: Math.round(z.h) } : null, false);
         else {
           const { src, dx: zx, dy: zy } = v.detectSource();
           dets = await this.engine.detect(src, nspec);
           if (zx || zy) dets = dets.map((d) => ({ ...d, box: { ...d.box, x: d.box.x + zx, y: d.box.y + zy }, landmarks: d.landmarks.map((p) => ({ x: p.x + zx, y: p.y + zy })) }));
         }
         const L = this.engine.last || {};
-        this.stats.engineMs = { total: Math.round(performance.now() - t0), decode: L.decodeMs, detect: L.detectMs, codes: L.featureMs };
+        this.stats.engineMs = { find: Math.round(performance.now() - t0), decode: L.decodeMs, detect: L.detectMs };
         return this.afterDetect(v, s, background, dets);
       }
       const { src, dx, dy } = v.detectSource();
@@ -675,9 +685,29 @@
       const labelOf = (m) => m.id ? m.id : (m.ambiguous || m.distance < threshold + 0.06) ? 'unsure' : 'unknown';
       const now = Date.now();
       const faces = dets.map((d) => ({ box: { ...d.box }, score: d.score, descriptor: d.descriptor, landmarks: d.landmarks, id: null, color: '#9aa0a6', label: '' }));
-      const big = faces.filter((f) => f.box.width >= minFace); // smaller: too far to trust
-      const primary = big.slice().sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
+      let big = faces.filter((f) => f.box.width >= minFace); // smaller: too far to trust
       if (!this.enroll) v.tracker.update(big, now);
+      if (dets.from) {
+        // Phone engine: a face recognised for certain a moment ago, still in the same place, keeps its
+        // face code (checked again every second); only new or unsure faces are coded now. With a
+        // customer standing at the counter, most checks then only look for faces (fast).
+        const t1 = performance.now();
+        const need = big.filter((f) => this.enroll || !f.track || !f.track.sure || !f.track.lastCode || now - (f.track.codedAt || 0) > 1000);
+        if (need.length) {
+          const codes = await this.engine.codes(dets.from, need).catch(() => []);
+          need.forEach((f, i) => {
+            f.descriptor = codes[i] ? Float32Array.from(codes[i]) : null;
+            const t = f.track;
+            if (t && f.descriptor) { t.lastCode = f.descriptor; t.codedAt = now; t.descs.push(f.descriptor); if (t.descs.length > 4) t.descs.shift(); }
+          });
+        }
+        for (const f of big) if (!f.descriptor && f.track && f.track.lastCode && !need.includes(f)) { f.descriptor = f.track.lastCode; f.reused = true; }
+        this.stats.coded = (this.stats.coded || 0) + need.length;
+        this.stats.reused = (this.stats.reused || 0) + (big.length - need.length);
+        if (this.stats.engineMs) { this.stats.engineMs.codes = need.length ? Math.round(performance.now() - t1) : 0; this.stats.engineMs.total = this.stats.engineMs.find + this.stats.engineMs.codes; }
+        big = big.filter((f) => f.descriptor);
+      }
+      const primary = big.slice().sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)[0];
       for (const f of big) {
         const m = this.index.match(f.descriptor, { threshold, margin });
         f.match = m; f.ambiguous = m.ambiguous; f.distance = m.distance;
@@ -723,6 +753,7 @@
       // every person in view is recognised and recorded, not only the nearest one
       for (const f of big) {
         const t = f.track, voted = f.vote;
+        if (t) t.sure = voted && voted !== 'unknown' && voted !== 'unsure' ? voted : null;
         if (voted && voted !== 'unknown' && voted !== 'unsure') {
           t.unknownSince = 0;
           this.stats.recognized = (this.stats.recognized || 0) + 1;
@@ -749,7 +780,7 @@
      * camera knows them better next time. Very strict, so a wrong person is never learned.
      */
     maybeLearn(id, f, v, s) {
-      if (s.learn === false || !this.o.onLearn || !f.match || f.match.id !== id) return;
+      if (s.learn === false || !this.o.onLearn || f.reused || !f.match || f.match.id !== id) return;
       if (!this.learnedAt) this.learnedAt = new Map();
       if (Date.now() - (this.learnedAt.get(id) || 0) < (root.__flLearnEveryMs || 10 * 60000)) return;
       const quality = enrollmentQuality({ box: f.box, score: f.score, landmarks: f.landmarks, frameWidth: v.width, minSize: 80, minScore: 0.7 });
