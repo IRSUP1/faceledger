@@ -187,6 +187,10 @@
       }
       this.display.className = 'display';
       this.el.prepend(this.display);
+      // Android app, Wi-Fi camera: the full-quality video (up to 4K 60) is shown by the app itself over
+      // this tile; the pictures that come here are only for face recognition
+      this.nativeVideo = this.framed && !!(root.fl && root.fl.nativeVideo) && /^rtsp:/i.test(cam.url || '');
+      if (this.nativeVideo) this.el.classList.add('native-video');
       host.appendChild(this.el);
       this.tracker = new FaceTracker({ window: 5, need: 3, keep: 4, forgetMs: 4000 });
       this.ready = false; this.stopped = false; this.fresh = false; this.seq = 0; this.drawnSeq = 0;
@@ -302,7 +306,22 @@
       this.zctx.drawImage(this.display, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
       return { src: this.zc, dx: r.x, dy: r.y };
     }
+    /** Face boxes and the watch zone, to the app's own video view (as fractions of the picture). */
+    drawNative(faces) {
+      const w = this.width, h = this.height;
+      if (!w || !h) return;
+      const z = this.zoneRect();
+      const o = {
+        faces: faces.map((f) => ({ x: f.box.x / w, y: f.box.y / h, w: f.box.width / w, h: f.box.height / h, color: f.color, label: f.label || '' })),
+        zone: z ? { x: z.x / w, y: z.y / h, w: z.w / w, h: z.h / h } : null,
+      };
+      const key = JSON.stringify(o, (k, v) => (typeof v === 'number' ? Math.round(v * 500) / 500 : v));
+      if (key === this.nativeKey) return;
+      this.nativeKey = key;
+      root.fl.videoOverlay(this.cam.id, o);
+    }
     draw(faces) {
+      if (this.nativeVideo) this.drawNative(faces);
       const w = this.width, h = this.height;
       if (this.overlay.width !== w || this.overlay.height !== h) { this.overlay.width = w; this.overlay.height = h; }
       const ctx = this.octx;
@@ -321,8 +340,45 @@
         ctx.fillStyle = '#111'; ctx.fillText(f.label, x + fs * 0.4, ly + fs * 1.1);
       }
     }
-    clearOverlay() { this.octx.clearRect(0, 0, this.overlay.width, this.overlay.height); }
+    clearOverlay() { this.octx.clearRect(0, 0, this.overlay.width, this.overlay.height); if (this.nativeVideo) this.drawNative([]); }
+    /** Where the app should show this camera's video now (or hide it). CSS pixels. */
+    nativePlace() {
+      const hide = { show: false };
+      if (this.stopped || document.hidden || this.status !== 'live' || !this.el.isConnected) return hide;
+      const r = this.el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return hide;
+      // the part in view: inside the window and inside every scrolling box around it
+      let L = Math.max(r.left, 0), T = Math.max(r.top, 0), R = Math.min(r.right, innerWidth), B = Math.min(r.bottom, innerHeight);
+      for (let p = this.el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return hide;
+        if (cs.overflow === 'visible' && cs.overflowY === 'visible' && cs.overflowX === 'visible') continue;
+        const q = p.getBoundingClientRect();
+        L = Math.max(L, q.left); T = Math.max(T, q.top); R = Math.min(R, q.right); B = Math.min(B, q.bottom);
+      }
+      if (R - L < 2 || B - T < 2) return hide;
+      // anything over the tile: a bar along its top or bottom (the "new face" bar) -> the video stops at
+      // the bar; anything else (a dialog, a menu, a message) -> the video hides so it does not cover it
+      const pts = [[0.5, 0.5], [0.06, 0.06], [0.94, 0.06], [0.06, 0.94], [0.94, 0.94], [0.5, 0.06], [0.5, 0.94]];
+      for (let round = 0, clear = false; !clear; round++) {
+        if (round > 3 || R - L < 2 || B - T < 40) return hide;
+        clear = true;
+        for (const [fx, fy] of pts) {
+          const e = document.elementFromPoint(L + (R - L) * fx, T + (B - T) * fy);
+          if (!e || this.el.contains(e)) continue;
+          let x = e; // the whole thing on top (the bar, not the text inside it)
+          while (x.parentElement && !x.parentElement.contains(this.el)) x = x.parentElement;
+          const q = x.getBoundingClientRect();
+          if (q.width < 0.5 * (R - L) || q.height > 0.45 * (B - T)) return hide;
+          if (q.top + q.height / 2 < (T + B) / 2) T = Math.max(T, q.bottom); else B = Math.min(B, q.top);
+          clear = false; break;
+        }
+      }
+      const n = (v) => Math.round(v * 10) / 10;
+      return { show: true, x: n(r.left), y: n(r.top), w: n(r.width), h: n(r.height), cx: n(L), cy: n(T), cw: n(R - L), ch: n(B - T), dpr: devicePixelRatio || 1, name: this.cam.name || '' };
+    }
     destroy() {
+      if (this.nativeVideo && root.fl.videoPlace) root.fl.videoPlace(this.cam.id, { show: false });
       this.stopped = true;
       clearTimeout(this.retryTimer);
       if (this.stream) this.stream.getTracks().forEach((tr) => tr.stop());
@@ -331,6 +387,24 @@
   }
 
   class Vision {
+    /** Keep the app's video views exactly over their tiles: on scroll, resize, any change on the page. */
+    watchNativeVideo() {
+      if (this.nativeWatch) return;
+      this.nativeWatch = true;
+      let pending = false;
+      const run = () => {
+        pending = false;
+        for (const v of this.views.values()) if (v.nativeVideo) root.fl.videoPlace(v.cam.id, v.nativePlace());
+      };
+      const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(run); } };
+      this.nativeSchedule = schedule;
+      addEventListener('scroll', schedule, { capture: true, passive: true });
+      addEventListener('resize', schedule);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) run(); else schedule(); });
+      new MutationObserver(schedule).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'class', 'style', 'hidden'] });
+      setInterval(schedule, 400); // anything else (animations, the keyboard)
+      schedule();
+    }
     constructor(opts) {
       this.o = opts; // {onRecognized(id, cam), onUnknown(info), onFaceCount(n), labelFor(id), settings()}
       this.views = new Map();
@@ -383,7 +457,7 @@
       const wanted = cams.filter((c) => c.enabled);
       const key = (c) => [c.id, c.kind, c.deviceId, c.url, c.name].join('|');
       for (const [id, v] of this.views) if (!wanted.find((c) => c.id === id && key(c) === key(v.cam))) { v.destroy(); this.views.delete(id); }
-      for (const c of wanted) if (!this.views.has(c.id)) { const v = new CameraView(c, host); this.views.set(c.id, v); v.start(); }
+      for (const c of wanted) if (!this.views.has(c.id)) { const v = new CameraView(c, host); this.views.set(c.id, v); v.start(); if (v.nativeVideo) this.watchNativeVideo(); }
         else this.views.get(c.id).cam = c; // settings that need no restart (watch zone)
       // keep DOM order as configured
       for (const c of wanted) host.appendChild(this.views.get(c.id).el);

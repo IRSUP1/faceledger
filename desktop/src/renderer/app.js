@@ -1877,7 +1877,8 @@
   // coming back from Android's settings: show the new state
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.tab === 'settings' && S.settingsTab === 'background') renderSettings(); });
 
-  const saveLocal = async (patch) => { S.app.local = await call('local.set', patch); toast(t('saved')); };
+  // quiet: a save the app makes by itself (no "Saved" message the owner did not ask for)
+  const saveLocal = async (patch, quiet) => { S.app.local = await call('local.set', patch); if (!quiet) toast(t('saved')); };
 
   function setAbout(body) {
     const a = S.app, L = a.licence || {}, s = a.sync || {};
@@ -2194,10 +2195,11 @@
   // ---------- find a Wi-Fi camera again when its address changed (power cut, router restart) ----------
   const camDown = new Map(), refindAt = new Map();
   let refinding = false;
-  if (window.fl && window.fl.on) window.fl.on('cam-status', (id, st) => {
+  if (window.fl && window.fl.on) window.fl.on('cam-status', (id, st, detail) => {
     if (st === 'live') { camDown.delete(id); setTimeout(() => rememberScene(id), window.__flSceneAfterMs || 20000); hdWorked(id); }
-    else if (st === 'error') { if (!camDown.has(id)) camDown.set(id, Date.now()); hdFailed(id); }
+    else if (st === 'error') { if (!camDown.has(id)) camDown.set(id, Date.now()); hdFailed(id, detail); }
   });
+  if (window.fl && window.fl.on) window.fl.on('cam-info', (id, info) => streamInfo(id, info));
 
   // ---------- phone app: full-quality picture (the camera's main stream) ----------
   // Sharper on screen and faces twice as big for recognition. Turned on once for up to two cameras
@@ -2213,21 +2215,63 @@
       if (c.kind !== 'stream' || !pr || !pr.sub || c.enabled === false) continue;
       if (hd < MAX_HD) { if (c.sub !== false) { c.sub = false; c.url = pr.url(c); c.hdAuto = true; } hd++; }
     }
-    saveLocal({ cameras: cams, hdReviewed: true });
+    saveLocal({ cameras: cams, hdReviewed: true }, true);
     return true;
   }
   function hdWorked(id) {
     const c = (S.app && S.app.local.cameras || []).find((x) => x.id === id);
-    if (c && c.hdAuto && !c.hdOk && c.sub === false) saveLocal({ cameras: S.app.local.cameras.map((x) => (x.id === id ? { ...x, hdOk: true } : x)) });
+    if (c && c.hdAuto && !c.hdOk && c.sub === false) saveLocal({ cameras: S.app.local.cameras.map((x) => (x.id === id ? { ...x, hdOk: true } : x)) }, true);
   }
-  function hdFailed(id) {
+  function hdFailed(id, detail) {
     const c = (S.app && S.app.local.cameras || []).find((x) => x.id === id);
     const pr = c && CAM_PRESETS[c.preset];
-    if (!c || !pr || !pr.sub || c.sub !== false || c.hdOk || !c.hdAuto || !can('cameras.manage')) return;
-    // never worked in full quality: back to the lighter stream, which this camera did send before
-    const back = { ...c, sub: true, hdAuto: false }; back.url = pr.url(back);
-    saveLocal({ cameras: S.app.local.cameras.map((x) => (x.id === id ? back : x)) });
-    toast(`${c.name}: ${t('cam_hd_fallback')}`);
+    if (!c || !pr || !pr.sub || c.sub !== false || !can('cameras.manage')) return;
+    // this phone cannot play the full-quality video (too big for its video chip), or it never worked
+    // in full quality: back to the lighter stream
+    const tooBig = detail === 'cam_err_decoder';
+    if (!tooBig && (c.hdOk || !c.hdAuto)) return;
+    const back = { ...c, sub: true, hdAuto: false, mainBad: tooBig || c.mainBad }; back.url = pr.url(back);
+    saveLocal({ cameras: S.app.local.cameras.map((x) => (x.id === id ? back : x)) }, true);
+    toast(`${c.name}: ${t(tooBig ? 'cam_res_too_big' : 'cam_hd_fallback')}`);
+  }
+
+  // ---------- streaming resolution ----------
+  // A camera sends two fixed picture sizes: its full-quality stream (often 2K or 4K) and a light one
+  // (often 640x360). The owner picks the largest size wanted; the app uses the stream that fits.
+  const RES_CHOICES = ['auto', '2160', '1440', '1080', '720', 'low'];
+  const resOf = (c) => c.res || (c.sub === false || NATIVE ? 'auto' : 'low');
+  /** true: use the light stream. hdBefore: cameras earlier in the list already on full quality (auto). */
+  function subFor(c, hdBefore) {
+    const r = resOf(c);
+    if (r === 'low') return true;
+    if (c.mainBad) return true; // this phone could not play the full-quality stream
+    if (r === 'auto') return NATIVE ? hdBefore >= MAX_HD : c.sub !== false;
+    const cap = +r, m = c.mainRes;
+    if (m && m.h) return Math.min(m.w, m.h) > cap * 1.1; // known: full quality only if it is not bigger than wanted
+    return cap < 1080; // not known yet: try full quality for 1080p and up (corrected when the camera answers)
+  }
+  const resText = (i) => (i && i.width ? `${i.width}×${i.height}` + (i.fps ? ` · ${Math.round(i.fps)} ${t('cam_res_fps')}` : '') : '');
+  /** What the camera really sends: remember the size of each of its streams; switch stream if needed. */
+  function streamInfo(id, info) {
+    if (!S.camInfo) S.camInfo = new Map();
+    S.camInfo.set(id, info);
+    const live = document.querySelector(`.cam-cfg .cinfo[data-id="${CSS.escape(id)}"]`);
+    if (live) live.textContent = t('cam_res_now', { v: resText(info) });
+    if (!S.app || !can('cameras.manage') || !info || !info.width) return;
+    const cams = S.app.local.cameras || [];
+    const c = cams.find((x) => x.id === id);
+    const pr = c && CAM_PRESETS[c.preset];
+    if (!c || !pr || !pr.sub) return;
+    const key = c.sub === false ? 'mainRes' : 'subRes';
+    const was = c[key] || {};
+    const now = { w: info.width, h: info.height, fps: Math.round(info.fps || 0) };
+    const changed = was.w !== now.w || was.h !== now.h || Math.abs((was.fps || 0) - now.fps) > 3;
+    if (!changed) return;
+    const next = { ...c, [key]: now };
+    const hdBefore = cams.slice(0, cams.indexOf(c)).filter((x) => x.kind === 'stream' && x.sub === false && resOf(x) === 'auto').length;
+    const sub = subFor(next, hdBefore);
+    if (sub !== (c.sub !== false)) { next.sub = sub; next.url = pr.url(next); }
+    saveLocal({ cameras: cams.map((x) => (x.id === id ? next : x)) }, true);
   }
   async function rememberScene(id) {
     if (!S.app || !can('cameras.manage')) return;
@@ -2238,7 +2282,7 @@
     const v = vision && vision.views && vision.views.get(id);
     if (!c || c.sceneHash || c.kind !== 'stream' || !v || !v.width) return;
     const h = await sceneHashOf(v.display);
-    if (h) await saveLocal({ cameras: (S.app.local.cameras || []).map((x) => (x.id === id ? { ...x, sceneHash: h } : x)) });
+    if (h) await saveLocal({ cameras: (S.app.local.cameras || []).map((x) => (x.id === id ? { ...x, sceneHash: h } : x)) }, true);
   }
   async function refindLost() {
     if (refinding || !S.app || S.screen !== 'main' || !can('cameras.manage')) return;
@@ -2382,7 +2426,10 @@
                  : `<label>${t('cam_ip')}<div class="paidrow"><input class="cip" value="${esc(c.ip || '')}" placeholder="192.168.1.20" inputmode="decimal" autocomplete="off">${canScan ? `<button type="button" class="cscan">${t('cam_find')}</button>` : ''}</div></label>
                  ${canScan && CAN_CAM_SCAN ? `<button type="button" class="cqr">${ICON.scan}<span>${t('cam_qr')}</span></button>` : ''}
                  ${pr.noAuth ? '' : `<div class="grid2"><label>${t('cam_user')}<input class="cuser" value="${esc(c.user != null ? c.user : pr.user)}" autocomplete="off"></label><label>${t('cam_pass')}<input class="cpass" type="password" value="${esc(c.pass || '')}" autocomplete="new-password"></label></div>`}
-                 ${pr.sub ? `<label class="check"><input type="checkbox" class="csub" ${c.sub !== false ? 'checked' : ''}> ${t('cam_sub')}</label>` : ''}
+                 ${pr.sub ? `<label>${t('cam_res')}<select class="cres">${RES_CHOICES.map((r) => `<option value="${r}" ${resOf(c) === r ? 'selected' : ''}>${t('cam_res_' + r)}</option>`).join('')}</select></label>
+                   <small class="muted"><span class="cinfo" data-id="${esc(c.id)}">${S.camInfo && S.camInfo.get(c.id) ? t('cam_res_now', { v: resText(S.camInfo.get(c.id)) }) : ''}</span>
+                   ${c.mainRes ? ' ' + t('cam_res_main', { v: resText({ width: c.mainRes.w, height: c.mainRes.h, fps: c.mainRes.fps }) }) : ''}${c.subRes ? ' ' + t('cam_res_sub', { v: resText({ width: c.subRes.w, height: c.subRes.h, fps: c.subRes.fps }) }) : ''}
+                   ${c.mainBad ? ' ' + t('cam_res_too_big') + '.' : ''} ${t('cam_res_hint')}</small>` : ''}
                  ${pr.dvr ? `<div class="grid2 cdvr-row"><label>${t('cam_channel')}<input class="cch" type="number" min="1" max="64" inputmode="numeric" value="${c.channel || 1}"></label><div style="align-self:end"><button type="button" class="cnextch">${t('cam_next_channel')}</button></div></div><small class="muted">${t('cam_channel_hint')}</small>` : ''}
                  <small class="muted">${t('cam_help_' + pk)}</small>`}
                <div class="grid2"><label>${t('cam_fps')}<input class="cfps" type="number" min="1" max="10" value="${c.fps || 4}"></label><div style="align-self:end"><button type="button" class="ctest">${t('cam_test')}</button></div></div><div class="ctestres"></div>`;
@@ -2407,8 +2454,14 @@
           else {
             c.ip = (v('.cip') || '').trim();
             if ($('.cuser', el)) { c.user = v('.cuser').trim(); c.pass = v('.cpass'); }
-            const sb = $('.csub', el); if (sb) c.sub = sb.checked;
             const ch = $('.cch', el); if (ch) c.channel = Math.min(64, Math.max(1, Math.round(+ch.value || 1)));
+            const rs = $('.cres', el);
+            if (rs) {
+              if (rs.value !== resOf(c)) { c.mainBad = false; c.hdAuto = rs.value === 'auto' && NATIVE; } // a new choice: try again
+              c.res = rs.value;
+              const i = cams.indexOf(c);
+              c.sub = subFor(c, cams.slice(0, i).filter((x) => x.kind === 'stream' && x.sub === false && resOf(x) === 'auto').length);
+            }
             c.url = camUrlFor(c);
           }
           c.fps = Math.max(1, Math.min(10, +v('.cfps') || 4));
@@ -2428,7 +2481,7 @@
       $('#addStream').onclick = () => {
         read();
         const online = bridgeList.find((b) => b.online) || bridgeList[0];
-        cams.push({ id: crypto.randomUUID(), name: t('cam_wifi_name') + ' ' + (cams.length + 1), kind: 'stream', preset: 'imou', ip: '', user: 'admin', pass: '', sub: !NATIVE || cams.filter((x) => x.kind === 'stream' && x.sub === false).length >= MAX_HD, hdAuto: NATIVE, url: '', fps: 4, enabled: true, bridgeId: ONLINE_WEB && online ? online.id : '' });
+        cams.push({ id: crypto.randomUUID(), name: t('cam_wifi_name') + ' ' + (cams.length + 1), kind: 'stream', preset: 'imou', ip: '', user: 'admin', pass: '', res: NATIVE ? 'auto' : 'low', sub: !NATIVE || cams.filter((x) => x.kind === 'stream' && x.sub === false).length >= MAX_HD, hdAuto: NATIVE, url: '', fps: 4, enabled: true, bridgeId: ONLINE_WEB && online ? online.id : '' });
         draw();
       };
       $$('.cpreset', body).forEach((sel) => (sel.onchange = () => {

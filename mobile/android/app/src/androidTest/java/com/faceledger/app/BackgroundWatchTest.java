@@ -1,5 +1,6 @@
 package com.faceledger.app;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import android.Manifest;
@@ -135,6 +136,15 @@ public class BackgroundWatchTest {
         JSONObject sm = new JSONObject(new JSONObject("{\"v\":" + js("(function(){var v=[...window.__fl.vision.views.values()][0];var s=window.__sm;var sec=(Date.now()-s.t0)/1000;"
                 + "return JSON.stringify({fps:((v.shown||0)-s.s0)/sec,arrived:((v.received||0)-s.r0)/sec,checks:(window.__fl.vision.stats.detections-s.d0)/sec,longest:Math.round(s.longest),engine:window.__fl.vision.backend})})()") + "}").getString("v"));
         Log.i(TAG, "SMOOTH on screen: " + sm);
+        // the camera's own video is shown by the app over its tile, at the camera's full rate
+        final int[] views = new int[1];
+        sc.onActivity((a) -> views[0] = VideoLayer.shown());
+        long d0 = VideoLayer.drawn("w1");
+        SystemClock.sleep(3000);
+        long d1 = VideoLayer.drawn("w1");
+        Log.i(TAG, "NATIVE VIDEO: " + views[0] + " view(s) shown, " + ((d1 - d0) / 3.0) + " pictures a second drawn on screen");
+        assertEquals("the camera's video view is shown over its tile", 1, views[0]);
+        assertTrue("the video view is drawn: " + (d1 - d0), d1 - d0 >= 10);
         // what was running during the long freezes (for diagnosis)
         Log.i(TAG, "LONG TASKS: " + js("JSON.stringify(window.__sm.lt)") + " TRACE: " + js("JSON.stringify((window.__flTrace||[]).slice(window.__sm.tr0))"));
         // how many pictures the phone makes depends on its hardware (the emulator decodes and draws in

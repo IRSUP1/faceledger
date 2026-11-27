@@ -17,8 +17,8 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource;
 
 /**
  * RTSP camera (Imou/Dahua, Hikvision/Ezviz, Tapo, Reolink, ...): ExoPlayer decodes the stream with the
- * phone's hardware decoder (H.264 or H.265) onto a {@link GlGrabber} surface, which turns pictures into
- * JPEGs. Credentials in the address (rtsp://user:pass@ip/...) are used for Basic or Digest login.
+ * phone's hardware decoder (H.264 or H.265, up to 4K 60) onto a {@link GlGrabber} surface, which shows
+ * it on screen at full quality and turns pictures into JPEGs for face recognition. Credentials in the address (rtsp://user:pass@ip/...) are used for Basic or Digest login.
  * Video only, interleaved over TCP (reliable on busy shop Wi-Fi), small buffer for low delay, and it
  * reconnects by itself after a power cut or Wi-Fi drop.
  */
@@ -40,7 +40,8 @@ final class RtspSource extends FrameSource {
     void start() {
         sink.status("connecting", "");
         gl = new GlGrabber(this);
-        gl.start(surface -> main.post(() -> open(surface)));
+        final GlGrabber g = gl;
+        gl.start(surface -> main.post(() -> { VideoLayer.register(id, g); open(surface); }));
     }
 
     private void open(Surface surface) {
@@ -122,7 +123,7 @@ final class RtspSource extends FrameSource {
         stopped = true;
         main.post(() -> {
             if (player != null) { player.release(); player = null; }
-            if (gl != null) { gl.release(); gl = null; }
+            if (gl != null) { VideoLayer.unregister(id, gl); gl.release(); gl = null; }
         });
     }
 }

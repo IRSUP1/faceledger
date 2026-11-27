@@ -14,12 +14,16 @@ abstract class FrameSource {
         void frame(byte[] jpeg);
         /** status is "connecting", "live" or "error"; detail is an i18n key the page translates, or plain text. */
         void status(String status, String detail);
+        /** What the camera really sends: picture size and pictures per second (measured). */
+        default void info(int width, int height, float fps) { }
     }
 
     /** App in the background / screen off: fewer pictures to save battery (see FLCamera.setBackground). */
     static volatile boolean background;
     static volatile int backgroundFps = 3;
 
+    /** The page's camera id (for the on-screen video view). */
+    volatile String id = "";
     final String url;
     final int fps;
     final int width;

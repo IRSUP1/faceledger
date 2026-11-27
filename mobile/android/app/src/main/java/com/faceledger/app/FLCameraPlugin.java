@@ -6,6 +6,7 @@ import android.util.Base64;
 
 import android.Manifest;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.annotation.Permission;
@@ -65,15 +66,57 @@ public class FLCameraPlugin extends Plugin {
                 o.put("detail", detail == null ? "" : detail);
                 notifyListeners("status", o);
             }
+
+            @Override
+            public void info(int width, int height, float fps) {
+                if (!sources.containsKey(id)) return;
+                JSObject o = new JSObject();
+                o.put("id", id);
+                o.put("width", width);
+                o.put("height", height);
+                o.put("fps", Math.round(fps * 10) / 10.0);
+                notifyListeners("info", o);
+            }
         };
         try {
             FrameSource src = FrameSource.create(getContext(), url.trim(), call.getInt("fps", 4), call.getInt("width", 960), sink);
+            src.id = id;
             sources.put(id, src);
             src.start();
             call.resolve();
         } catch (IllegalArgumentException e) {
             call.reject(e.getMessage());
         }
+    }
+
+    /**
+     * Where this camera's tile is on the page, so its full-quality video is shown exactly there
+     * (see VideoLayer). CSS pixels; x,y,w,h the whole tile, cx,cy,cw,ch the part of it in view.
+     * show false (covered by a dialog, scrolled away, another screen): the video is hidden.
+     */
+    @PluginMethod
+    public void view(PluginCall call) {
+        final String id = call.getString("id");
+        if (id == null) { call.reject("id is needed"); return; }
+        final boolean show = Boolean.TRUE.equals(call.getBoolean("show", false));
+        final float dpr = call.getFloat("dpr", 1f);
+        final float[] r = {
+                call.getFloat("x", 0f), call.getFloat("y", 0f), call.getFloat("w", 0f), call.getFloat("h", 0f),
+                call.getFloat("cx", 0f), call.getFloat("cy", 0f), call.getFloat("cw", 0f), call.getFloat("ch", 0f)};
+        final String name = call.getString("name", "");
+        getActivity().runOnUiThread(() -> VideoLayer.place(id, show, r, dpr, name));
+        call.resolve();
+    }
+
+    /** Face boxes, names and the watch zone drawn over the video (fractions of the picture, 0..1). */
+    @PluginMethod
+    public void overlay(PluginCall call) {
+        final String id = call.getString("id");
+        if (id == null) { call.reject("id is needed"); return; }
+        final JSArray faces = call.getArray("faces", new JSArray());
+        final JSObject zone = call.getObject("zone", null);
+        getActivity().runOnUiThread(() -> VideoLayer.overlay(id, faces, zone));
+        call.resolve();
     }
 
     @PermissionCallback
@@ -100,7 +143,7 @@ public class FLCameraPlugin extends Plugin {
     @PluginMethod
     public void stop(PluginCall call) {
         String id = call.getString("id");
-        if (id != null) stopSource(id);
+        if (id != null) { stopSource(id); getActivity().runOnUiThread(() -> VideoLayer.remove(id)); }
         call.resolve();
     }
 

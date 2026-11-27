@@ -126,14 +126,64 @@ const FAKE = (pics) => {
     // ---- full-quality pictures: main stream, 1280 px, 15 a second, sent as image files ----
     await until(() => window.__native.pulled > 5, null, 20000, 'pictures fetched as files');
     const hd = await page.evaluate(() => ({ s: window.__native.started, cam: window.__fl.S.app.local.cameras[0] }));
-    if (!hd.s.pull || hd.s.width !== 1280 || hd.s.fps !== 15) throw new Error('camera not started in full quality: ' + JSON.stringify(hd.s));
+    if (!hd.s.pull || hd.s.width !== 1280 || hd.s.fps !== 8) throw new Error('camera not started for recognition pictures: ' + JSON.stringify(hd.s));
     if (hd.cam.sub !== false || !/subtype=0/.test(hd.cam.url)) throw new Error('main stream not chosen: ' + hd.cam.url);
-    ok('phone app reads the main (HD) stream, 1280 px at 15 pictures a second, each picture passed as an image file');
+    ok('phone app reads the main (HD) stream; recognition pictures 1280 px, 8 a second, passed as image files');
 
     await until(async ({ karim, shirin }) => (await window.fl.call('svc.getCustomer', { id: karim })).visits > 0 && (await window.fl.call('svc.getCustomer', { id: shirin })).visits > 0, ids, 40000, 'both customers recorded');
     await until(() => (window.__fl.vision.lastFaces || []).filter((f) => f.id).length === 2, null, 15000, 'both named on screen');
     await page.screenshot({ path: path.join(OUT, 'rec-two.png') });
     ok('two customers in view at once: both recognised and named on screen, both visits recorded');
+
+    // ---- full-quality video shown by the app over the tile, face boxes on top ----
+    const views = () => page.evaluate(() => window.__native.calls.filter((c) => c.method === 'view').map((c) => c.o));
+    await until(() => window.__native.calls.some((c) => c.method === 'view' && c.o.show), null, 10000, 'video placed');
+    const placed = await page.evaluate(() => { const v = window.__native.calls.filter((c) => c.method === 'view' && c.o.show).pop().o;
+      const r = document.querySelector('.cam').getBoundingClientRect(); return { v, r: { x: r.left, y: r.top, w: r.width, h: r.height } }; });
+    if (Math.abs(placed.v.x - placed.r.x) > 1 || Math.abs(placed.v.w - placed.r.w) > 1 || Math.abs(placed.v.h - placed.r.h) > 1 || !placed.v.dpr || placed.v.name !== 'Door')
+      throw new Error('video not placed over the tile: ' + JSON.stringify(placed));
+    await until(() => { const o = window.__native.calls.filter((c) => c.method === 'overlay').pop(); return o && o.o.faces.filter((f) => f.label && f.label !== '?').length === 2; }, null, 10000, 'two named face boxes on the video');
+    const ov = await page.evaluate(() => window.__native.calls.filter((c) => c.method === 'overlay').pop().o);
+    if (ov.faces.some((f) => f.x < 0 || f.x > 1 || f.w <= 0 || f.w > 1)) throw new Error('face boxes not as fractions of the picture: ' + JSON.stringify(ov.faces));
+    ok(`full-quality video placed exactly over the tile (${Math.round(placed.v.w)}×${Math.round(placed.v.h)} css px); two named face boxes drawn on it`);
+    // a dialog over the tile: the video hides so it does not cover the dialog, and comes back after
+    await page.evaluate(() => { const d = document.createElement('dialog'); d.id = 'tdlg'; d.innerHTML = '<p style="padding:200px">over the camera</p>'; document.body.appendChild(d); d.showModal(); });
+    await until(() => { const v = window.__native.calls.filter((c) => c.method === 'view').pop(); return v && !v.o.show; }, null, 5000, 'video hidden under a dialog');
+    await page.evaluate(() => { const d = document.getElementById('tdlg'); d.close(); d.remove(); });
+    await until(() => { const v = window.__native.calls.filter((c) => c.method === 'view').pop(); return v && v.o.show; }, null, 5000, 'video shown again');
+    // the "new face" bar along the bottom of the camera: the video stops just above it
+    await page.evaluate(() => document.getElementById('unkBar').classList.remove('hidden'));
+    await until(() => { const v = window.__native.calls.filter((c) => c.method === 'view').pop(); const b = document.getElementById('unkBar').getBoundingClientRect();
+      return v && v.o.show && Math.abs(v.o.cy + v.o.ch - b.top) < 2; }, null, 5000, 'video stops above the new-face bar');
+    await page.evaluate(() => document.getElementById('unkBar').classList.add('hidden'));
+    ok('video hides while a dialog covers the tile, comes back when it closes, and stops just above the "new face" bar');
+
+    // ---- streaming resolution ----
+    const info = (d) => page.evaluate((d) => (window.__native.listeners['FLCamera:info'] || []).forEach((cb) => cb(d)), d);
+    const cam0 = () => page.evaluate(async () => (await window.fl.call('local.get')).cameras[0]);
+    await page.evaluate(async () => { const l = await window.fl.call('local.get'); await window.fl.call('local.set', { cameras: l.cameras.map((c) => ({ ...c, res: '1080' })) }); });
+    await sleep(800);
+    await info({ id: 'door', width: 3840, height: 2160, fps: 59.8 });
+    await until(async () => { const c = (await window.fl.call('local.get')).cameras[0]; return c.sub === true && /subtype=1/.test(c.url); }, null, 8000, 'switched to the light stream (4K is bigger than 1080p)');
+    let c0 = await cam0();
+    if (!c0.mainRes || c0.mainRes.w !== 3840 || c0.mainRes.fps !== 60) throw new Error('full-quality size not remembered: ' + JSON.stringify(c0.mainRes));
+    await info({ id: 'door', width: 640, height: 360, fps: 25 });
+    await until(async () => !!(await window.fl.call('local.get')).cameras[0].subRes, null, 8000, 'light stream size remembered');
+    ok('"Up to 1080p" with a 4K camera: the app measured 3840×2160 at 60 fps and switched to the light stream (640×360)');
+    await page.evaluate(async () => { const l = await window.fl.call('local.get'); await window.fl.call('local.set', { cameras: l.cameras.map((c) => ({ ...c, res: '2160', sub: false, url: c.url.replace('subtype=1', 'subtype=0') })) }); });
+    await sleep(800);
+    await info({ id: 'door', width: 3840, height: 2160, fps: 60 });
+    await sleep(1200);
+    c0 = await cam0();
+    if (c0.sub !== false) throw new Error('"Up to 4K" should keep the 4K stream');
+    // the settings screen shows the choice and what the camera sends
+    await page.click('#nav [data-tab=settings]'); await page.click('[data-st=cameras]');
+    await page.waitForSelector('.cres');
+    const form = await page.evaluate(() => ({ sel: document.querySelector('.cres').value, opts: [...document.querySelectorAll('.cres option')].map((o) => o.textContent), info: document.querySelector('.cres').closest('label').nextElementSibling.textContent.replace(/\s+/g, ' ') }));
+    await page.screenshot({ path: path.join(OUT, 'rec-resolution.png') });
+    if (form.sel !== '2160' || form.opts.length !== 6 || !/3840×2160 · 60 fps/.test(form.info) || !/640×360/.test(form.info)) throw new Error('resolution setting: ' + JSON.stringify(form));
+    ok(`resolution setting: ${form.opts.join(' / ')}; shows what the camera sends ("${form.info.trim().slice(0, 80)}...")`);
+    await page.click('#nav [data-tab=counter]').catch(() => {});
 
     // ---- far from the camera ----
     const named = async (ms) => { let n = 0; named.total = 0; const end = Date.now() + ms; while (Date.now() < end) { n += await page.evaluate((k) => (window.__fl.vision.lastFaces || []).some((f) => f.id === k) ? 1 : 0, ids.karim); named.total++; await sleep(300); } return n; };

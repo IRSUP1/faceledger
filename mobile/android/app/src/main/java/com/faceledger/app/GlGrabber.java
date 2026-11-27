@@ -20,19 +20,22 @@ import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 
 /**
- * Takes pictures from decoded video without showing it on screen: the decoder draws into a
- * SurfaceTexture on a private OpenGL context; when a picture is wanted it is drawn, scaled down to the
- * requested width, into an off-screen buffer, read back and saved as a JPEG. Works with any hardware
- * decoder, because the GPU does the colour conversion.
+ * The decoder draws each video picture into a SurfaceTexture on a private OpenGL context. From there:
+ *  - every picture is drawn, at full quality and full rate (up to 4K, 60 a second), onto the on-screen
+ *    video view of this camera, when there is one (see {@link VideoLayer});
+ *  - when the page wants a picture for face recognition, it is drawn scaled down to the requested width
+ *    into an off-screen buffer, read back, and saved as a JPEG on a separate thread (so compressing
+ *    never holds up the on-screen video).
+ * Works with any hardware decoder, because the GPU does the colour conversion.
  */
 final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
     interface Ready { void onSurface(Surface s); }
 
     private static final String TAG = "FLCamera";
     private static final String VS =
-            "attribute vec2 aPos; attribute vec2 aTex; uniform mat4 uM; varying vec2 vT;\n"
-            // y is flipped so glReadPixels (bottom row first) gives the picture the right way up
-            + "void main(){ gl_Position = vec4(aPos.x, -aPos.y, 0.0, 1.0); vT = (uM * vec4(aTex, 0.0, 1.0)).xy; }";
+            "attribute vec2 aPos; attribute vec2 aTex; uniform mat4 uM; uniform float uFlip; varying vec2 vT;\n"
+            // for read-back y is flipped (uFlip -1) so glReadPixels (bottom row first) gives the picture the right way up
+            + "void main(){ gl_Position = vec4(aPos.x, uFlip * aPos.y, 0.0, 1.0); vT = (uM * vec4(aTex, 0.0, 1.0)).xy; }";
     private static final String FS =
             "#extension GL_OES_EGL_image_external : require\n"
             + "precision mediump float; varying vec2 vT; uniform samplerExternalOES uS;\n"
@@ -46,7 +49,18 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
     private EGLDisplay dpy = EGL14.EGL_NO_DISPLAY;
     private EGLContext ctx = EGL14.EGL_NO_CONTEXT;
     private EGLSurface pbuf = EGL14.EGL_NO_SURFACE;
-    private int oesTex, prog, aPos, aTex, uM, uS;
+    private int oesTex, prog, aPos, aTex, uM, uS, uFlip;
+    private EGLConfig config;
+    // on-screen video view
+    private EGLSurface win = EGL14.EGL_NO_SURFACE;
+    private int winW, winH;
+    // pictures per second actually arriving from the camera, reported to the page
+    private int counted;
+    /** pictures drawn on screen so far (tests) */
+    volatile long drawn;
+    private long countFrom;
+    private final java.util.concurrent.ExecutorService encoder = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicBoolean encoding = new java.util.concurrent.atomic.AtomicBoolean();
     private int fbo, fboTex, fboW, fboH;
     private SurfaceTexture st;
     private Surface surface;
@@ -86,39 +100,113 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
         par = pixelRatio > 0 ? pixelRatio : 1f;
     }
 
+    /** The on-screen view for this camera (null: none). Size in pixels. */
+    void setDisplay(Surface s, int w, int hgt) {
+        if (h == null) return;
+        h.post(() -> {
+            if (released || dpy == EGL14.EGL_NO_DISPLAY) return;
+            if (win != EGL14.EGL_NO_SURFACE) {
+                EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx);
+                EGL14.eglDestroySurface(dpy, win);
+                win = EGL14.EGL_NO_SURFACE;
+            }
+            if (s == null || !s.isValid()) return;
+            try {
+                win = EGL14.eglCreateWindowSurface(dpy, config, s, new int[]{EGL14.EGL_NONE}, 0);
+                winW = w; winH = hgt;
+                if (win != EGL14.EGL_NO_SURFACE && EGL14.eglMakeCurrent(dpy, win, win, ctx)) EGL14.eglSwapInterval(dpy, 0); // never wait for the screen: the decoder must not stall
+                EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx);
+            } catch (Throwable e) {
+                Log.w(TAG, "on-screen video failed", e);
+                win = EGL14.EGL_NO_SURFACE;
+            }
+        });
+    }
+
+    void setDisplaySize(int w, int hgt) { if (h != null) h.post(() -> { winW = w; winH = hgt; }); }
+
     @Override
     public void onFrameAvailable(SurfaceTexture t) {
         if (released || st == null) return;
         try {
             st.updateTexImage(); // always take the picture, so the decoder never waits on us
-            if (vw <= 0 || vh <= 0 || !owner.wantFrame()) return;
+            countFps();
+            if (vw <= 0 || vh <= 0) return;
             st.getTransformMatrix(mtx);
             float dispW = vw * par;
+            if (win != EGL14.EGL_NO_SURFACE) drawOnScreen(dispW);
+            if (encoding.get() || !owner.wantFrame()) return;
             int tw = Math.min(owner.width, Math.round(dispW)) & ~1;
             int th = Math.round(tw * vh / dispW) & ~1;
             if (tw < 2 || th < 2) return;
             ensureTarget(tw, th);
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo);
             GLES20.glViewport(0, 0, tw, th);
-            GLES20.glUseProgram(prog);
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex);
-            GLES20.glUniform1i(uS, 0);
-            GLES20.glUniformMatrix4fv(uM, 1, false, mtx, 0);
-            GLES20.glEnableVertexAttribArray(aPos);
-            GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, posBuf);
-            GLES20.glEnableVertexAttribArray(aTex);
-            GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, texBuf);
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            drawQuad(-1f);
             pixels.rewind();
             GLES20.glReadPixels(0, 0, tw, th, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             pixels.rewind();
             bmp.copyPixelsFromBuffer(pixels);
-            jpeg.reset();
-            bmp.compress(Bitmap.CompressFormat.JPEG, FrameSource.background ? 75 : 86, jpeg); // sharp on screen; lighter when only watching in the background
-            owner.send(jpeg.toByteArray());
+            // compress on another thread: the on-screen video keeps its full rate meanwhile
+            encoding.set(true);
+            final Bitmap b = bmp;
+            encoder.execute(() -> {
+                try {
+                    jpeg.reset();
+                    b.compress(Bitmap.CompressFormat.JPEG, FrameSource.background ? 75 : 86, jpeg); // sharp; lighter when only watching in the background
+                    if (!released) owner.send(jpeg.toByteArray());
+                } catch (Throwable e) {
+                    Log.w(TAG, "jpeg failed", e);
+                } finally {
+                    encoding.set(false);
+                }
+            });
         } catch (Throwable e) {
             Log.w(TAG, "frame grab failed", e);
+        }
+    }
+
+    /** The whole picture, fitted inside the view (black bars where the shapes differ), like the page tiles. */
+    private void drawOnScreen(float dispW) {
+        if (!EGL14.eglMakeCurrent(dpy, win, win, ctx)) { win = EGL14.EGL_NO_SURFACE; EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx); return; }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES20.glViewport(0, 0, winW, winH);
+        GLES20.glClearColor(0.067f, 0.067f, 0.067f, 1f);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        float va = dispW / vh, sa = (float) winW / Math.max(1, winH);
+        int w = winW, hh = winH;
+        if (va > sa) hh = Math.round(winW / va); else w = Math.round(winH * va);
+        GLES20.glViewport((winW - w) / 2, (winH - hh) / 2, w, hh);
+        drawQuad(1f);
+        EGL14.eglSwapBuffers(dpy, win);
+        drawn++;
+        EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx);
+    }
+
+    private void drawQuad(float flip) {
+        GLES20.glUseProgram(prog);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex);
+        GLES20.glUniform1i(uS, 0);
+        GLES20.glUniform1f(uFlip, flip);
+        GLES20.glUniformMatrix4fv(uM, 1, false, mtx, 0);
+        GLES20.glEnableVertexAttribArray(aPos);
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, posBuf);
+        GLES20.glEnableVertexAttribArray(aTex);
+        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, texBuf);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    private void countFps() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (countFrom == 0) countFrom = now;
+        counted++;
+        if (now - countFrom >= 2000) {
+            float fps = counted * 1000f / (now - countFrom);
+            counted = 0; countFrom = now;
+            owner.sink.info(Math.round(vw * par), vh, fps);
+            VideoLayer.aspect(owner.id, vh > 0 ? vw * par / vh : 0);
         }
     }
 
@@ -126,7 +214,9 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
         if (released) return;
         released = true;
         if (h == null) return;
+        encoder.shutdown();
         h.post(() -> {
+            if (win != EGL14.EGL_NO_SURFACE) { EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx); EGL14.eglDestroySurface(dpy, win); win = EGL14.EGL_NO_SURFACE; }
             if (surface != null) surface.release();
             if (st != null) { st.setOnFrameAvailableListener(null); st.release(); }
             if (dpy != EGL14.EGL_NO_DISPLAY) {
@@ -139,7 +229,7 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
                 if (ctx != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(dpy, ctx);
                 EGL14.eglReleaseThread();
             }
-            if (bmp != null) bmp.recycle();
+            if (bmp != null && !encoding.get()) bmp.recycle();
             thread.quitSafely();
         });
     }
@@ -152,11 +242,12 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
         if (!EGL14.eglInitialize(dpy, ver, 0, ver, 1)) throw new RuntimeException("eglInitialize");
         int[] attrs = {
                 EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
-                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT | EGL14.EGL_WINDOW_BIT,
                 EGL14.EGL_NONE};
         EGLConfig[] cfg = new EGLConfig[1];
         int[] n = new int[1];
         if (!EGL14.eglChooseConfig(dpy, attrs, 0, cfg, 0, 1, n, 0) || n[0] == 0) throw new RuntimeException("eglChooseConfig");
+        config = cfg[0];
         ctx = EGL14.eglCreateContext(dpy, cfg[0], EGL14.EGL_NO_CONTEXT, new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
         if (ctx == EGL14.EGL_NO_CONTEXT) throw new RuntimeException("eglCreateContext");
         pbuf = EGL14.eglCreatePbufferSurface(dpy, cfg[0], new int[]{EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE}, 0);
@@ -183,6 +274,7 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
         aTex = GLES20.glGetAttribLocation(prog, "aTex");
         uM = GLES20.glGetUniformLocation(prog, "uM");
         uS = GLES20.glGetUniformLocation(prog, "uS");
+        uFlip = GLES20.glGetUniformLocation(prog, "uFlip");
     }
 
     private static int shader(int type, String src) {

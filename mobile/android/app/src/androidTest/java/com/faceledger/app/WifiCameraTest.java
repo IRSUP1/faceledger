@@ -38,6 +38,8 @@ public class WifiCameraTest {
 
     static final class Collector implements FrameSource.Sink {
         final List<byte[]> frames = new ArrayList<>();
+        volatile int infoW, infoH;
+        volatile float infoFps;
         final List<String> statuses = new ArrayList<>();
         final CountDownLatch enough;
         final CountDownLatch failed = new CountDownLatch(1);
@@ -57,6 +59,9 @@ public class WifiCameraTest {
             statuses.add(status + ":" + detail);
             if ("error".equals(status)) failed.countDown();
         }
+
+        @Override
+        public void info(int width, int height, float fps) { infoW = width; infoH = height; infoFps = fps; }
     }
 
     private static Collector run(String url, int frames, int width, long timeoutS) throws Exception {
@@ -164,5 +169,58 @@ public class WifiCameraTest {
         assertTrue("an old picture is no longer kept", FrameStore.get("cam-t", a) == null);
         FrameStore.forget("cam-t");
         assertTrue(FrameStore.get("cam-t", b + 3) == null);
+    }
+
+    /**
+     * A 4K camera at 60 pictures a second: the phone decodes it, measures what it really sends, draws it
+     * on screen (here into an image reader standing in for the video view) and still makes the smaller
+     * pictures for face recognition.
+     */
+    @Test
+    public void rtsp4k60IsShownAndMeasured() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String url = arg("rtsp4kUrl", "rtsp://shop:L2AB34@10.0.2.2:8554/cam4k");
+        Collector c = new Collector(1_000_000);
+        c.src = FrameSource.create(ctx, url, 8, 1280, c);
+        c.src.id = "t4k";
+        android.media.ImageReader screen = android.media.ImageReader.newInstance(960, 540, android.graphics.PixelFormat.RGBA_8888, 4);
+        final java.util.concurrent.atomic.AtomicInteger onScreen = new java.util.concurrent.atomic.AtomicInteger();
+        final int[] centre = new int[1];
+        android.os.HandlerThread ht = new android.os.HandlerThread("t4k-screen");
+        ht.start();
+        screen.setOnImageAvailableListener((r) -> {
+            android.media.Image im = r.acquireLatestImage();
+            if (im == null) return;
+            onScreen.incrementAndGet();
+            java.nio.ByteBuffer b = im.getPlanes()[0].getBuffer();
+            int stride = im.getPlanes()[0].getRowStride();
+            int o = (im.getHeight() / 2) * stride + (im.getWidth() / 2) * 4;
+            centre[0] = (b.get(o) & 0xff) + (b.get(o + 1) & 0xff) + (b.get(o + 2) & 0xff);
+            im.close();
+        }, new android.os.Handler(ht.getLooper()));
+        c.src.start();
+        try {
+            long end = SystemClock.elapsedRealtime() + 90_000;
+            GlGrabber g = null;
+            while (SystemClock.elapsedRealtime() < end && (g = VideoLayer.grabber("t4k")) == null) SystemClock.sleep(200);
+            assertNotNull("4K camera started; statuses " + c.statuses, g);
+            g.setDisplay(screen.getSurface(), 960, 540);
+            while (SystemClock.elapsedRealtime() < end && (c.infoW == 0 || onScreen.get() < 20 || c.frames.size() < 3)) SystemClock.sleep(250);
+            android.util.Log.i("FLTest", "4K60: camera sends " + c.infoW + "x" + c.infoH + " at " + c.infoFps + " fps (measured on this device), "
+                    + onScreen.get() + " drawn on screen, " + c.frames.size() + " recognition pictures; statuses " + c.statuses);
+            boolean tooBig = c.statuses.toString().contains("cam_err_decoder");
+            if (tooBig) { android.util.Log.i("FLTest", "4K60: this device cannot decode 4K: the app falls back to the light stream"); return; }
+            assertEquals("measured picture width", 3840, c.infoW);
+            assertEquals("measured picture height", 2160, c.infoH);
+            assertTrue("drawn on screen: " + onScreen.get(), onScreen.get() >= 20);
+            assertTrue("the picture on screen is not black: " + centre[0], centre[0] > 30);
+            assertTrue("recognition pictures still made: " + c.frames.size(), c.frames.size() >= 3);
+            assertRealPicture(c.frames.get(c.frames.size() - 1), 1280);
+        } finally {
+            c.src.stop();
+            SystemClock.sleep(500);
+            screen.close();
+            ht.quitSafely();
+        }
     }
 }

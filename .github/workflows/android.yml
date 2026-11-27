@@ -137,11 +137,15 @@ jobs:
           paths:
             cam:
             face:
+            cam4k:
           YML
           nohup ./mediamtx mediamtx.yml > mtx.log 2>&1 &
           sleep 2
           nohup ffmpeg -loglevel error -re -f lavfi -i testsrc2=size=1280x720:rate=15 -c:v libx264 -preset veryfast -tune zerolatency -g 15 -pix_fmt yuv420p \
             -f rtsp -rtsp_transport tcp rtsp://shop:L2AB34@127.0.0.1:8554/cam > pub.log 2>&1 &
+          # a 4K camera at 60 pictures a second (a short clip, encoded once, sent on a loop)
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=3840x2160:rate=60 -t 4 -c:v libx264 -preset ultrafast -g 60 -pix_fmt yuv420p -b:v 12M cam4k.mp4
+          nohup ffmpeg -loglevel error -re -stream_loop -1 -i cam4k.mp4 -c copy -f rtsp -rtsp_transport tcp rtsp://shop:L2AB34@127.0.0.1:8554/cam4k > cam4k.log 2>&1 &
           nohup bash -c 'while true; do ffmpeg -loglevel error -re -f lavfi -i testsrc2=size=640x480:rate=10 -q:v 6 -f mpjpeg \
             -content_type "multipart/x-mixed-replace;boundary=ffmpeg" -listen 1 http://0.0.0.0:8090/video; done' > mjpeg.log 2>&1 &
           # a customer at the counter: 10 s of a face, then 5 s of nobody (so "new face" can be reported again)

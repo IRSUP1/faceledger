@@ -68,7 +68,20 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
         .catch(() => ack0(d.id));
     });
     cap.addListener('FLCamera', 'status', (d) => { if (d && running.has(d.id) && d.status !== 'live') setStatus(d.id, d.status, d.detail); });
+    // what the camera really sends (picture size, pictures per second), measured on the phone
+    cap.addListener('FLCamera', 'info', (d) => { if (d && running.has(d.id)) emit('cam-info', d.id, { width: d.width, height: d.height, fps: d.fps }); });
   }
+
+  // Android app: the full-quality video is shown by the app itself, laid over the camera's tile
+  const placed = new Map();
+  function place(id, r) {
+    const cap = nativeCap(); if (!cap) return;
+    const key = JSON.stringify(r);
+    if (placed.get(id) === key) return; // unchanged
+    placed.set(id, key);
+    cap.nativePromise('FLCamera', 'view', { id, ...r }).catch(() => {});
+  }
+  function overlay(id, o) { const cap = nativeCap(); if (cap) cap.nativePromise('FLCamera', 'overlay', { id, ...o }).catch(() => {}); }
   function startNative(cap, c) {
     nativeListeners(cap);
     setStatus(c.id, 'connecting');
@@ -130,7 +143,9 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
       .map((c) => (c.kind === 'webcam' ? { ...c, url: 'phone:' + (c.facing === 'user' ? 'front' : 'back'), fps: 6, width: 720 }
         // a smooth picture: ~12 pictures a second (the camera's own stream is unchanged; the recogniser
         // still checks at its own pace, and in the background the native side drops to 3 a second)
-        : { ...c, fps: native ? 15 : 10, width: native ? 1280 : (c.width || 1280) }));
+        // Android: the video itself is shown by the app at full quality, so the pictures sent here are
+        // only for face recognition (8 a second is plenty); the phone camera still needs 15
+        : { ...c, fps: native ? (/^rtsp:/i.test(c.url || '') && !window.__flNoNativeVideo ? 8 : 15) : 10, width: native ? 1280 : (c.width || 1280) }));
   }
 
   function sync() {
@@ -188,7 +203,7 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
     } catch (e) { return { native: false, available: false }; }
   }
 
-  return { sync, stopAll, ack, snapshot, scan, helperInfo, status: () => Object.fromEntries(status) };
+  return { sync, stopAll, ack, snapshot, scan, helperInfo, place, overlay, status: () => Object.fromEntries(status) };
 }
 
 export const _test = { splitJpegs };

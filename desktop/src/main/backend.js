@@ -9,6 +9,10 @@ const { Service } = require('./service');
 const { SyncClient } = require('./sync');
 const licence = require('../shared/licence');
 
+// a camera stream's picture size and rate, as measured on the phone
+const resInfo = (r) => (r && Number.isInteger(r.w) && Number.isInteger(r.h) && r.w > 0 && r.w <= 8192 && r.h > 0 && r.h <= 8192
+  ? { w: r.w, h: r.h, fps: Math.max(0, Math.min(240, Math.round(+r.fps || 0))) } : undefined);
+
 const DEFAULT_LOCAL = {
   hdReviewed: false, // phone app: cameras switched to full quality once
   lang: 'bn',
@@ -150,7 +154,9 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
             ? { x: +c.zone.x, y: +c.zone.y, w: Math.min(+c.zone.w, 1 - +c.zone.x), h: Math.min(+c.zone.h, 1 - +c.zone.y) } : null,
           sceneHash: /^[0-9a-f]{16}$/.test(String(c.sceneHash || '')) ? String(c.sceneHash) : '',
           ip: String(c.ip || '').trim().slice(0, 100), user: String(c.user || '').slice(0, 100), pass: String(c.pass || '').slice(0, 200),
-          sub: c.sub !== false, hdAuto: !!c.hdAuto, hdOk: !!c.hdOk, facing: c.facing === 'user' ? 'user' : 'environment',
+          sub: c.sub !== false, hdAuto: !!c.hdAuto, hdOk: !!c.hdOk, mainBad: !!c.mainBad,
+          res: ['auto', '2160', '1440', '1080', '720', 'low'].includes(c.res) ? c.res : undefined,
+          mainRes: resInfo(c.mainRes), subRes: resInfo(c.subRes), facing: c.facing === 'user' ? 'user' : 'environment',
         }));
       }
       cur.bridgeHost = { enabled: !!(cur.bridgeHost && cur.bridgeHost.enabled) };

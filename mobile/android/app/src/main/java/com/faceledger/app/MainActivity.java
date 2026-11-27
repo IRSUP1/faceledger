@@ -27,6 +27,8 @@ public class MainActivity extends BridgeActivity {
                 return r != null ? r : super.shouldInterceptRequest(view, request);
             }
         });
+        // full-quality camera video, laid over the camera tiles of the page
+        VideoLayer.attach(this, getBridge().getWebView());
         // the counter phone watches for customers all day: keep the screen on while the app is open
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
