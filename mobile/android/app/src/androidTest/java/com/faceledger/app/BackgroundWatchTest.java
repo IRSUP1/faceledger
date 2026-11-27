@@ -150,7 +150,14 @@ public class BackgroundWatchTest {
         // how many pictures the phone makes depends on its hardware (the emulator decodes and draws in
         // software, far slower than a phone); what must hold everywhere: the page shows what arrives
         assertTrue("page shows the pictures that arrive: " + sm, sm.getDouble("fps") >= 0.9 * sm.getDouble("arrived") && sm.getDouble("fps") > 1);
-        assertTrue("recognition never blocks the page for a whole face check: " + sm, sm.getInt("longest") < 700);
+        // recognition itself never blocks the page: every timed step of it (decoding pictures, drawing,
+        // recognising, saving) stays short. The emulator sometimes pauses the whole page by itself for
+        // up to ~1 s (seen with and without recognition), so any pause only has to stay under 1.5 s.
+        org.json.JSONArray tr = new org.json.JSONArray(new JSONObject("{\"v\":" + js("JSON.stringify((window.__flTrace||[]).slice(window.__sm.tr0))") + "}").getString("v"));
+        int slowest = 0; String slowName = "";
+        for (int i = 0; i < tr.length(); i++) { int d = tr.getJSONArray(i).getInt(2); if (d > slowest) { slowest = d; slowName = tr.getJSONArray(i).getString(0); } }
+        assertTrue("no step of recognition blocks the page for a whole face check: " + slowName + " " + slowest + " ms", slowest < 700);
+        assertTrue("the page is never frozen for long: " + sm, sm.getInt("longest") < 1500);
 
         // 2. home screen: the app is in the background
         inst.getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
