@@ -295,4 +295,61 @@ public class WifiCameraTest {
         android.util.Log.i("FLTest", "RECORDING a 4K 60 camera on this device: " + fit[0] + "x" + fit[1] + " " + fit[2] + " fps");
         assertTrue(fit[0] >= 640 && fit[0] <= 3840 && fit[2] >= 25);
     }
+
+    /**
+     * The phone's face engine (YuNet + SFace) on real camera pictures: finds the face, makes face codes
+     * of the right size, the same person stays close, and how long it takes on this device.
+     */
+    @Test
+    public void faceEngineFindsAndCodesFaces() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Collector c = run(arg("faceRtsp", "rtsp://shop:L2AB34@10.0.2.2:8554/face"), 12, 1280, 90);
+        assertTrue("got pictures of the face; statuses " + c.statuses, c.frames.size() >= 12);
+        FaceEngine eng = FaceEngine.get(ctx);
+        final com.getcapacitor.JSObject[] st = new com.getcapacitor.JSObject[1];
+        final CountDownLatch ready = new CountDownLatch(1);
+        eng.status(new FaceEngine.Done() {
+            @Override public void done(com.getcapacitor.JSObject r) { st[0] = r; ready.countDown(); }
+            @Override public void failed(String e) { ready.countDown(); }
+        });
+        assertTrue(ready.await(60, TimeUnit.SECONDS));
+        android.util.Log.i("FLTest", "FACE ENGINE: " + st[0]);
+        assertTrue("engine loaded: " + st[0], st[0] != null && st[0].getBool("ready"));
+        List<float[]> codes = new ArrayList<>();
+        long detect = 0, feature = 0, decode = 0;
+        int withFace = 0, n = 0;
+        for (byte[] jpeg : c.frames) {
+            final com.getcapacitor.JSObject[] res = new com.getcapacitor.JSObject[1];
+            final String[] err = new String[1];
+            final CountDownLatch done = new CountDownLatch(1);
+            eng.faces(jpeg, 0, 640, 0.6f, true, null, new FaceEngine.Done() {
+                @Override public void done(com.getcapacitor.JSObject r) { res[0] = r; done.countDown(); }
+                @Override public void failed(String e) { err[0] = e; done.countDown(); }
+            });
+            assertTrue(done.await(30, TimeUnit.SECONDS));
+            assertNotNull("face check failed: " + err[0], res[0]);
+            n++;
+            decode += res[0].getInteger("decodeMs"); detect += res[0].getInteger("detectMs"); feature += res[0].getInteger("featureMs");
+            org.json.JSONArray faces = res[0].getJSONArray("faces");
+            if (faces.length() == 0) continue;
+            withFace++;
+            org.json.JSONArray d = faces.getJSONObject(0).getJSONArray("d");
+            assertEquals("128 numbers per face code", 128, d.length());
+            float[] v = new float[128];
+            double norm = 0;
+            for (int k = 0; k < 128; k++) { v[k] = (float) d.getDouble(k); norm += v[k] * v[k]; }
+            assertEquals("face codes scaled like the page expects", FaceEngine.SCALE, Math.sqrt(norm), 0.01);
+            codes.add(v);
+        }
+        double worst = 0;
+        for (int i = 1; i < codes.size(); i++) {
+            double s = 0;
+            for (int k = 0; k < 128; k++) { double x = codes.get(i)[k] - codes.get(0)[k]; s += x * x; }
+            worst = Math.max(worst, Math.sqrt(s));
+        }
+        android.util.Log.i("FLTest", "FACE ENGINE on this device: face found in " + withFace + "/" + n + " pictures; per picture: decode " + decode / n
+                + " ms, find faces " + detect / n + " ms, face codes " + feature / Math.max(1, withFace) + " ms; same person: farthest " + Math.round(worst * 1000) / 1000.0 + " (match limit 0.5)");
+        assertTrue("the face is found in most pictures: " + withFace + "/" + n, withFace >= n * 0.6);
+        assertTrue("the same person stays well inside the match limit: " + worst, worst < 0.4);
+    }
 }

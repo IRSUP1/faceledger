@@ -76,7 +76,16 @@
     const reasons = [];
     if (box.width < minSize || box.height < minSize) reasons.push('too_small');
     if (score < minScore) reasons.push('low_confidence');
-    if (landmarks && landmarks.length >= 68) {
+    if (landmarks && landmarks.length === 5) {
+      // phone engine (YuNet): eyes, nose tip, mouth corners
+      const [a, b, nose] = landmarks;
+      const eyeL = a.x <= b.x ? a : b, eyeR = a.x <= b.x ? b : a;
+      const eyeDist = Math.abs(eyeR.x - eyeL.x) || 1;
+      const yaw = (nose.x - (eyeL.x + eyeR.x) / 2) / eyeDist;
+      const roll = Math.atan2(eyeR.y - eyeL.y, eyeR.x - eyeL.x) * 180 / Math.PI;
+      if (Math.abs(yaw) > 0.35) reasons.push('turned_away');
+      if (Math.abs(roll) > 20) reasons.push('tilted');
+    } else if (landmarks && landmarks.length >= 68) {
       // yaw estimate: nose tip relative to eye centres
       const eyeL = avg(landmarks.slice(36, 42)), eyeR = avg(landmarks.slice(42, 48)), nose = landmarks[30];
       const eyeDist = Math.abs(eyeR.x - eyeL.x) || 1;

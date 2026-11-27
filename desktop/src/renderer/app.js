@@ -685,7 +685,9 @@
     if (!vision) {
       vision = new Vision({
         settings: () => S.app.local.recognition,
-        onLearn: (id, descriptor) => { fl.call('svc.learnFace', { id, descriptor }).catch(() => {}); },
+        onLearn: (id, descriptor, kind) => { fl.call('svc.learnFace', { id, descriptor, kind }).catch(() => {}); },
+        // moving to the phone engine: the classic engine recognised this customer for certain
+        onMove: (id, descriptor) => { fl.call('svc.moveFace', { id, descriptor }).catch(() => {}); },
         labelFor: (id) => {
           const c = S.byId.get(id);
           if (!c) return null;
@@ -1276,6 +1278,13 @@
 
   const loadImage = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('load')); i.src = url; });
   // Let the user enroll a face from a still photo file; calls onResult({descriptor, photo}).
+  // Face samples come from the phone engine (kind 'sface', with the classic code in .old when the
+  // classic engine could read it) or from the classic engine: the service keeps both kinds.
+  const faceFields = (list) => {
+    const sf = list.filter((x) => x.kind === 'sface').map((x) => x.descriptor);
+    const cl = list.map((x) => (x.kind === 'sface' ? x.old : x.descriptor)).filter((d) => Array.isArray(d) && d.length === 128);
+    return { descriptors: cl.length ? cl : null, sface: sf.length ? sf : null };
+  };
   function pickFacePhoto(onResult) {
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'image/*';
@@ -1292,7 +1301,7 @@
   function registerDialog(unknown, manual) {
     const hasCams = vision && vision.ready && vision.cameraCount > 0;
     const enrolling = hasCams && !manual;
-    const samples = unknown ? [unknown.descriptor] : [];
+    const samples = unknown ? [unknown] : [];
     let photo = unknown ? unknown.photo : '';
     let photoUsed = false;
     const others = [...S.customers].sort((a, b) => a.name.localeCompare(b.name));
@@ -1313,13 +1322,13 @@
       onOpen(f) {
         if (!enrolling) {
           const fp = $('#fromPhoto');
-          if (fp) fp.onclick = () => pickFacePhoto((r) => { samples.length = 0; samples.push(r.descriptor); photo = r.photo; photoUsed = true; $('#photoOk').textContent = '✓ ' + t('face_captured'); $('#consentRow').style.display = ''; });
+          if (fp) fp.onclick = () => pickFacePhoto((r) => { samples.length = 0; samples.push(r); photo = r.photo; photoUsed = true; $('#photoOk').textContent = '✓ ' + t('face_captured'); $('#consentRow').style.display = ''; });
           return;
         }
         f.link.onchange = () => { $('#newFields').style.display = f.link.value ? 'none' : 'flex'; };
         vision.beginEnroll({
           max: 6 - samples.length,
-          onSample: (s) => { samples.push(s.descriptor); if (!photo) { photo = s.photo; $('#enPhoto').src = photo; } $('#enCount').textContent = Math.min(5, samples.length); $('#enBar').style.width = Math.min(100, samples.length * 20) + '%'; },
+          onSample: (s) => { samples.push(s); if (!photo) { photo = s.photo; $('#enPhoto').src = photo; } $('#enCount').textContent = Math.min(5, samples.length); $('#enBar').style.width = Math.min(100, samples.length * 20) + '%'; },
           onHint: (r) => { const h = $('#enHint'); if (h) h.textContent = r.length ? r.map((x) => (x === 'face_only_one' ? t('face_only_one', { name: '1' }) : t('q_' + x))).join(' · ') : ''; },
         });
       },
@@ -1330,7 +1339,7 @@
         const biometric = enrolling || photoUsed;
         if (biometric && (!f.consent || !f.consent.checked)) fail(t('consent_needed'));
         if (link) {
-          await call('svc.addFace', { id: link, descriptors: samples, photo, consent: true }, { quiet: true });
+          await call('svc.addFace', { id: link, ...faceFields(samples), photo, consent: true }, { quiet: true });
           toast(t('face_added'));
           showCustomer(link, false, true);
           return;
@@ -1338,7 +1347,7 @@
         if (!f.name.value.trim()) fail(t('name_needed'));
         const opening = M.toPaisa(f.opening.value);
         if (Number.isNaN(opening) || opening < 0) fail(t('bad_number'));
-        const r = await call('svc.createCustomer', { name: f.name.value, phone: f.phone.value, notes: f.notes.value, openingDue: opening, descriptors: biometric ? samples : null, photo, consent: biometric && f.consent.checked }, { quiet: true });
+        const r = await call('svc.createCustomer', { name: f.name.value, phone: f.phone.value, notes: f.notes.value, openingDue: opening, ...(biometric ? faceFields(samples) : {}), photo, consent: biometric && f.consent.checked }, { quiet: true });
         toast(t('registered', { name: f.name.value.trim() }));
         await reloadCustomers(); reloadFaces();
         showCustomer(r.id, false, true);
@@ -1436,10 +1445,10 @@
         ${c.consent_at ? '' : `<label class="check"><input type="checkbox" name="consent"> ${t('consent')}</label>`}
         <label class="check"><input type="checkbox" name="setPhoto" ${c.photo ? '' : 'checked'}> ${t('set_photo')}</label>${foot()}`,
       onOpen() {
-        $('#fromPhoto').onclick = () => pickFacePhoto((r) => { samples.push(r.descriptor); photo = r.photo; photoUsed = true; refresh(); });
+        $('#fromPhoto').onclick = () => pickFacePhoto((r) => { samples.push(r); photo = r.photo; photoUsed = true; refresh(); });
         if (cams) vision.beginEnroll({
           max: 6,
-          onSample: (s) => { samples.push(s.descriptor); if (!photo) { photo = s.photo; } refresh(); },
+          onSample: (s) => { samples.push(s); if (!photo) { photo = s.photo; } refresh(); },
           onHint: (r) => { const h = $('#enHint'); if (h) h.textContent = r.map((x) => (x === 'face_only_one' ? t('face_only_one', { name: c.name }) : t('q_' + x))).join(' · '); },
         });
       },
@@ -1447,7 +1456,7 @@
       async onSubmit(f) {
         if (samples.length < (photoUsed ? 1 : 2)) fail(t('need_samples'));
         if (f.consent && !f.consent.checked) fail(t('consent_needed'));
-        await call('svc.addFace', { id: c.id, descriptors: samples, photo, setPhoto: f.setPhoto.checked, consent: true }, { quiet: true });
+        await call('svc.addFace', { id: c.id, ...faceFields(samples), photo, setPhoto: f.setPhoto.checked, consent: true }, { quiet: true });
         toast(t('face_added'));
       },
     });
@@ -2635,6 +2644,8 @@
     body.innerHTML = `<h2>${t('set_recognition')}</h2><form class="form" id="recForm">
       <label>${t('rec_threshold')}: <span id="thv"></span><input type="range" name="threshold" min="0.35" max="0.65" step="0.01" value="${r.threshold}">
         <div style="display:flex;justify-content:space-between"><small>${t('rec_strict')}</small><small>${t('rec_loose')}</small></div><small class="muted" style="font-weight:400">${t('rec_threshold_hint')}</small></label>
+      ${NATIVE ? `<label>${t('rec_engine')}<select name="engine"><option value="auto" ${r.engine !== 'classic' ? 'selected' : ''}>${t('rec_engine_phone')}</option><option value="classic" ${r.engine === 'classic' ? 'selected' : ''}>${t('rec_engine_classic')}</option></select>
+        <small class="muted" style="font-weight:400">${esc(t('rec_engine_now', { name: vision && vision.backend ? vision.backend : '…' }))}${vision && vision.kind === 'sface' && vision.stats.toMove ? ' ' + esc(t('rec_moving', { n: vision.stats.toMove })) : ''}</small></label>` : ''}
       <label>${t('rec_mode')}<select name="mode"><option value="fast">${t('rec_fast')}</option><option value="accurate">${t('rec_accurate')}</option></select></label>
       <label>${t('rec_visit_gap')}<input name="gap" type="number" min="1" max="1440" value="${r.visitGapMin}"></label>
       <label class="check"><input type="checkbox" name="sound" ${r.sound ? 'checked' : ''}> ${t('rec_sound')}</label>
@@ -2651,7 +2662,7 @@
     f.threshold.oninput = thv; thv();
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 2), gapReviewed: true, sound: f.sound.checked, learn: f.learn.checked, greet: f.greet.checked, greetDue: f.greetDue.checked } };
+      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 2), gapReviewed: true, sound: f.sound.checked, learn: f.learn.checked, engine: f.engine ? f.engine.value : r.engine, greet: f.greet.checked, greetDue: f.greetDue.checked } };
       if (f.idle) patch.idleLockMin = Math.max(0, +f.idle.value || 0);
       if (f.highdue || f.roundto) {
         const value = {};

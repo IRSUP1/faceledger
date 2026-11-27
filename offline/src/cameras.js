@@ -45,11 +45,11 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
   let listenersReady = false;
 
   const setStatus = (id, s, detail) => { status.set(id, s); emit('cam-status', id, s, detail || ''); };
-  const deliver = (id, bytes) => {
+  const deliver = (id, bytes, nseq) => {
     if (busy.get(id)) return false; // the page is still working on the previous picture
     busy.set(id, true);
     if (status.get(id) !== 'live') setStatus(id, 'live');
-    emit('cam-frame', id, bytes);
+    emit('cam-frame', id, bytes, nseq); // nseq: the app's own number for this picture (its face engine uses it)
     return true;
   };
 
@@ -64,7 +64,7 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
       if (busy.get(d.id)) return;
       fetch(`/_flcam/${encodeURIComponent(d.id)}/${d.seq}`, { cache: 'no-store' })
         .then((r) => (r.ok ? r.arrayBuffer() : null))
-        .then((b) => { if (b && running.has(d.id)) { if (!deliver(d.id, new Uint8Array(b))) ack0(d.id); } else ack0(d.id); })
+        .then((b) => { if (b && running.has(d.id)) { if (!deliver(d.id, new Uint8Array(b), d.seq)) ack0(d.id); } else ack0(d.id); })
         .catch(() => ack0(d.id));
     });
     cap.addListener('FLCamera', 'status', (d) => { if (d && running.has(d.id) && d.status !== 'live') setStatus(d.id, d.status, d.detail); });

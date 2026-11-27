@@ -122,6 +122,50 @@ public class FLCameraPlugin extends Plugin {
         call.resolve();
     }
 
+    // ---------- face engine (see FaceEngine) ----------
+
+    /** faceEngine(): load the on-phone face engine; {ready, engine, loadMs, error}. */
+    @PluginMethod
+    public void faceEngine(PluginCall call) {
+        FaceEngine.get(getContext()).status(new FaceEngine.Done() {
+            @Override public void done(JSObject r) { call.resolve(r); }
+            @Override public void failed(String e) { call.reject(e); }
+        });
+    }
+
+    /**
+     * faces({id, seq, width, score, features, roi}) for a camera's picture (the one numbered seq, or
+     * the newest), or faces({jpeg: base64, ...}) for a picture from the page. Result: {seq, width,
+     * height, faces: [{x, y, w, h, score, lm: [10], d: [128]}], decodeMs, detectMs, featureMs}.
+     */
+    @PluginMethod
+    public void faces(PluginCall call) {
+        byte[] jpeg = null;
+        long seq = 0;
+        String b64 = call.getString("jpeg");
+        if (b64 != null) {
+            jpeg = Base64.decode(b64, Base64.DEFAULT);
+        } else {
+            String id = call.getString("id");
+            if (id == null) { call.reject("id or jpeg is needed"); return; }
+            long want = (long) (double) call.getDouble("seq", 0d);
+            if (want > 0) { jpeg = FrameStore.get(id, want); seq = want; }
+            if (jpeg == null) {
+                Object[] l = FrameStore.latest(id);
+                if (l != null) { seq = (Long) l[0]; jpeg = (byte[]) l[1]; }
+            }
+            if (jpeg == null) { call.reject("no_picture"); return; }
+        }
+        int[] roi = null;
+        JSObject r = call.getObject("roi", null);
+        if (r != null) roi = new int[]{r.optInt("x"), r.optInt("y"), r.optInt("w"), r.optInt("h")};
+        FaceEngine.get(getContext()).faces(jpeg, seq, call.getInt("width", 640), call.getFloat("score", 0.6f),
+                !Boolean.FALSE.equals(call.getBoolean("features", true)), roi, new FaceEngine.Done() {
+                    @Override public void done(JSObject res) { call.resolve(res); }
+                    @Override public void failed(String e) { call.reject(e); }
+                });
+    }
+
     // ---------- recording ----------
     // cameras the owner wants recorded (id -> name), kept while the camera restarts or reconnects
     private final Map<String, String> recordWanted = new java.util.concurrent.ConcurrentHashMap<>();

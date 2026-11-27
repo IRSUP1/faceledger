@@ -15,6 +15,8 @@ android {
         versionCode flBuild
         versionName "${flVersion} · b${String.format('%03d', flBuild)}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // phones (64- and 32-bit ARM) and the x86_64 test emulator; leaves out old 32-bit x86 to keep the APK small
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -49,6 +51,16 @@ repositories {
     }
 }
 
+// the face models are downloaded and checked by mobile/scripts/fetch-face-models.sh
+tasks.register('checkFaceModels') {
+    doLast {
+        ['yunet.onnx', 'sface_int8.onnx'].each { f ->
+            if (!file("src/main/assets/faces/${f}").exists()) throw new GradleException("Face model ${f} missing: run mobile/scripts/fetch-face-models.sh")
+        }
+    }
+}
+preBuild.dependsOn checkFaceModels
+
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
@@ -56,6 +68,8 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     // Wi-Fi / IP cameras over RTSP (Imou, Hikvision, Tapo, Reolink, ...): hardware decoding via ExoPlayer
+    // on-phone face engine: YuNet (finding faces) + SFace (face codes), see FaceEngine.java
+    implementation "org.opencv:opencv:4.10.0"
     implementation "androidx.media3:media3-exoplayer:1.4.1"
     implementation "androidx.media3:media3-exoplayer-rtsp:1.4.1"
     // the phone's own camera, readable with the app in the background (CameraX)

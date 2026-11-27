@@ -32,6 +32,14 @@ final class FrameStore {
         return seq;
     }
 
+    /** The newest picture of a camera: {seq, jpeg}, or null. */
+    static Object[] latest(String id) {
+        Long seq = seqs.get(id);
+        if (seq == null) return null;
+        byte[] j = get(id, seq);
+        return j == null ? null : new Object[]{seq, j};
+    }
+
     static void forget(String id) { pics.remove(id); seqs.remove(id); }
 
     static byte[] get(String id, long seq) {

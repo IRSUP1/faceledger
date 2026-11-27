@@ -458,6 +458,8 @@ window.fl = {
   // Android app: Wi-Fi camera video shown natively at full quality (up to 4K 60) over the page's tile
   get nativeVideo() { const c = window.Capacitor; return !!(c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.FLCamera) && !window.__flNoNativeVideo; },
   videoPlace(id, r) { if (cams) cams.place(id, r); },
+  // Android app: the phone's own face engine (YuNet + SFace, see FaceEngine.java)
+  faceNative(method, o) { return cams ? cams.rec(method, o) : Promise.reject(new Error('no_engine')); },
   videoOverlay(id, o) { if (cams) cams.overlay(id, o); },
   // Android app: the phone's own camera is read natively too (so it keeps working in the background)
   get nativeWebcam() { const c = window.Capacitor; return !!(c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.FLCamera); },

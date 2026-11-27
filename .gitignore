@@ -15,3 +15,4 @@ offline/dist/
 offline/test/out/
 offline/test/videos/
 **/test/out/
+mobile/android/app/src/main/assets/faces/

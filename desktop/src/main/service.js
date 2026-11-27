@@ -146,7 +146,8 @@ class Service {
         SELECT v.customer_id, COUNT(*) AS n FROM visits v LEFT JOIN dues p ON p.customer_id = v.customer_id
         WHERE v.deleted = 0 AND v.at > COALESCE(p.last_tx, 0) + 1800000 GROUP BY v.customer_id)
       SELECT c.id, c.name, c.phone, c.notes, c.sms_opt_out, c.credit_limit, c.tags, c.updated_at, c.created_at,
-        CASE WHEN c.descriptors IS NULL OR c.descriptors IN ('null', '[]') THEN 0 ELSE json_array_length(c.descriptors) END AS faces,
+        MAX(CASE WHEN c.descriptors IS NULL OR c.descriptors IN ('null', '[]') THEN 0 ELSE json_array_length(c.descriptors) END,
+            CASE WHEN c.sface IS NULL OR c.sface IN ('null', '[]') THEN 0 ELSE json_array_length(c.sface) END) AS faces,
         CASE WHEN c.photo IS NULL OR c.photo = '' THEN 0 ELSE 1 END AS has_photo,
         COALESCE(d.due, 0) AS due, d.last_tx, COALESCE(v.n, 0) AS visits, v.last AS last_visit,
         pd.last_paid, COALESCE(sn.n, 0) AS seen_since
@@ -180,7 +181,7 @@ class Service {
     const visits = this.db.get('SELECT COUNT(*) n, MAX(at) last FROM visits WHERE customer_id = ? AND deleted = 0', id);
     const sms = this.db.all('SELECT id, status, error, created_at, sent_at, message FROM sms WHERE customer_id = ? AND deleted = 0 ORDER BY created_at DESC LIMIT 20', id);
     return {
-      customer: { ...c, descriptors: undefined, faces: (c.descriptors || []).length },
+      customer: { ...c, descriptors: undefined, sface: undefined, faces: Math.max((c.descriptors || []).length, (c.sface || []).length) },
       due: sum.due, billed: sum.billed, collected: sum.collected,
       entries: entries.map((e) => ({ ...e, voided: sum.voided.has(e.id), staff: staffNames[e.staff_id] || '' })),
       topItems: [...items.values()].sort((a, b) => b.times - a.times || b.amount - a.amount).slice(0, 12),
@@ -193,14 +194,18 @@ class Service {
   faces() {
     // Descriptors for the recogniser. Needs a logged-in user (also works behind the lock screen).
     this.session.requireWatch('customer.view');
-    return this.db.all("SELECT id, descriptors FROM customers WHERE deleted = 0 AND descriptors IS NOT NULL AND descriptors NOT IN ('null', '[]')")
-      .map((r) => ({ id: r.id, descriptors: JSON.parse(r.descriptors) }));
+    // both engines' face codes: the classic one (PC, web) and the phone app's (sface)
+    const list = (s) => { try { const v = JSON.parse(s); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+    return this.db.all(`SELECT id, descriptors, sface FROM customers WHERE deleted = 0
+        AND ((descriptors IS NOT NULL AND descriptors NOT IN ('null', '[]')) OR (sface IS NOT NULL AND sface NOT IN ('null', '[]')))`)
+      .map((r) => ({ id: r.id, descriptors: list(r.descriptors), sface: list(r.sface) }));
   }
-  createCustomer({ name, phone, notes, openingDue, descriptors, photo, consent }) {
+  createCustomer({ name, phone, notes, openingDue, descriptors, sface, photo, consent }) {
     const staff = this.session.require('customer.create');
     this.requireWritable('register');
     if (!str(name, 120)) throw err('Name is required', 'invalid');
-    const hasFace = Array.isArray(descriptors) && descriptors.length;
+    const hasClassic = Array.isArray(descriptors) && descriptors.length, hasSface = Array.isArray(sface) && sface.length;
+    const hasFace = hasClassic || hasSface;
     if (hasFace && !consent) throw err('Customer consent is required to save a face', 'consent');
     const opening = openingDue ? Number(openingDue) : 0;
     if (opening && !money.isValidPaisa(opening)) throw err('Opening due is invalid', 'invalid');
@@ -208,7 +213,8 @@ class Service {
     this.db.tx(() => {
       this.save('customers', {
         id, name: str(name, 120), phone: str(phone, 30), notes: str(notes, 500),
-        descriptors: hasFace ? pruneDescriptors(descriptors, 12) : null,
+        descriptors: hasClassic ? pruneDescriptors(descriptors, 12) : null,
+        sface: hasSface ? pruneDescriptors(sface, 12) : null,
         photo: hasFace && photo ? String(photo) : '', consent_at: hasFace ? Date.now() : null, sms_opt_out: 0,
       });
       if (opening > 0) this.save('entries', { id: uid(), customer_id: id, type: 'adjust', amount: opening, note: 'Opening due', staff_id: staff.id, device_id: this.ctx.deviceId() });
@@ -239,36 +245,60 @@ class Service {
    * Checked again here: it must be close to the customer's kept looks and clearly new, and the
    * customer must have agreed to face recognition. At most one new look per customer per 10 minutes.
    */
-  learnFace({ id, descriptor }) {
+  learnFace({ id, descriptor, kind }) {
     this.session.requireWatch('customer.view');
     const c = this.customerOrThrow(id);
-    if (!c.consent_at || !Array.isArray(c.descriptors) || !c.descriptors.length) return { learned: false };
+    const col = kind === 'sface' ? 'sface' : 'descriptors';
+    const have = Array.isArray(c[col]) ? c[col] : [];
+    if (!c.consent_at || !have.length) return { learned: false };
     if (!Array.isArray(descriptor) || descriptor.length !== 128 || descriptor.some((n) => typeof n !== 'number' || !isFinite(n))) throw err('Bad face sample', 'invalid');
     if (!this.learnedAt) this.learnedAt = new Map();
-    if (Date.now() - (this.learnedAt.get(id) || 0) < 10 * 60000) return { learned: false };
-    const near = Math.min(...c.descriptors.map((d) => distance(d, descriptor)));
+    const key = col + ':' + id;
+    if (Date.now() - (this.learnedAt.get(key) || 0) < 10 * 60000) return { learned: false };
+    const near = Math.min(...have.map((d) => distance(d, descriptor)));
     if (near > 0.45 || near < 0.2) return { learned: false }; // not clearly them, or nothing new
-    this.learnedAt.set(id, Date.now());
-    this.save('customers', { ...c, descriptors: pruneDescriptors([...c.descriptors, descriptor], 12) });
+    this.learnedAt.set(key, Date.now());
+    this.save('customers', { ...c, [col]: pruneDescriptors([...have, descriptor], 12) });
     return { learned: true };
   }
 
-  addFace({ id, descriptors, photo, setPhoto, consent }) {
+  /**
+   * Moving to the phone app's face engine: the classic engine recognised this customer for certain,
+   * so the new engine's face code from the same moment is kept for them (no re-registering). Only for
+   * customers who agreed to face recognition and have no new-engine code yet; a few per customer.
+   */
+  moveFace({ id, descriptor }) {
+    this.session.requireWatch('customer.view');
+    const c = this.customerOrThrow(id);
+    const have = Array.isArray(c.sface) ? c.sface : [];
+    if (!c.consent_at || !Array.isArray(c.descriptors) || !c.descriptors.length || have.length >= 3) return { moved: false };
+    if (!Array.isArray(descriptor) || descriptor.length !== 128 || descriptor.some((n) => typeof n !== 'number' || !isFinite(n))) throw err('Bad face sample', 'invalid');
+    if (have.length && Math.min(...have.map((d) => distance(d, descriptor))) > 0.45) return { moved: false }; // does not fit the codes already moved
+    if (have.some((d) => distance(d, descriptor) < 0.15)) return { moved: false }; // nothing new
+    this.save('customers', { ...c, sface: [...have, descriptor] });
+    if (!have.length) this.audit('customer.face_moved', id, { engine: 'sface' });
+    this.changed('customers');
+    return { moved: true, codes: have.length + 1 };
+  }
+
+  addFace({ id, descriptors, sface, photo, setPhoto, consent }) {
     this.session.require('customer.face');
     this.requireWritable('face');
     const c = this.customerOrThrow(id);
-    if (!Array.isArray(descriptors) || !descriptors.length) throw err('No face samples captured', 'invalid');
+    const cl = Array.isArray(descriptors) ? descriptors : [], sf = Array.isArray(sface) ? sface : [];
+    if (!cl.length && !sf.length) throw err('No face samples captured', 'invalid');
     if (!consent && !c.consent_at) throw err('Customer consent is required to save a face', 'consent');
-    const all = pruneDescriptors([...(c.descriptors || []), ...descriptors], 12);
-    this.save('customers', { ...c, descriptors: all, photo: (setPhoto || !c.photo) && photo ? photo : c.photo, consent_at: c.consent_at || Date.now() });
-    this.audit('customer.face_add', id, { samples: descriptors.length });
+    const all = cl.length ? pruneDescriptors([...(c.descriptors || []), ...cl], 12) : (c.descriptors || null);
+    const allS = sf.length ? pruneDescriptors([...(c.sface || []), ...sf], 12) : (c.sface || null);
+    this.save('customers', { ...c, descriptors: all, sface: allS, photo: (setPhoto || !c.photo) && photo ? photo : c.photo, consent_at: c.consent_at || Date.now() });
+    this.audit('customer.face_add', id, { samples: Math.max(cl.length, sf.length) });
     this.changed('customers');
-    return { faces: all.length };
+    return { faces: Math.max((all || []).length, (allS || []).length) };
   }
   removeFace({ id }) {
     this.session.require('face.remove');
     const c = this.customerOrThrow(id);
-    this.save('customers', { ...c, descriptors: null, photo: '', consent_at: null });
+    this.save('customers', { ...c, descriptors: null, sface: null, photo: '', consent_at: null });
     this.audit('customer.face_remove', id);
     this.changed('customers');
     return { ok: true };
@@ -277,7 +307,7 @@ class Service {
     this.session.require('customer.delete');
     const c = this.customerOrThrow(id);
     // keep the ledger for accounting, but erase biometric data immediately
-    this.save('customers', { ...c, deleted: 1, descriptors: null, photo: '', consent_at: null });
+    this.save('customers', { ...c, deleted: 1, descriptors: null, sface: null, photo: '', consent_at: null });
     this.audit('customer.delete', id, { name: c.name, due: summarize(this.entriesOf(id)).due });
     this.changed('customers');
     return { ok: true };
@@ -353,14 +383,14 @@ class Service {
         COALESCE((SELECT MAX(created_at) FROM entries e WHERE e.customer_id = c.id AND e.deleted = 0), 0)
       ) AS last_activity
       FROM customers c
-      WHERE c.deleted = 0 AND ((c.descriptors IS NOT NULL AND c.descriptors NOT IN ('null', '[]')) OR (c.photo IS NOT NULL AND c.photo != ''))`);
+      WHERE c.deleted = 0 AND ((c.descriptors IS NOT NULL AND c.descriptors NOT IN ('null', '[]')) OR (c.sface IS NOT NULL AND c.sface NOT IN ('null', '[]')) OR (c.photo IS NOT NULL AND c.photo != ''))`);
     let purged = 0;
     this.db.tx(() => {
       for (const r of rows) {
         if (r.last_activity >= cutoff) continue;
         const c = this.db.getRow('customers', r.id);
         if (!c) continue;
-        this.save('customers', { ...c, descriptors: null, photo: '', consent_at: null });
+        this.save('customers', { ...c, descriptors: null, sface: null, photo: '', consent_at: null });
         this.audit('privacy.face_purged', r.id, { months, lastActivity: r.last_activity });
         purged++;
       }

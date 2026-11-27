@@ -25,7 +25,8 @@
         phone: { type: 'text', max: 30 },
         notes: { type: 'text', max: 500 },
         photo: { type: 'text', max: 80000 }, // small JPEG data URL
-        descriptors: { type: 'json', max: 60000 }, // array of up to 12 x 128 floats
+        descriptors: { type: 'json', max: 60000 }, // array of up to 12 x 128 floats (classic engine: face-api.js)
+        sface: { type: 'json', max: 60000 }, // up to 12 x 128 floats from the phone app's engine (YuNet + SFace)
         consent_at: { type: 'int' },
         sms_opt_out: { type: 'int' },
         credit_limit: { type: 'int' }, // 0 = no limit
@@ -212,10 +213,11 @@
       const err = validatePurchase(row);
       if (err) return { ok: false, error: err };
     }
-    if (table === 'customers' && row.descriptors != null) {
-      const d = row.descriptors;
+    if (table === 'customers') for (const k of ['descriptors', 'sface']) {
+      const d = row[k];
+      if (d == null) continue;
       if (!Array.isArray(d) || d.length > 12 || d.some((x) => !Array.isArray(x) || x.length !== 128 || x.some((n) => typeof n !== 'number' || !isFinite(n))))
-        return { ok: false, error: 'descriptors invalid' };
+        return { ok: false, error: k + ' invalid' };
     }
     return { ok: true, row };
   }

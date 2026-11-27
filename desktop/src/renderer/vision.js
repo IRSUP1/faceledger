@@ -166,6 +166,51 @@
     } catch (e) { return new Promise((r) => setTimeout(r, ms)); }
   }
 
+  /**
+   * Android app: the phone's own face engine (YuNet finds faces, SFace makes the face codes; OpenCV,
+   * on the phone, see FaceEngine.java). Several times faster than the classic engine and better with
+   * small, far, dark and turned faces. Its face codes differ from the classic engine's, so customers
+   * are moved over as they are recognised (see Vision.maybeMove).
+   */
+  const nat = (method, o) => root.fl.faceNative(method, o);
+  class NativeFaceEngine {
+    async init() {
+      const t0 = performance.now();
+      let r = null;
+      for (let i = 0; i < 60; i++) {
+        r = await nat('faceEngine', {});
+        if (!r || r.ready === undefined) throw new Error('no face engine in this app');
+        if (r.ready || r.error) break;
+        await sleep(250); // the models are still loading
+      }
+      if (!r || !r.ready) throw new Error((r && r.error) || 'face engine not ready');
+      this.kind = 'sface'; this.backend = 'phone engine (YuNet + SFace)'; this.loadMs = Math.round(performance.now() - t0);
+    }
+    conv(r, sc = 1, dx = 0, dy = 0) {
+      this.last = r;
+      return (r.faces || []).map((f) => ({
+        box: { x: f.x * sc + dx, y: f.y * sc + dy, width: f.w * sc, height: f.h * sc }, score: f.score,
+        landmarks: [0, 2, 4, 6, 8].map((k) => ({ x: f.lm[k] * sc + dx, y: f.lm[k + 1] * sc + dy })),
+        descriptor: f.d ? Float32Array.from(f.d) : null,
+      }));
+    }
+    /** A camera's picture, already in the app (by its number): nothing is copied. */
+    async camera(id, seq, spec, roi) {
+      return this.conv(await nat('faces', { id, seq: seq || 0, width: spec.nativeWidth || 640, score: spec.nativeScore || 0.6, roi: roi || null }));
+    }
+    /** A picture from the page (phone camera on screen, a photo): sent over as a JPEG. */
+    async detect(source, spec) {
+      const w = source.videoWidth || source.naturalWidth || source.width, h = source.videoHeight || source.naturalHeight || source.height;
+      if (!w || !h) return [];
+      const sc = Math.min(1, 1280 / w);
+      if (!this.c) this.c = document.createElement('canvas');
+      this.c.width = Math.round(w * sc); this.c.height = Math.round(h * sc);
+      this.c.getContext('2d').drawImage(source, 0, 0, this.c.width, this.c.height);
+      const jpeg = this.c.toDataURL('image/jpeg', 0.88).split(',')[1];
+      return this.conv(await nat('faces', { jpeg, width: (spec && spec.nativeWidth) || 640, score: (spec && spec.nativeScore) || 0.6 }), 1 / sc);
+    }
+  }
+
   class CameraView {
     constructor(cam, host) {
       this.cam = cam;
@@ -226,20 +271,22 @@
       if (this.stream) this.stream.getTracks().forEach((tr) => tr.stop());
       if (!this.stopped) this.retryTimer = setTimeout(() => this.start(), this.quickRetries-- > 0 ? 800 : 5000);
     }
-    async onFrame(bytes) {
+    async onFrame(bytes, nseq) {
+      if (nseq) this.nseqIn = nseq;
       this.received = (this.received || 0) + 1; // pictures that arrived (vs shown), for diagnostics
       // in the background nothing is shown: keep only the newest picture and decode it when it is checked
-      if (hidden()) { this.pending = bytes; this.ready = true; this.fresh = true; if (this.status !== 'live') this.setStatus('live'); return; }
+      if (hidden()) { this.pending = bytes; this.pendingN = nseq; this.ready = true; this.fresh = true; if (this.status !== 'live') this.setStatus('live'); return; }
       this.pending = null;
-      return this.decode(bytes, ++this.seq);
+      return this.decode(bytes, ++this.seq, nseq);
     }
-    async decodePending() { if (this.pending) { const b = this.pending; this.pending = null; await this.decode(b); this.fresh = true; } }
-    async decode(bytes, seq) {
+    async decodePending() { if (this.pending) { const b = this.pending, n = this.pendingN; this.pending = null; await this.decode(b, 0, n); this.fresh = true; } }
+    async decode(bytes, seq, nseq) {
       try {
         const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
         // two pictures can be decoding at once: never draw an older one over a newer one
         if (seq && seq < (this.drawnSeq || 0)) { bmp.close(); return; }
         if (seq) this.drawnSeq = seq;
+        if (nseq) this.nseq = nseq; // the app's number for the picture now drawn (its face engine looks at the same one)
         if (this.display.width !== bmp.width || this.display.height !== bmp.height) { this.display.width = bmp.width; this.display.height = bmp.height; }
         const td = performance.now();
         this.dctx.drawImage(bmp, 0, 0);
@@ -422,10 +469,10 @@
       this.ready = false; this.running = false; this.rr = 0; this.enroll = null;
       this.stats = { loops: 0, detections: 0, background: 0, faces: 0, skipped: 0 }; // for tests and diagnostics
       this.lastFaceAt = 0;
-      root.fl.on('cam-frame', (id, bytes) => {
+      root.fl.on('cam-frame', (id, bytes, nseq) => {
         const v = this.views.get(id);
         const done = () => root.fl.ackFrame(id);
-        if (v) v.onFrame(bytes).finally(done); else done();
+        if (v) v.onFrame(bytes, nseq).finally(done); else done();
       });
       // Android app: the phone camera switches between live video (on screen) and native frames (background)
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
@@ -436,19 +483,54 @@
       root.fl.on('cam-status', (id, st, detail) => { const v = this.views.get(id); if (v) v.setStatus(st === 'live' ? (v.ready ? 'live' : 'connecting') : st, detail); });
     }
     async init() {
-      // Android app: the worker engine (smooth picture, works in the background); else the page's GPU engine
-      if (root.fl && root.fl.nativeDevice) {
+      // Android app: the phone's own face engine; if it cannot load (or the owner chose the classic
+      // engine), the classic engine in a worker; on a PC, the classic engine on the GPU
+      const want = (this.o.settings && this.o.settings()) || {};
+      if (root.fl && root.fl.nativeDevice && root.fl.faceNative && want.engine !== 'classic' && !root.__flNoNativeFaces) {
+        try { const n = new NativeFaceEngine(); await n.init(); this.engine = n; } catch (e) { console.warn('[vision] phone face engine unavailable, using the classic engine', e); }
+      }
+      if (!this.engine && root.fl && root.fl.nativeDevice) {
         try { const w = new WorkerEngine(); await w.init(); this.engine = w; } catch (e) { console.warn('[vision] worker engine unavailable, using the page', e); }
       }
       if (!this.engine) { const m = new MainEngine(); await m.init(); this.engine = m; }
+      this.kind = this.engine.kind || 'classic';
       this.ready = true;
       this.backend = this.engine.backend;
+      if (this.faces) this.setIndex(this.faces);
+    }
+    /** The classic engine, alongside the phone engine: to move customers over, and so faces saved on this phone also work on a PC. */
+    classic() {
+      if (this.kind !== 'sface') return Promise.resolve(this.engine);
+      if (!this.classicP) {
+        this.classicP = (async () => { const w = new WorkerEngine(); await w.init(); this.classicReady = true; return w; })()
+          .catch((e) => { console.warn('[vision] classic engine unavailable', e); this.classicP = null; return null; });
+      }
+      return this.classicP;
+    }
+    /** The classic engine's face code for one face (null if it is not loaded yet or sees no face). */
+    async classicCode(source, box, wait) {
+      if (this.kind !== 'sface') return null;
+      if (!this.classicReady && !wait) { this.classic(); return null; }
+      const eng = await this.classic();
+      if (!eng) return null;
+      const W = source.videoWidth || source.naturalWidth || source.width, H = source.videoHeight || source.naturalHeight || source.height;
+      const side = Math.min(Math.max(box.width, box.height) * 2.2, W, H);
+      const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+      const sx = Math.min(Math.max(0, cx - side / 2), W - side), sy = Math.min(Math.max(0, cy - side / 2), H - side);
+      const c = document.createElement('canvas'); c.width = c.height = 256;
+      c.getContext('2d').drawImage(source, sx, sy, side, side, 0, 0, 256, 256);
+      const t0 = performance.now();
+      const dets = await eng.detect(c, { inputSize: 224, scoreThreshold: 0.3 });
+      this.stats.classicMs = Math.round(performance.now() - t0);
+      if (!dets.length) return null;
+      dets.sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height);
+      return Array.from(dets[0].descriptor);
     }
     // Enroll from a still photo: detect one face in an <img> and return its descriptor + a square crop.
     async describeImage(img) {
       if (!this.ready) await this.init();
       const area = (b) => b.width * b.height;
-      const spec = this.engine.hasSsd ? { accurate: true, minConfidence: 0.4 } : { inputSize: 512, scoreThreshold: 0.4 };
+      const spec = this.engine.hasSsd ? { accurate: true, minConfidence: 0.4 } : { inputSize: 512, scoreThreshold: 0.4, nativeWidth: 960, nativeScore: 0.5 };
       const dets = await this.engine.detect(img, spec);
       if (!dets.length) { const e = new Error('no_face'); e.code = 'no_face'; throw e; }
       dets.sort((a, b) => area(b.box) - area(a.box));
@@ -459,9 +541,39 @@
       const sw = Math.min(iw - sx, b.width + pad * 2), sh = Math.min(ih - sy, b.height + pad * 2);
       const cv = document.createElement('canvas'); cv.width = S; cv.height = S;
       cv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, S, S);
-      return { descriptor: Array.from(dets[0].descriptor), photo: cv.toDataURL('image/jpeg', 0.82) };
+      const old = this.kind === 'sface' ? await this.classicCode(img, b, true).catch(() => null) : null;
+      return { descriptor: Array.from(dets[0].descriptor), kind: this.kind || 'classic', old, photo: cv.toDataURL('image/jpeg', 0.82) };
     }
-    setIndex(faces) { this.index = FaceIndex.from(faces); }
+    /**
+     * faces: [{id, descriptors (classic), sface (phone engine)}]. With the phone engine, customers who
+     * have no phone-engine code yet wait in oldIndex until the classic engine recognises them for
+     * certain; then they are moved over (maybeMove).
+     */
+    setIndex(faces) {
+      this.faces = faces || [];
+      const has = (a) => Array.isArray(a) && a.length;
+      if (this.kind === 'sface') {
+        this.index = FaceIndex.from(this.faces.filter((f) => has(f.sface)).map((f) => ({ id: f.id, descriptors: f.sface })));
+        const waiting = this.faces.filter((f) => !has(f.sface) && has(f.descriptors));
+        this.oldIndex = FaceIndex.from(waiting.map((f) => ({ id: f.id, descriptors: f.descriptors })));
+        this.stats.toMove = waiting.length;
+        if (waiting.length) this.classic(); // loads in the background
+      } else {
+        this.index = FaceIndex.from(this.faces.filter((f) => has(f.descriptors)).map((f) => ({ id: f.id, descriptors: f.descriptors })));
+        this.oldIndex = null;
+      }
+    }
+    /** Certain match by the classic engine: keep this phone-engine code for the customer (moving over). */
+    maybeMove(mo, f, v) {
+      if (!this.o.onMove || !f.descriptor || !(mo.distance < 0.42) || !(mo.second - mo.distance >= 0.12)) return;
+      const q = enrollmentQuality({ box: f.box, score: f.score, landmarks: f.landmarks, frameWidth: v.width, minSize: 70, minScore: 0.7 });
+      if (!q.ok) return;
+      this.index.add(mo.id, f.descriptor);
+      this.oldIndex.entries = this.oldIndex.entries.filter((e) => e.id !== mo.id);
+      this.stats.moved = (this.stats.moved || 0) + 1;
+      this.stats.toMove = Math.max(0, (this.stats.toMove || 1) - 1);
+      this.o.onMove(mo.id, Array.from(f.descriptor));
+    }
     setCameras(cams, host) {
       this.lastCams = cams; this.host = host;
       const wanted = cams.filter((c) => c.enabled);
@@ -521,8 +633,24 @@
       // (an HD picture is searched at a larger size, or its small faces would be shrunk away again)
       const close = { inputSize: (v.width || 0) > 900 ? 832 : 608, scoreThreshold: 0.35 };
       if (s.mode !== 'accurate' && Date.now() < (v.closeUntil || 0)) Object.assign(spec, close);
+      let dets;
+      if (this.kind === 'sface') {
+        // the phone engine finds far, small and dark faces at 640 px by itself: no second, closer look
+        const nspec = { nativeWidth: s.mode === 'accurate' ? 960 : 640, nativeScore: 0.6 };
+        const z = v.zoneRect();
+        const t0 = performance.now();
+        if (v.framed && v.nseq) dets = await this.engine.camera(v.cam.id, v.nseq, nspec, z ? { x: Math.round(z.x), y: Math.round(z.y), w: Math.round(z.w), h: Math.round(z.h) } : null);
+        else {
+          const { src, dx: zx, dy: zy } = v.detectSource();
+          dets = await this.engine.detect(src, nspec);
+          if (zx || zy) dets = dets.map((d) => ({ ...d, box: { ...d.box, x: d.box.x + zx, y: d.box.y + zy }, landmarks: d.landmarks.map((p) => ({ x: p.x + zx, y: p.y + zy })) }));
+        }
+        const L = this.engine.last || {};
+        this.stats.engineMs = { total: Math.round(performance.now() - t0), decode: L.decodeMs, detect: L.detectMs, codes: L.featureMs };
+        return this.afterDetect(v, s, background, dets);
+      }
       const { src, dx, dy } = v.detectSource();
-      let dets = await this.engine.detect(src, spec);
+      dets = await this.engine.detect(src, spec);
       // no face found: look again more closely, for a face far from the camera or in poor light (finds
       // far faces the quick look misses). At most every 1.2 s, so it costs little.
       if (!dets.length && !this.enroll && s.retry !== false && spec.inputSize < close.inputSize && Date.now() - (v.retryAt || 0) > 1200) {
@@ -534,7 +662,11 @@
         if (dets.some((d) => d.box.width < 0.11 * (v.width || 640))) v.closeUntil = Date.now() + 6000; // still far: stay close
       }
       if (dx || dy) dets = dets.map((d) => ({ ...d, box: { ...d.box, x: d.box.x + dx, y: d.box.y + dy }, landmarks: d.landmarks.map((p) => ({ x: p.x + dx, y: p.y + dy })) }));
-      const minFace = s.minFace || 45;
+      return this.afterDetect(v, s, background, dets);
+    }
+    async afterDetect(v, s, background, dets) {
+      // the phone engine's face codes hold up on much smaller faces (tested down to about 27 px across)
+      const minFace = this.kind === 'sface' ? Math.min(s.minFace || 24, 24) : (s.minFace || 45);
       const threshold = s.threshold || 0.5, margin = s.margin || 0.04;
       // per face: 'id' sure, 'unsure' (close to someone, or between two people), 'unknown' clearly new
       const labelOf = (m) => m.id ? m.id : (m.ambiguous || m.distance < threshold + 0.06) ? 'unsure' : 'unknown';
@@ -553,6 +685,20 @@
           const mm = this.index.match(meanDescriptor(t.descs), { threshold, margin });
           const ml = labelOf(mm);
           if (ml !== 'unknown' && ml !== 'unsure' && (lab === 'unknown' || lab === 'unsure' || lab === ml)) lab = ml;
+        }
+        // moving to the phone engine: a face it does not know may be a customer only the classic engine knows yet
+        if (this.kind === 'sface' && t && (lab === 'unknown' || lab === 'unsure') && this.oldIndex && this.oldIndex.size && f.descriptor) {
+          if (Date.now() - (t.oldAt || 0) > 1200) {
+            t.oldAt = Date.now();
+            const od = await this.classicCode(v.display, f.box);
+            if (od) {
+              t.oldChecked = true;
+              this.stats.oldChecks = (this.stats.oldChecks || 0) + 1;
+              const mo = this.oldIndex.match(od, { threshold, margin });
+              if (mo.id) { t.oldId = mo.id; t.oldIdAt = Date.now(); this.maybeMove(mo, f, v); }
+            }
+          }
+          if (t.oldId && Date.now() - t.oldIdAt < 4000) lab = t.oldId;
         }
         f.vote = t ? t.voter.push(lab) : null;
         const shown = f.vote && f.vote !== 'unknown' && f.vote !== 'unsure' ? f.vote : (lab !== 'unknown' && lab !== 'unsure' ? lab : null);
@@ -579,13 +725,16 @@
           this.stats.recognized = (this.stats.recognized || 0) + 1;
           this.o.onRecognized(voted, v.cam, f === primary);
           this.maybeLearn(voted, f, v, s);
-        } else if (f === primary && voted === 'unknown' && !f.ambiguous) {
+        } else if (f === primary && voted === 'unknown' && !f.ambiguous && !(this.kind === 'sface' && this.oldIndex && this.oldIndex.size && !t.oldChecked)) {
           if (!t.unknownSince) t.unknownSince = now;
           if (!t.unknownReported && now - t.unknownSince > 1500) {
             const q = enrollmentQuality({ box: f.box, score: f.score, landmarks: f.landmarks, frameWidth: v.width });
             if (q.ok) {
               t.unknownReported = true;
-              this.o.onUnknown({ cam: v.cam, descriptor: Array.from(f.descriptor), photo: v.crop(f.box) });
+              const info = { cam: v.cam, descriptor: Array.from(f.descriptor), kind: this.kind || 'classic', photo: v.crop(f.box) };
+              // the classic code too, so this face also works on a PC (filled in a moment later)
+              if (this.kind === 'sface') this.classicCode(v.display, f.box, true).then((od) => { info.old = od; }).catch(() => {});
+              this.o.onUnknown(info);
             }
           }
         }
@@ -605,7 +754,7 @@
       this.learnedAt.set(id, Date.now());
       this.index.add(id, f.descriptor);
       this.stats.learned = (this.stats.learned || 0) + 1;
-      this.o.onLearn(id, Array.from(f.descriptor));
+      this.o.onLearn(id, Array.from(f.descriptor), this.kind || 'classic');
     }
 
     /** Enrollment: collect diverse, good-quality samples of the largest face. */
@@ -624,7 +773,9 @@
       if (now - e.last < 400 || e.samples.some((s) => distance(s, d) < 0.06)) { e.onHint([]); return; }
       e.samples.push(d); e.last = now;
       e.onHint([]);
-      e.onSample({ descriptor: d, photo: v.crop(f.box), count: e.samples.length });
+      const sample = { descriptor: d, kind: this.kind || 'classic', photo: v.crop(f.box), count: e.samples.length };
+      if (this.kind === 'sface') this.classicCode(v.display, f.box, true).then((od) => { sample.old = od; }).catch(() => {});
+      e.onSample(sample);
     }
     get cameraCount() { return this.views.size; }
   }

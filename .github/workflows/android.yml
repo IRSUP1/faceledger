@@ -62,6 +62,7 @@ jobs:
       - name: Prepare web root & sync
         run: |
           cd mobile
+          bash scripts/fetch-face-models.sh
           node scripts/prep-www.js
           npx cap sync android
 
@@ -112,7 +113,7 @@ jobs:
         run: |
           npm --prefix offline ci || npm --prefix offline install
           npm --prefix mobile ci || npm --prefix mobile install
-          cd mobile && node scripts/prep-www.js && npx cap sync android
+          cd mobile && bash scripts/fetch-face-models.sh && node scripts/prep-www.js && npx cap sync android
       - name: Simulated Wi-Fi cameras (RTSP with password + MJPEG)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg

@@ -615,3 +615,52 @@ test('a learned look is kept only for a consenting customer, if it is clearly th
     assert.throws(() => be.svc.learnFace({ id: a, descriptor: [1, 2] }));
   } finally { Date.now = real; }
 });
+
+test('phone engine face codes: kept beside the classic ones, customers moved over, both erased together', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const v = (k) => Array.from({ length: 128 }, (_, i) => Math.sin(i * k) * 0.08);
+  // registered on the phone: both kinds kept (the classic one so a PC can recognise them too)
+  const a = be.svc.createCustomer({ name: 'Karim', descriptors: [v(1)], sface: [v(2)], photo: '', consent: true }).id;
+  // registered on a PC earlier: classic only, waiting to be moved
+  const b = be.svc.createCustomer({ name: 'Shirin', descriptors: [v(3)], photo: '', consent: true }).id;
+  const faces = () => Object.fromEntries(be.svc.faces().map((f) => [f.id, f]));
+  assert.equal(faces()[a].sface.length, 1); assert.equal(faces()[a].descriptors.length, 1);
+  assert.equal(faces()[b].sface.length, 0);
+  // moved: the phone engine's code from the moment the classic engine was certain
+  const code = v(4);
+  assert.equal(be.svc.moveFace({ id: b, descriptor: code }).moved, true);
+  assert.equal(faces()[b].sface.length, 1);
+  assert.equal(be.svc.moveFace({ id: b, descriptor: code }).moved, false, 'nothing new');
+  assert.ok(be.svc.auditLog({ limit: 50 }).some((x) => x.action === 'customer.face_moved' && x.target_id === b));
+  // a customer without consent is never moved
+  const c = be.svc.createCustomer({ name: 'NoFace' }).id;
+  assert.equal(be.svc.moveFace({ id: c, descriptor: code }).moved, false);
+  // learning goes to the engine's own codes
+  const near = v(2).map((x, i) => x + (i % 2 ? 0.026 : -0.026));
+  assert.equal(be.svc.learnFace({ id: a, descriptor: near, kind: 'sface' }).learned, true);
+  assert.equal(faces()[a].sface.length, 2); assert.equal(faces()[a].descriptors.length, 1);
+  // adding faces from the phone, and the face count shown in the list
+  be.svc.addFace({ id: a, sface: [v(5)], descriptors: null, consent: true });
+  assert.equal(faces()[a].sface.length, 3);
+  assert.equal(be.svc.listCustomers().find((x) => x.id === a).faces, 3);
+  // removing the face erases both kinds
+  be.svc.removeFace({ id: a });
+  assert.equal(faces()[a], undefined);
+  // the schema checks the new codes like the old ones
+  const { validateRow } = require('../src/shared/schema');
+  const row = { id: 'x1', created_at: 1, updated_at: 1, name: 'n', sface: [[1, 2]] };
+  assert.equal(validateRow('customers', row).ok, false);
+  assert.equal(validateRow('customers', { ...row, sface: [v(1)] }).ok, true);
+});
+
+test('quality check works with the phone engine\'s 5 landmarks', () => {
+  const { enrollmentQuality } = require('../src/shared/matcher');
+  const box = { x: 100, y: 100, width: 120, height: 120 };
+  const front = [{ x: 130, y: 140 }, { x: 190, y: 140 }, { x: 160, y: 170 }, { x: 138, y: 195 }, { x: 182, y: 195 }];
+  assert.equal(enrollmentQuality({ box, score: 0.9, landmarks: front, frameWidth: 640 }).ok, true);
+  const turned = front.map((p, i) => (i === 2 ? { x: 205, y: 170 } : p));
+  assert.ok(enrollmentQuality({ box, score: 0.9, landmarks: turned, frameWidth: 640 }).reasons.includes('turned_away'));
+});
