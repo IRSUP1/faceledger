@@ -131,12 +131,19 @@ public class BackgroundWatchTest {
         assertTrue("watch service running", FLWatchService.running);
 
         // smooth picture on screen: pictures shown per second, and the longest time the page was blocked
-        js("(function(){var v=[...window.__fl.vision.views.values()][0];window.__sm={lt:[],tr0:(window.__flTrace||[]).length,s0:v.shown||0,r0:v.received||0,d0:window.__fl.vision.stats.detections,longest:0,t0:Date.now()};"
+        js("(function(){var v=[...window.__fl.vision.views.values()][0];window.__sm={cs0:window.__fl.vision.stats.checkMsSum||0,cc0:window.__fl.vision.stats.checkCount||0,lt:[],tr0:(window.__flTrace||[]).length,s0:v.shown||0,r0:v.received||0,d0:window.__fl.vision.stats.detections,longest:0,t0:Date.now()};"
                 + "try{new PerformanceObserver(function(l){l.getEntries().forEach(function(e){window.__sm.longest=Math.max(window.__sm.longest,e.duration);if(e.duration>300)window.__sm.lt.push([Math.round(e.startTime),Math.round(e.duration)])})}).observe({type:'longtask'})}catch(e){}})()");
         SystemClock.sleep(15_000);
         JSONObject sm = new JSONObject(new JSONObject("{\"v\":" + js("(function(){var v=[...window.__fl.vision.views.values()][0];var s=window.__sm;var sec=(Date.now()-s.t0)/1000;"
-                + "return JSON.stringify({fps:((v.shown||0)-s.s0)/sec,arrived:((v.received||0)-s.r0)/sec,checks:(window.__fl.vision.stats.detections-s.d0)/sec,longest:Math.round(s.longest),engine:window.__fl.vision.backend})})()") + "}").getString("v"));
+                + "return JSON.stringify({fps:((v.shown||0)-s.s0)/sec,arrived:((v.received||0)-s.r0)/sec,checks:(window.__fl.vision.stats.detections-s.d0)/sec,longest:Math.round(s.longest),engine:window.__fl.vision.backend,checkMs:Math.round(((window.__fl.vision.stats.checkMsSum||0)-s.cs0)/Math.max(1,(window.__fl.vision.stats.checkCount||0)-s.cc0)),engineMs:window.__fl.vision.stats.engineMs})})()") + "}").getString("v"));
         Log.i(TAG, "SMOOTH on screen: " + sm);
+        // both face engines on the same picture, on this device: average time of one face check
+        js("(async()=>{const v=window.__fl.vision,view=[...v.views.values()][0],c=view.display;const avg=(a)=>Math.round(a.slice(1).reduce((x,y)=>x+y,0)/(a.length-1));"
+                + "const n=[];for(let i=0;i<6;i++){const t=performance.now();await v.engine.camera(view.cam.id,view.nseq,{nativeWidth:640},null);n.push(performance.now()-t)}"
+                + "const w=await v.classic(true);const r=[];for(let i=0;i<6;i++){const t=performance.now();await w.detect(c,{inputSize:416,scoreThreshold:0.4});r.push(performance.now()-t)}"
+                + "window.__cmp={phone:avg(n),classic:avg(r)}})().catch(e=>{window.__cmp={error:String(e)}})");
+        waitFor("window.__cmp", 180, "engine comparison");
+        Log.i(TAG, "ENGINES on this device (one face check, same picture): " + js("JSON.stringify(window.__cmp)"));
         // the camera's own video is shown by the app over its tile, at the camera's full rate
         final int[] views = new int[1];
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> views[0] = VideoLayer.shown());

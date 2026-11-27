@@ -619,7 +619,10 @@
 
     async detect(v, s, background) {
       const t0 = performance.now();
-      try { await this.detectOnce(v, s, background); } finally { this.stats.lastMs = Math.round(performance.now() - t0); }
+      try { await this.detectOnce(v, s, background); } finally {
+        this.stats.lastMs = Math.round(performance.now() - t0);
+        this.stats.checkMsSum = (this.stats.checkMsSum || 0) + this.stats.lastMs; this.stats.checkCount = (this.stats.checkCount || 0) + 1;
+      }
     }
     async detectOnce(v, s, background) {
       await v.decodePending();

@@ -72,6 +72,12 @@ final class FaceEngine {
             String sface = copyAsset("faces/sface_int8.onnx", new File(dir, "sface_int8.onnx"));
             det = FaceDetectorYN.create(yunet, "", new Size(640, 360), 0.6f, 0.3f, 50);
             rec = FaceRecognizerSF.create(sface, "");
+            // the first run of each model sets itself up (slow): do it now, not on the first customer
+            Mat warm = Mat.zeros(360, 640, org.opencv.core.CvType.CV_8UC3), out = new Mat(), al = Mat.zeros(112, 112, org.opencv.core.CvType.CV_8UC3), ft = new Mat();
+            det.setInputSize(new Size(640, 360));
+            det.detect(warm, out);
+            rec.feature(al, ft);
+            warm.release(); out.release(); al.release(); ft.release();
             ready = true;
             loadMs = SystemClock.elapsedRealtime() - t0;
             Log.i(TAG, "face engine ready in " + loadMs + " ms");

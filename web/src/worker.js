@@ -41,6 +41,17 @@ const DB_NAME = '/faceledger.db';
 
 async function init({ serverUrl, publicKey, appVersion }) {
   const sqlite3 = await sqlite3InitModule({ print: () => {}, printErr: (m) => console.warn('[sqlite]', m) });
+  // One page at a time owns the database. Its worker holds this lock for as long as it lives; the
+  // browser releases it the moment that worker ends (page closed or reloaded). So after a reload we
+  // wait for the old page to let go before the first attempt to open (a failed first attempt cannot
+  // simply be retried). Another tab really open: no lock within 10 s.
+  if (self.navigator && navigator.locks) {
+    const got = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 10000);
+      navigator.locks.request('faceledger-db', () => { clearTimeout(timer); resolve(true); return new Promise(() => {}); });
+    });
+    if (!got) throw Object.assign(new Error('FaceLedger is already open in another tab or window. Close it there and reload this page.'), { code: 'other_tab' });
+  }
   // After a reload the previous page may still hold the database for a moment: wait and retry
   // (up to ~20 s) before saying it is open in another tab.
   let e = null;
