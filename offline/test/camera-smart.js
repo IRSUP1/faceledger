@@ -90,7 +90,7 @@ const FAKE = (pics) => {
     await page.click('#camSave');
     await until(async () => ((await window.fl.call('local.get')).cameras || []).length === 2, null, 10000, 'two cameras saved');
     const urls = await page.evaluate(async () => (await window.fl.call('local.get')).cameras.map((c) => c.url));
-    if (urls[0] !== 'rtsp://admin:dvr12345@192.168.0.50:554/cam/realmonitor?channel=3&subtype=1' || urls[1] !== 'rtsp://admin:dvr12345@192.168.0.50:554/cam/realmonitor?channel=4&subtype=1') throw new Error('DVR urls: ' + urls);
+    if (urls[0] !== 'rtsp://admin:dvr12345@192.168.0.50:554/cam/realmonitor?channel=3&subtype=0' || urls[1] !== 'rtsp://admin:dvr12345@192.168.0.50:554/cam/realmonitor?channel=4&subtype=0') throw new Error('DVR urls: ' + urls);
     await page.screenshot({ path: path.join(OUT, 'cs-dvr.png') });
     ok('DVR: channel 3, "+ Next channel" -> channel 4, both saved with the right addresses');
 

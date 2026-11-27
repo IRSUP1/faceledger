@@ -7,7 +7,11 @@ import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
 
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 
 public class MainActivity extends BridgeActivity {
     @Override
@@ -15,6 +19,14 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FLCameraPlugin.class); // Wi-Fi / IP cameras (RTSP, MJPEG) and the Wi-Fi camera scan
         registerPlugin(FLDevicePlugin.class); // save/share files and print through Android
         super.onCreate(savedInstanceState);
+        // camera pictures are served to the page as image files (FrameStore), not as text over the bridge
+        getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                WebResourceResponse r = FrameStore.intercept(request);
+                return r != null ? r : super.shouldInterceptRequest(view, request);
+            }
+        });
         // the counter phone watches for customers all day: keep the screen on while the app is open
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 

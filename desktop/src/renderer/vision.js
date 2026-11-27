@@ -434,19 +434,20 @@
         ? (this.engine.hasSsd ? { accurate: true, minConfidence: 0.5 } : { inputSize: 608, scoreThreshold: 0.45 })
         : { inputSize: 416, scoreThreshold: 0.4 }; // 0.4: finds faces in dim light too; who it is is checked separately
       // the closer look found someone far away a moment ago: keep looking closely while they are there
-      const close = { inputSize: 608, scoreThreshold: 0.35 };
+      // (an HD picture is searched at a larger size, or its small faces would be shrunk away again)
+      const close = { inputSize: (v.width || 0) > 900 ? 832 : 608, scoreThreshold: 0.35 };
       if (s.mode !== 'accurate' && Date.now() < (v.closeUntil || 0)) Object.assign(spec, close);
       const { src, dx, dy } = v.detectSource();
       let dets = await this.engine.detect(src, spec);
       // no face found: look again more closely, for a face far from the camera or in poor light (finds
       // far faces the quick look misses). At most every 1.2 s, so it costs little.
-      if (!dets.length && !this.enroll && s.retry !== false && spec.inputSize < 608 && Date.now() - (v.retryAt || 0) > 1200) {
+      if (!dets.length && !this.enroll && s.retry !== false && spec.inputSize < close.inputSize && Date.now() - (v.retryAt || 0) > 1200) {
         v.retryAt = Date.now(); this.stats.retries = (this.stats.retries || 0) + 1;
         dets = await this.engine.detect(src, close);
         if (dets.length) { this.stats.retryFound = (this.stats.retryFound || 0) + 1; v.closeUntil = Date.now() + 6000; }
-      } else if (dets.length && spec.inputSize === 608 && s.mode !== 'accurate') {
+      } else if (dets.length && spec.inputSize === close.inputSize && s.mode !== 'accurate') {
         this.stats.closeChecks = (this.stats.closeChecks || 0) + 1;
-        if (dets.some((d) => d.box.width < 90)) v.closeUntil = Date.now() + 6000; // still far: stay close
+        if (dets.some((d) => d.box.width < 0.11 * (v.width || 640))) v.closeUntil = Date.now() + 6000; // still far: stay close
       }
       if (dx || dy) dets = dets.map((d) => ({ ...d, box: { ...d.box, x: d.box.x + dx, y: d.box.y + dy }, landmarks: d.landmarks.map((p) => ({ x: p.x + dx, y: p.y + dy })) }));
       const minFace = s.minFace || 45;

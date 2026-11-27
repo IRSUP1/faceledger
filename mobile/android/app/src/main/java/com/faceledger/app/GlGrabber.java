@@ -115,7 +115,7 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
             pixels.rewind();
             bmp.copyPixelsFromBuffer(pixels);
             jpeg.reset();
-            bmp.compress(Bitmap.CompressFormat.JPEG, 72, jpeg); // preview quality: ~12 pictures a second over the bridge
+            bmp.compress(Bitmap.CompressFormat.JPEG, FrameSource.background ? 75 : 86, jpeg); // sharp on screen; lighter when only watching in the background
             owner.send(jpeg.toByteArray());
         } catch (Throwable e) {
             Log.w(TAG, "frame grab failed", e);

@@ -57,13 +57,22 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
   function nativeListeners(cap) {
     if (listenersReady) return;
     listenersReady = true;
-    cap.addListener('FLCamera', 'frame', (d) => { if (d && running.has(d.id)) deliver(d.id, b64ToBytes(d.jpeg)); });
+    cap.addListener('FLCamera', 'frame', (d) => {
+      if (!d || !running.has(d.id)) return;
+      if (d.jpeg) { deliver(d.id, b64ToBytes(d.jpeg)); return; }
+      // the picture itself is a plain image file served by the app (no text to decode: sharper pictures, more of them)
+      if (busy.get(d.id)) return;
+      fetch(`/_flcam/${encodeURIComponent(d.id)}/${d.seq}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((b) => { if (b && running.has(d.id)) { if (!deliver(d.id, new Uint8Array(b))) ack0(d.id); } else ack0(d.id); })
+        .catch(() => ack0(d.id));
+    });
     cap.addListener('FLCamera', 'status', (d) => { if (d && running.has(d.id) && d.status !== 'live') setStatus(d.id, d.status, d.detail); });
   }
   function startNative(cap, c) {
     nativeListeners(cap);
     setStatus(c.id, 'connecting');
-    cap.nativePromise('FLCamera', 'start', { id: c.id, url: c.url, fps: c.fps || 4, width: c.width || 960 })
+    cap.nativePromise('FLCamera', 'start', { id: c.id, url: c.url, fps: c.fps || 4, width: c.width || 960, pull: true })
       .catch((e) => setStatus(c.id, 'error', (e && e.message) || String(e)));
     return () => { cap.nativePromise('FLCamera', 'stop', { id: c.id }).catch(() => {}); };
   }
@@ -121,7 +130,7 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
       .map((c) => (c.kind === 'webcam' ? { ...c, url: 'phone:' + (c.facing === 'user' ? 'front' : 'back'), fps: 6, width: 720 }
         // a smooth picture: ~12 pictures a second (the camera's own stream is unchanged; the recogniser
         // still checks at its own pace, and in the background the native side drops to 3 a second)
-        : { ...c, fps: native ? 12 : 10, width: native ? 800 : (c.width || 1280) }));
+        : { ...c, fps: native ? 15 : 10, width: native ? 1280 : (c.width || 1280) }));
   }
 
   function sync() {
@@ -144,6 +153,9 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
   // hidden app: keep the cameras only when background watching is on (they then send fewer pictures)
   // Android app: hidden -> keep watching (the phone camera moves to the native reader) or rest; shown -> back
   if (nativeCap()) document.addEventListener('visibilitychange', () => { if (document.hidden && !keepInBackground()) stopAll(); else sync(); });
+
+  // a picture the page could not take (gone, or still busy): tell the camera reader so it keeps sending
+  function ack0(id) { const cap = nativeCap(); if (cap && running.has(id)) cap.nativePromise('FLCamera', 'ack', { id }).catch(() => {}); }
 
   function ack(id) {
     busy.set(id, false);

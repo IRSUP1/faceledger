@@ -10,6 +10,7 @@ const { SyncClient } = require('./sync');
 const licence = require('../shared/licence');
 
 const DEFAULT_LOCAL = {
+  hdReviewed: false, // phone app: cameras switched to full quality once
   lang: 'bn',
   cameras: [], // {id, name, kind:'webcam'|'stream', deviceId, facing, url, preset, ip, user, pass, sub, bridgeId, enabled, fps}
   recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 250, visitGapMin: 2, sound: true, minFace: 45, learn: true },
@@ -149,7 +150,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
             ? { x: +c.zone.x, y: +c.zone.y, w: Math.min(+c.zone.w, 1 - +c.zone.x), h: Math.min(+c.zone.h, 1 - +c.zone.y) } : null,
           sceneHash: /^[0-9a-f]{16}$/.test(String(c.sceneHash || '')) ? String(c.sceneHash) : '',
           ip: String(c.ip || '').trim().slice(0, 100), user: String(c.user || '').slice(0, 100), pass: String(c.pass || '').slice(0, 200),
-          sub: c.sub !== false, facing: c.facing === 'user' ? 'user' : 'environment',
+          sub: c.sub !== false, hdAuto: !!c.hdAuto, hdOk: !!c.hdOk, facing: c.facing === 'user' ? 'user' : 'environment',
         }));
       }
       cur.bridgeHost = { enabled: !!(cur.bridgeHost && cur.bridgeHost.enabled) };

@@ -151,4 +151,18 @@ public class WifiCameraTest {
     public void scanRuns() throws Exception {
         assertNotNull(LanScanner.scan().getJSONArray("found"));
     }
+
+    /** Pictures handed to the page as image files: the newest few are kept, older ones are gone. */
+    @Test
+    public void frameStoreKeepsTheLatestPictures() {
+        long a = FrameStore.put("cam-t", new byte[] { 1 });
+        long b = FrameStore.put("cam-t", new byte[] { 2 });
+        assertEquals(a + 1, b);
+        assertEquals(2, FrameStore.get("cam-t", b)[0]);
+        assertEquals(1, FrameStore.get("cam-t", a)[0]);
+        for (int i = 0; i < 3; i++) FrameStore.put("cam-t", new byte[] { 9 });
+        assertTrue("an old picture is no longer kept", FrameStore.get("cam-t", a) == null);
+        FrameStore.forget("cam-t");
+        assertTrue(FrameStore.get("cam-t", b + 3) == null);
+    }
 }

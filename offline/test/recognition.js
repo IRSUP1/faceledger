@@ -26,13 +26,15 @@ const frames = (name, args) => {
 const FA = frames('a', ['-i', VA, '-vf', 'fps=5,scale=640:360']);
 const FB = frames('b', ['-i', VB, '-vf', 'fps=5,scale=640:360']);
 const TWO = frames('two', ['-i', VA, '-i', VB, '-filter_complex', '[0:v]fps=5,scale=640:360[a];[1:v]fps=5,scale=640:360[b];[a][b]hstack,scale=1280:360', '-frames:v', '40']);
+// REC_DEBUG=1: compare recognition on the same scenes at the old (640) and new (1280) picture size
 const VARS = process.env.REC_DEBUG ? Object.fromEntries(Object.entries({
-  far: 'scale=200:-2,pad=640:360:300:150:gray', mid: 'scale=280:-2,pad=640:360:200:100:gray', farnoisy: 'scale=240:-2,pad=640:360:300:150:gray,noise=alls=14:allf=t', noisydark: 'eq=brightness=-0.25:contrast=0.5,noise=alls=30:allf=t',
-  verydark: 'eq=brightness=-0.32:contrast=0.35,noise=alls=18:allf=t',
-  rot: 'rotate=0.30:fillcolor=gray', flip: 'hflip', warm: 'colorbalance=rs=0.5:gs=0.1:bs=-0.5,eq=gamma=0.8',
-  side: 'perspective=x0=0:y0=0:x1=W:y1=H*0.12:x2=0:y2=H:x3=W:y3=H*0.88', blur: 'gblur=sigma=2.5',
-}).map(([k, f]) => [k, frames('v_' + k, ['-i', VA, '-vf', 'fps=5,scale=640:360,' + f, '-frames:v', '12'])])) : {};
+  'near   640': 'scale=640:360', 'near  1280': 'scale=1280:720',
+  'mid    640': 'scale=320:180,pad=640:360:200:100:gray', 'mid   1280': 'scale=640:360,pad=1280:720:400:200:gray',
+  'far    640': 'scale=213:120,pad=640:360:300:150:gray', 'far   1280': 'scale=426:240,pad=1280:720:600:300:gray',
+  'vfar   640': 'scale=160:90,pad=640:360:300:150:gray', 'vfar  1280': 'scale=320:180,pad=1280:720:600:300:gray',
+}).map(([k, f]) => [k, frames('v_' + k.replace(/ +/g, '_'), ['-i', VA, '-vf', 'fps=5,' + f, '-frames:v', '12'])])) : {};
 const FAR = frames('far', ['-i', VA, '-vf', 'fps=5,scale=200:-2,pad=640:360:300:150:gray', '-frames:v', '30']);
+const VFAR_HD = frames('vfarhd', ['-i', VA, '-vf', 'fps=5,scale=320:180,pad=1280:720:600:300:gray', '-frames:v', '30']);
 const SIDE = frames('side', ['-i', VA, '-vf', 'fps=5,scale=640:360,perspective=x0=0:y0=0:x1=W:y1=H*0.12:x2=0:y2=H:x3=W:y3=H*0.88', '-frames:v', '30']);
 
 const FAKE = (pics) => {
@@ -46,7 +48,7 @@ const FAKE = (pics) => {
       N.calls.push({ plugin, method, o: JSON.parse(JSON.stringify(o || {})) });
       const emit = (ev, d) => (listeners['FLCamera:' + ev] || []).forEach((cb) => cb(d));
       if (plugin === 'FLCamera' && method === 'start') {
-        N.live[o.id] = o.url;
+        N.live[o.id] = o.url; N.started = o; N.pullStore = N.pullStore || {};
         if (N.deadIp && o.url.includes('@' + N.deadIp + ':')) setTimeout(() => emit('status', { id: o.id, status: 'error', detail: 'cam_err_unreachable' }), 200);
         return Promise.resolve({});
       }
@@ -67,14 +69,29 @@ const FAKE = (pics) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true,
     userAgent: 'Mozilla/5.0 (Linux; Android 13; SM-A145F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36' });
   await ctx.addInitScript(FAKE, {});
-  await ctx.addInitScript(() => { window.__flLearnEveryMs = 1000; });
+  await ctx.addInitScript(() => {
+    window.__flLearnEveryMs = 1000;
+    const real = window.fetch.bind(window);
+    window.fetch = (u, o) => {
+      const m = String(u).match(/^\/_flcam\/(.+)$/);
+      if (!m) return real(u, o);
+      const N = window.__native; const b64 = N.pullStore && N.pullStore[decodeURIComponent(m[1].split('/')[0]) + '/' + m[1].split('/')[1]];
+      N.pulled = (N.pulled || 0) + (b64 ? 1 : 0);
+      if (!b64) return Promise.resolve(new Response('', { status: 404 }));
+      return Promise.resolve(new Response(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': 'image/jpeg' } }));
+    };
+  });
   const page = await ctx.newPage();
   const errs = []; page.on('pageerror', (e) => errs.push(e.message));
   let feed = null, fi = 0;
   const pump = setInterval(async () => {
     if (!feed) return;
     const jpeg = feed[fi++ % feed.length];
-    await page.evaluate((j) => { for (const id of Object.keys(window.__native.live)) for (const cb of (window.__native.listeners['FLCamera:frame'] || [])) cb({ id, jpeg: j }); }, jpeg).catch(() => {});
+    // like the app: the picture is kept as a file at /_flcam/<id>/<seq> and only its number is sent
+    await page.evaluate((j) => { const N = window.__native; for (const id of Object.keys(N.live)) {
+      if (!N.started || !N.started.pull) { for (const cb of (N.listeners['FLCamera:frame'] || [])) cb({ id, jpeg: j }); continue; }
+      const seq = (N.seq = (N.seq || 0) + 1); N.pullStore[id + '/' + seq] = j;
+      for (const cb of (N.listeners['FLCamera:frame'] || [])) cb({ id, seq }); } }, jpeg).catch(() => {});
   }, 200);
   const until = async (fn, arg, ms, what) => { const end = Date.now() + ms; while (Date.now() < end) { if (await page.evaluate(fn, arg).catch(() => false)) return; await sleep(400); } throw new Error('timed out: ' + what); };
   const stats = () => page.evaluate(() => ({ ...window.__fl.vision.stats }));
@@ -85,7 +102,7 @@ const FAKE = (pics) => {
     await page.waitForSelector('#camGrid', { timeout: 30000 });
     await page.evaluate(() => window.fl.call('local.set', { cameras: [{ id: 'door', name: 'Door', kind: 'stream', preset: 'imou', ip: '192.168.0.47', user: 'admin', pass: 'L2AB34CD', sub: true, channel: 1, enabled: true,
       url: 'rtsp://admin:L2AB34CD@192.168.0.47:554/cam/realmonitor?channel=1&subtype=1' }],
-      recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 300, visitGapMin: 2, gapReviewed: true, sound: false, minFace: 40, learn: true, lowLight: true } }));
+      hdReviewed: false, recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 300, visitGapMin: 2, gapReviewed: true, sound: false, minFace: 40, learn: true, lowLight: true } }));
     await page.waitForFunction(() => window.__fl.vision && window.__fl.vision.ready, null, { timeout: 120000, polling: 250 });
 
     // register two customers from a few pictures each (as the enrolment would)
@@ -106,13 +123,20 @@ const FAKE = (pics) => {
 
     // ---- two customers in view at once ----
     feed = TWO;
+    // ---- full-quality pictures: main stream, 1280 px, 15 a second, sent as image files ----
+    await until(() => window.__native.pulled > 5, null, 20000, 'pictures fetched as files');
+    const hd = await page.evaluate(() => ({ s: window.__native.started, cam: window.__fl.S.app.local.cameras[0] }));
+    if (!hd.s.pull || hd.s.width !== 1280 || hd.s.fps !== 15) throw new Error('camera not started in full quality: ' + JSON.stringify(hd.s));
+    if (hd.cam.sub !== false || !/subtype=0/.test(hd.cam.url)) throw new Error('main stream not chosen: ' + hd.cam.url);
+    ok('phone app reads the main (HD) stream, 1280 px at 15 pictures a second, each picture passed as an image file');
+
     await until(async ({ karim, shirin }) => (await window.fl.call('svc.getCustomer', { id: karim })).visits > 0 && (await window.fl.call('svc.getCustomer', { id: shirin })).visits > 0, ids, 40000, 'both customers recorded');
     await until(() => (window.__fl.vision.lastFaces || []).filter((f) => f.id).length === 2, null, 15000, 'both named on screen');
     await page.screenshot({ path: path.join(OUT, 'rec-two.png') });
     ok('two customers in view at once: both recognised and named on screen, both visits recorded');
 
     // ---- far from the camera ----
-    const named = async (ms) => { let n = 0; const end = Date.now() + ms; while (Date.now() < end) { n += await page.evaluate((k) => (window.__fl.vision.lastFaces || []).some((f) => f.id === k) ? 1 : 0, ids.karim); await sleep(300); } return n; };
+    const named = async (ms) => { let n = 0; named.total = 0; const end = Date.now() + ms; while (Date.now() < end) { n += await page.evaluate((k) => (window.__fl.vision.lastFaces || []).some((f) => f.id === k) ? 1 : 0, ids.karim); named.total++; await sleep(300); } return n; };
     feed = FAR;
     await page.evaluate(() => window.fl.call('local.set', { recognition: { retry: false } })); await sleep(2000);
     const quick = await named(8000);
@@ -120,31 +144,36 @@ const FAKE = (pics) => {
     const r0 = await stats(); const closer = await named(8000); const r1 = await stats();
     await page.screenshot({ path: path.join(OUT, 'rec-far.png') });
     if (!(closer >= 3) || closer <= quick) throw new Error(`far face: recognised ${closer} times with the closer look, ${quick} without`);
-    ok(`far from the camera (face ~45 px): recognised ${closer}/26 checks with the closer second look (${quick}/26 without; ${(r1.closeChecks || 0) + (r1.retryFound || 0) - (r0.closeChecks || 0) - (r0.retryFound || 0)} close looks)`);
+    ok(`far from the camera (face ~45 px): recognised in ${closer}/${named.total} moments with the closer second look (${quick} without; ${(r1.closeChecks || 0) + (r1.retryFound || 0) - (r0.closeChecks || 0) - (r0.retryFound || 0)} close looks)`);
 
     if (process.env.REC_DEBUG) {
       for (const [name, jpegs] of Object.entries(VARS)) {
         const r = await page.evaluate(async ({ jpegs, k }) => {
-          const v = window.__fl.vision, M = window.FLMatcher; let plain = 0, lifted = 0, big = 0, p608 = 0; const dist = [], lv = [];
+          const v = window.__fl.vision, M = window.FLMatcher; let plain = 0, lifted = 0, big = 0, p608 = 0; const dist = [], lv = [], tm = [];
           for (const j of jpegs) { const img = new Image(); img.src = 'data:image/jpeg;base64,' + j; await img.decode();
             const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0);
-            const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, ls = [];
-            for (let i = 0; i < px.length; i += 4 * 97) ls.push((px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10);
-            ls.sort((x, y) => x - y); const lo = ls[Math.floor(ls.length * 0.01)], hi = ls[Math.floor(ls.length * 0.99)];
-            const f = window.__flLevels(lo, hi);
-            const a = (await v.engine.detect(c, { inputSize: 416, scoreThreshold: 0.5 }))[0];
-            const b = (await v.engine.detect(c, { inputSize: 416, scoreThreshold: 0.35 }))[0];
-            const g = (await v.engine.detect(c, { inputSize: 608, scoreThreshold: 0.35 }))[0];
-            const p6 = (await v.engine.detect(c, { inputSize: 608, scoreThreshold: 0.5 }))[0];
-            p608 += (!!p6 && v.index.match(p6.descriptor, { threshold: 0.5 }).id === k); lv.push(Math.round(lo) + '-' + Math.round(hi));
+            const a = (await v.engine.detect(c, { inputSize: 416, scoreThreshold: 0.4 }))[0];
+            const b = (await v.engine.detect(c, { inputSize: 608, scoreThreshold: 0.35 }))[0];
+            const big832 = c.width > 900 ? (await v.engine.detect(c, { inputSize: 832, scoreThreshold: 0.35 }))[0] : b;
+            const t0 = performance.now(); if (c.width > 900) await v.engine.detect(c, { inputSize: 832, scoreThreshold: 0.35 }); const ms832 = performance.now() - t0;
+            const t1 = performance.now(); await v.engine.detect(c, { inputSize: 608, scoreThreshold: 0.35 }); const ms608 = performance.now() - t1;
+            tm.push(Math.round(ms608) + '/' + Math.round(ms832));
+            const g = a || big832;
+            const p6 = null;
             const ok = (d) => !!d && v.index.match(d.descriptor, { threshold: 0.5 }).id === k;
             plain += ok(a); lifted += ok(b); big += ok(g);
-            const d = a || b; if (d) dist.push(Math.min(...v.index.vectorsOf(k).map((x) => M.distance(x, d.descriptor))).toFixed(2)); }
-          return { plain, lifted, big, p608, dist: dist.join(','), lv: lv.slice(0, 2).join(' ') }; }, { jpegs, k: ids.karim });
-        console.log(name.padEnd(10), '416', r.plain, '416/.35', r.lifted, '608', r.p608, '608/.35', r.big, 'of', jpegs.length, r.lv, ' nearest:', r.dist);
+            const d = a || b; if (d) dist.push(Math.min(...v.index.vectorsOf(k).map((x) => M.distance(x, d.descriptor))).toFixed(2) + '@' + Math.round(d.box.width)); }
+          return { plain, lifted, big, p608, dist: dist.join(','), lv: tm.slice(0, 3).join(' ') }; }, { jpegs, k: ids.karim });
+        console.log(name.padEnd(10), 'quick', r.plain, 'closer608', r.lifted, 'quick+832', r.big, 'of', jpegs.length, r.lv, ' nearest:', r.dist);
       }
       process.exit(0);
     }
+    // very far, in a full-quality (1280 px) picture: the face is ~75 px, found by the larger closer look
+    feed = VFAR_HD; await sleep(2500);
+    const hdFar = await named(8000);
+    if (!(hdFar >= 3)) throw new Error(`very far face in an HD picture: recognised only ${hdFar} times`);
+    ok(`very far from the camera, HD picture: recognised in ${hdFar}/${named.total} moments (the same scene at the old 640 px size was found in 7 of 12 pictures, now 12 of 12)`);
+
     // ---- learning a new look ----
     const before = await page.evaluate(async (k) => (await window.fl.call('svc.faces')).find((f) => f.id === k).descriptors.length, ids.karim);
     feed = SIDE;

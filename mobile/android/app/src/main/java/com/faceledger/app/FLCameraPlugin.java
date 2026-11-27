@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Wi-Fi cameras for the FaceLedger page (offline/src/cameras.js):
- *   start({id, url, fps, width})  begin sending "frame" {id, jpeg(base64)} and "status" {id, status, detail}
+ *   start({id, url, fps, width, pull})  begin sending "frame" {id, jpeg(base64)} and "status" {id, status, detail};
+ *                                 with pull: "frame" {id, seq}, the picture itself at /_flcam/<id>/<seq> (see FrameStore)
  *   ack({id})                     the page finished the last picture; the next may be sent
  *   stop({id}), snapshot({url}) -> {jpeg}, scan() -> {found:[{ip, ports, guess}]}
  */
@@ -43,13 +44,15 @@ public class FLCameraPlugin extends Plugin {
             return;
         }
         stopSource(id);
+        final boolean pull = Boolean.TRUE.equals(call.getBoolean("pull", false));
         FrameSource.Sink sink = new FrameSource.Sink() {
             @Override
             public void frame(byte[] jpeg) {
                 if (!sources.containsKey(id)) return;
                 JSObject o = new JSObject();
                 o.put("id", id);
-                o.put("jpeg", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+                if (pull) o.put("seq", FrameStore.put(id, jpeg));
+                else o.put("jpeg", Base64.encodeToString(jpeg, Base64.NO_WRAP));
                 notifyListeners("frame", o);
             }
 
@@ -158,6 +161,7 @@ public class FLCameraPlugin extends Plugin {
     }
 
     private void stopSource(String id) {
+        FrameStore.forget(id);
         FrameSource old = sources.remove(id);
         if (old != null) old.stop();
     }

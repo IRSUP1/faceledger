@@ -30,7 +30,7 @@ const FAKE = (jpeg) => {
         { ip: '192.168.0.47', ports: [554, 37777], guess: 'imou' },          // the shop's camera
       ] });
       if (plugin === 'FLCamera' && method === 'snapshot') {
-        const good = o.url === `rtsp://admin:${window.__native.goodPass}@192.168.0.47:554/cam/realmonitor?channel=1&subtype=1`;
+        const good = o.url === `rtsp://admin:${window.__native.goodPass}@192.168.0.47:554/cam/realmonitor?channel=1&subtype=0` || o.url === `rtsp://admin:${window.__native.goodPass}@192.168.0.47:554/cam/realmonitor?channel=1&subtype=1`;
         return new Promise((res, rej) => setTimeout(() => (good ? res({ jpeg }) : rej(new Error('cam_err_auth'))), good ? 600 : 300));
       }
       return Promise.resolve({});
@@ -83,7 +83,7 @@ const FAKE = (jpeg) => {
     if (tried.includes('192.168.0.1')) throw new Error('tried the router');
     await page.screenshot({ path: path.join(OUT, 'st-connected.png') });
     await page.click('#camSave');
-    await until(page, async () => ((await window.fl.call('local.get')).cameras || []).some((c) => c.url === 'rtsp://admin:L2AB34CD@192.168.0.47:554/cam/realmonitor?channel=1&subtype=1'), null, 10000, 'camera saved');
+    await until(page, async () => ((await window.fl.call('local.get')).cameras || []).some((c) => c.url === 'rtsp://admin:L2AB34CD@192.168.0.47:554/cam/realmonitor?channel=1&subtype=0'), null, 10000, 'camera saved');
     ok('right sticker -> found on 192.168.0.47 among 2 cameras, picture shown, saved');
 
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));

@@ -703,6 +703,7 @@
     if (vision.ready && (!S.app.locked || keepWatching())) { reloadFaces(); vision.start(); }
   }
   function applyCameras() {
+    if (hdOnce()) return; // saved; the cameras restart with the new setting
     const host = $('#camGrid');
     if (!host || !vision) return;
     S.camKey = camKey();
@@ -2194,9 +2195,40 @@
   const camDown = new Map(), refindAt = new Map();
   let refinding = false;
   if (window.fl && window.fl.on) window.fl.on('cam-status', (id, st) => {
-    if (st === 'live') { camDown.delete(id); setTimeout(() => rememberScene(id), window.__flSceneAfterMs || 20000); }
-    else if (st === 'error' && !camDown.has(id)) camDown.set(id, Date.now());
+    if (st === 'live') { camDown.delete(id); setTimeout(() => rememberScene(id), window.__flSceneAfterMs || 20000); hdWorked(id); }
+    else if (st === 'error') { if (!camDown.has(id)) camDown.set(id, Date.now()); hdFailed(id); }
   });
+
+  // ---------- phone app: full-quality picture (the camera's main stream) ----------
+  // Sharper on screen and faces twice as big for recognition. Turned on once for up to two cameras
+  // (a phone decodes only a few HD videos at once); a camera that cannot send it falls back to the
+  // lighter stream by itself.
+  const MAX_HD = 2;
+  function hdOnce() {
+    if (!NATIVE || !S.app || S.app.local.hdReviewed || !can('cameras.manage')) return false;
+    const cams = (S.app.local.cameras || []).map((c) => ({ ...c }));
+    let hd = 0;
+    for (const c of cams) {
+      const pr = CAM_PRESETS[c.preset];
+      if (c.kind !== 'stream' || !pr || !pr.sub || c.enabled === false) continue;
+      if (hd < MAX_HD) { if (c.sub !== false) { c.sub = false; c.url = pr.url(c); c.hdAuto = true; } hd++; }
+    }
+    saveLocal({ cameras: cams, hdReviewed: true });
+    return true;
+  }
+  function hdWorked(id) {
+    const c = (S.app && S.app.local.cameras || []).find((x) => x.id === id);
+    if (c && c.hdAuto && !c.hdOk && c.sub === false) saveLocal({ cameras: S.app.local.cameras.map((x) => (x.id === id ? { ...x, hdOk: true } : x)) });
+  }
+  function hdFailed(id) {
+    const c = (S.app && S.app.local.cameras || []).find((x) => x.id === id);
+    const pr = c && CAM_PRESETS[c.preset];
+    if (!c || !pr || !pr.sub || c.sub !== false || c.hdOk || !c.hdAuto || !can('cameras.manage')) return;
+    // never worked in full quality: back to the lighter stream, which this camera did send before
+    const back = { ...c, sub: true, hdAuto: false }; back.url = pr.url(back);
+    saveLocal({ cameras: S.app.local.cameras.map((x) => (x.id === id ? back : x)) });
+    toast(`${c.name}: ${t('cam_hd_fallback')}`);
+  }
   async function rememberScene(id) {
     if (!S.app || !can('cameras.manage')) return;
     // a quiet moment only: saving settings redraws the screen
@@ -2396,7 +2428,7 @@
       $('#addStream').onclick = () => {
         read();
         const online = bridgeList.find((b) => b.online) || bridgeList[0];
-        cams.push({ id: crypto.randomUUID(), name: t('cam_wifi_name') + ' ' + (cams.length + 1), kind: 'stream', preset: 'imou', ip: '', user: 'admin', pass: '', sub: true, url: '', fps: 4, enabled: true, bridgeId: ONLINE_WEB && online ? online.id : '' });
+        cams.push({ id: crypto.randomUUID(), name: t('cam_wifi_name') + ' ' + (cams.length + 1), kind: 'stream', preset: 'imou', ip: '', user: 'admin', pass: '', sub: !NATIVE || cams.filter((x) => x.kind === 'stream' && x.sub === false).length >= MAX_HD, hdAuto: NATIVE, url: '', fps: 4, enabled: true, bridgeId: ONLINE_WEB && online ? online.id : '' });
         draw();
       };
       $$('.cpreset', body).forEach((sel) => (sel.onchange = () => {

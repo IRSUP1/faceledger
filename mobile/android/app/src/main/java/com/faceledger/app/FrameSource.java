@@ -31,7 +31,7 @@ abstract class FrameSource {
 
     FrameSource(String url, int fps, int width, Sink sink) {
         this.url = url;
-        this.fps = Math.max(1, Math.min(10, fps));
+        this.fps = Math.max(1, Math.min(15, fps));
         this.width = Math.max(160, Math.min(1920, width));
         this.sink = sink;
     }
