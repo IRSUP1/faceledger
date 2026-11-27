@@ -22,5 +22,7 @@
   "33": "Not published (a picture freeze found by the tests; fixed in b034).",
   "35": "Not published (a test failed). Same changes are in b036.",
   "36": "Every visit is recorded: a new visit is counted whenever a customer is seen again after being out of the camera's sight for 2 minutes (was: once per 10 minutes). Report tab: 'Show all visits'. The owner can delete visit history: one visit, all visits of a customer (Report tab), or all visits of the shop (Settings > Privacy). Accounts and purchases are never deleted.",
-  "37": "More reliable face recognition: every customer in view is recognised and recorded (not only the nearest); customers far from the camera are found with a closer second look; each face is judged over several moments, averaged, so poor light or an angle causes fewer misses; the app learns a customer's other looks (head turned, other light) when it is certain, and keeps it safe from mix-ups; no more 'new customer' prompts for someone it is only unsure about. Settings > Recognition has a switch for learning."
+  "37": "More reliable face recognition: every customer in view is recognised and recorded (not only the nearest); customers far from the camera are found with a closer second look; each face is judged over several moments, averaged, so poor light or an angle causes fewer misses; the app learns a customer's other looks (head turned, other light) when it is certain, and keeps it safe from mix-ups; no more 'new customer' prompts for someone it is only unsure about. Settings > Recognition has a switch for learning.",
+  "38": "Not published (GitHub storage was full; fixed in b039).",
+  "39": "Same app as b037. Behind the scenes: builds no longer fill the GitHub storage, and only the newest 5 versions are kept here."
 }

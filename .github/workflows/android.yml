@@ -25,7 +25,6 @@ on:
 
 permissions:
   contents: write   # lets the build publish the APK as a downloadable release
-  actions: write    # lets it delete its own build files once the release has the APK
 
 jobs:
   apk:
@@ -72,13 +71,22 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: faceledger-debug-apk
-          retention-days: 1   # the release keeps the APK; this copy is only passed to the publish step
-          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+      # The APK goes into a hidden draft release (release files do not use the Actions storage quota).
+      # It becomes public in the publish job, only after the camera tests pass.
+      - name: Keep the APK in a draft release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          N=${{ github.run_number }}
+          NAME="FaceLedger-$(printf 'b%03d' "$N")-v$(node -p "require('./offline/package.json').version")-$(TZ=Asia/Dhaka date +%Y-%m-%d).apk"
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "$NAME"
+          for try in 1 2 3 4 5 6; do
+            gh release create "build-$N" "$NAME" --draft --target "${{ github.sha }}" --title "FaceLedger build $N (testing)" --notes "Being tested." && break
+            [ "$try" = 6 ] && exit 1
+            echo "GitHub did not accept the release (try $try), retrying in $((try * 20)) s"; sleep $((try * 20))
+          done
 
   # Proves the native Wi-Fi camera reader on a real Android system: an emulator reads a
   # password-protected RTSP camera (like an Imou Ranger) and an MJPEG phone-webcam feed,
@@ -160,7 +168,7 @@ jobs:
             cd mobile/android && chmod +x gradlew && ./gradlew connectedDebugAndroidTest --no-daemon || (adb exec-out screencap -p > ../../emu-fail.png; adb logcat -d > ../../logcat.txt; grep -iE "FLTest|Capacitor|chromium|webview|lowmemorykiller|lmkd|crash|fatal|ANR" ../../logcat.txt | tail -n 400; exit 1)
             adb logcat -d -s FLTest:I | tail -n 40
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
         with:
           name: emulator-diagnostics
           retention-days: 3
@@ -182,9 +190,6 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0   # tags and history, for "what's new since the last build"
-      - uses: actions/download-artifact@v4
-        with:
-          name: faceledger-debug-apk
       # Publish the APK as a release, named so the builds sort in order:
       #   FaceLedger-b018-v1.2.0-2026-11-25.apk  (b = build number, zero-padded)
       - name: Publish release
@@ -198,7 +203,6 @@ jobs:
           D=$(TZ=Asia/Dhaka date +%Y-%m-%d)
           WHEN=$(TZ=Asia/Dhaka date '+%-d %b %Y, %-I:%M %p')
           NAME="FaceLedger-$B-v$V-$D.apk"
-          cp app-debug.apk "$NAME"
           NOTE=$(node -e "const n=require('./.github/release-notes.json');process.stdout.write(n['$N']||'')")
           PREV=$(git tag -l 'build-*' | sed 's/build-//' | sort -n | awk -v n="$N" '$1<n' | tail -1)
           {
@@ -210,24 +214,25 @@ jobs:
             fi
             echo "Install: open this page on the phone, tap $NAME, then open it. It installs over older versions and keeps your data."
           } > notes.md
-          # GitHub's API sometimes answers 5xx for a while: retry instead of losing the release
+          # make the tested draft public (GitHub's API sometimes answers 5xx for a while: retry)
           for try in 1 2 3 4 5 6; do
-            if gh release view "build-$N" >/dev/null 2>&1; then
-              gh release upload "build-$N" "$NAME" --clobber && break
-            elif gh release create "build-$N" "$NAME" --target "${{ github.sha }}" \
-                --title "FaceLedger $B · v$V · $WHEN" --notes-file notes.md --latest; then break; fi
+            gh release edit "build-$N" --draft=false --latest --title "FaceLedger $B · v$V · $WHEN" --notes-file notes.md && break
             [ "$try" = 6 ] && exit 1
-            echo "GitHub did not accept the release (try $try), retrying in $((try * 20)) s"; sleep $((try * 20))
+            echo "GitHub did not accept the change (try $try), retrying in $((try * 20)) s"; sleep $((try * 20))
           done
       - name: Keep only the latest 5 releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/arrange-releases.py --keep 5 || true
-      - name: Free storage (the release has the APK; delete this run's copy)
-        if: always()
+
+  # a test failed: throw the hidden draft away (nothing was published)
+  discard:
+    needs: [apk, camera-test]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" -q '.artifacts[].id'); do
-            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
-          done
+          GH_REPO: ${{ github.repository }}
+        run: gh release delete "build-${{ github.run_number }}" --yes || true

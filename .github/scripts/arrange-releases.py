@@ -30,7 +30,7 @@ def main():
     rels = json.loads(gh(f'repos/{REPO}/releases?per_page=100'))
     keep = int(sys.argv[sys.argv.index('--keep') + 1]) if '--keep' in sys.argv else 0
     if keep:
-        builds = sorted((int(m.group(1)), r) for r in rels for m in [re.fullmatch(r'build-(\d+)', r['tag_name'])] if m)
+        builds = sorted((int(m.group(1)), r) for r in rels if not r['draft'] for m in [re.fullmatch(r'build-(\d+)', r['tag_name'])] if m)
         for n, r in builds[:-keep]:
             gh('-X', 'DELETE', f"repos/{REPO}/releases/{r['id']}")
             subprocess.run(['gh', 'api', '-X', 'DELETE', f"repos/{REPO}/git/refs/tags/{r['tag_name']}"], capture_output=True)
