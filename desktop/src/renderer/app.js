@@ -711,6 +711,100 @@
     const cams = (S.app.local.cameras || []).filter((c) => c.enabled && !(S.scanPause && c.kind === 'webcam'));
     vision.setCameras(cams, host);
     $('#camsEmpty').classList.toggle('hidden', cams.length > 0);
+    for (const [id, r] of S.rec) vision.setRecording && vision.setRecording(id, r.since || 0);
+    renderRecBar();
+  }
+
+  // ---------- recording (Android app, Wi-Fi cameras) ----------
+  // S.rec: camera id -> { on, since, waiting }
+  S.rec = new Map();
+  const recCams = () => (NATIVE && S.app ? (S.app.local.cameras || []).filter((c) => c.enabled && c.kind === 'stream' && /^rtsp:/i.test(c.url || '')) : []);
+  const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+  function renderRecBar() {
+    const bar = $('#recBar');
+    if (!bar) return;
+    const cams = recCams();
+    bar.classList.toggle('hidden', !cams.length);
+    bar.innerHTML = cams.map((c) => {
+      const r = S.rec.get(c.id);
+      if (r && (r.on || r.waiting)) return `<button type="button" class="rec-btn on" data-rec="${esc(c.id)}"><span class="rec-dot"></span><b>${esc(c.name)}</b> <span class="rec-time">${r.waiting ? t('rec_waiting') : clock(Date.now() - r.since)}</span><span class="rec-stop">${t('rec_stop')}</span></button>`;
+      return `<button type="button" class="rec-btn" data-rec="${esc(c.id)}"><span class="rec-dot off"></span>${t('rec_record', { name: esc(c.name) })}</button>`;
+    }).join('');
+    $$('[data-rec]', bar).forEach((b) => (b.onclick = () => toggleRec(b.dataset.rec)));
+  }
+  async function toggleRec(id) {
+    const c = recCams().find((x) => x.id === id);
+    if (!c) return;
+    const r = S.rec.get(id);
+    try {
+      if (r && (r.on || r.waiting)) {
+        await fl.call('rec.stop', { id });
+        S.rec.delete(id); if (vision && vision.setRecording) vision.setRecording(id, 0);
+        fl.call('svc.logRecording', { action: 'stopped', camera: c.name }).catch(() => {});
+      } else {
+        S.rec.set(id, { on: false, waiting: true, since: Date.now() });
+        await fl.call('rec.start', { id, name: c.name });
+        fl.call('svc.logRecording', { action: 'started', camera: c.name }).catch(() => {});
+      }
+    } catch (e) {
+      S.rec.delete(id);
+      const m = String(e.message || e);
+      toast(/^[a-z_]+$/.test(m) ? t(m) : m);
+    }
+    renderRecBar();
+  }
+  if (window.fl && window.fl.on) window.fl.on('cam-recording', (id, d) => {
+    const c = (S.app && S.app.local.cameras || []).find((x) => x.id === id);
+    const name = c ? c.name : '';
+    const was = S.rec.get(id);
+    if (d.on) {
+      const since = was && was.since ? was.since : Date.now();
+      S.rec.set(id, { on: true, since });
+      if (vision && vision.setRecording) vision.setRecording(id, since);
+      if (!was || !was.on) toast(t('rec_started', { name, size: `${d.width}×${d.height} · ${d.fps} fps` }));
+    } else if (d.reason === 'rec_waiting') {
+      S.rec.set(id, { on: false, waiting: true, since: was ? was.since : Date.now() });
+    } else {
+      S.rec.delete(id);
+      if (vision && vision.setRecording) vision.setRecording(id, 0);
+      if (d.reason === 'rec_storage_full') alert(t('rec_storage_full', { name }));
+      else if (d.reason && d.reason !== 'stopped') toast(`${name}: ${t(d.reason)}`);
+      else if (d.ms) toast(t('rec_saved', { name, time: clock(d.ms) }));
+    }
+    renderRecBar();
+  });
+  setInterval(() => { if ([...S.rec.values()].some((r) => r.on)) $$('#recBar .rec-btn.on').forEach((b) => { const r = S.rec.get(b.dataset.rec); const tm = $('.rec-time', b); if (r && r.on && tm) tm.textContent = clock(Date.now() - r.since); }); }, 1000);
+
+  const fmtDateTime = (ts) => fmtDate(ts, { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + fmtTime(ts);
+  async function setRecordings(body) {
+    body.innerHTML = `<h2>${t('set_recordings')}</h2><p class="muted">${t('rec_loading')}</p>`;
+    let res;
+    try { res = await fl.call('rec.list'); } catch (e) { body.innerHTML = `<h2>${t('set_recordings')}</h2><p class="muted">${t('rec_not_supported')}</p>`; return; }
+    const mb = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(0.1, b / 1e6).toFixed(1) + ' MB');
+    const list = res.list || [];
+    const camOf = (n) => n.replace(/^FaceLedger /, '').replace(/ \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.mp4$/, '');
+    const canDel = can('cameras.manage');
+    body.innerHTML = `<h2>${t('set_recordings')}</h2>
+      <p class="muted" style="margin-top:-6px">${t('rec_intro')}</p>
+      <p><b>${t('rec_space', { used: mb(res.used || 0), free: mb(res.free || 0) })}</b></p>
+      ${list.length ? `<div class="rec-list">${list.map((r, i) => `<div class="rec-row" data-i="${i}">
+          <div class="b"><b>${esc(camOf(r.name))}</b><small>${esc(fmtDateTime(r.at))} · ${clock(r.duration || 0)} · ${mb(r.size || 0)}</small></div>
+          <button type="button" data-ract="open">${t('rec_play')}</button><button type="button" data-ract="share">${t('rec_share')}</button>
+          ${canDel ? `<button type="button" class="danger" data-ract="del">${t('rec_delete')}</button>` : ''}</div>`).join('')}</div>`
+        : `<p class="muted">${t('rec_none')}</p>`}`;
+    $$('[data-ract]', body).forEach((b) => (b.onclick = async () => {
+      const r = list[+b.closest('.rec-row').dataset.i];
+      try {
+        if (b.dataset.ract === 'open') await fl.call('rec.open', { uri: r.uri });
+        else if (b.dataset.ract === 'share') await fl.call('rec.share', { uri: r.uri, name: r.name });
+        else if (confirm(t('rec_delete_confirm', { name: camOf(r.name), when: fmtDateTime(r.at) }))) {
+          await fl.call('rec.delete', { uri: r.uri });
+          fl.call('svc.logRecording', { action: 'deleted', camera: camOf(r.name), file: r.name }).catch(() => {});
+          toast(t('rec_deleted'));
+          setRecordings(body);
+        }
+      } catch (e) { const m = String(e.message || e); toast(/^[a-z_]+$/.test(m) ? t(m) : m); }
+    }));
   }
   function setVisionMsg(m) { const el = $('#visionMsg'); if (el) { el.textContent = m; el.classList.toggle('hidden', !m); } }
 
@@ -809,6 +903,7 @@
       <div class="counter-left">
         <div class="cams-wrap">
           <div class="cam-grid" id="camGrid" data-n="1"></div>
+          <div class="rec-bar hidden" id="recBar"></div>
           <div class="cams-empty" id="camsEmpty"><b>${t('cam_off')}</b><span>${t(PHONE ? 'cam_off_hint_phone' : 'cam_off_hint')}</span>${can('cameras.manage') ? `<div class="row-btns">${PHONE ? `<button class="primary" id="usePhoneCam">${t('cam_use_phone')}</button>` : ''}<button id="goCams">${t(PHONE ? 'cam_add_wifi_short' : 'set_cameras')}</button></div>` : ''}</div>
           <div class="vision-msg hidden" id="visionMsg"></div>
           <div class="unknown-bar hidden" id="unkBar"><img id="unkImg" alt=""><div class="t">${t('new_face')}</div>
@@ -1821,7 +1916,7 @@
 
   // ---------- settings ----------
   function settingsTabs() {
-    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['products', 'set_products', can('product.manage') && hasFeature('inventory')], ['suppliers', 'set_suppliers', can('product.manage') && hasFeature('inventory')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')], ['privacy', 'set_privacy', true], ['background', 'set_background', NATIVE && can('cameras.manage')],
+    const tabs = [['about', 'set_about', true], ['shop', 'set_shop', can('settings.manage')], ['products', 'set_products', can('product.manage') && hasFeature('inventory')], ['suppliers', 'set_suppliers', can('product.manage') && hasFeature('inventory')], ['cameras', 'set_cameras', can('cameras.manage')], ['recognition', 'set_recognition', can('cameras.manage')], ['privacy', 'set_privacy', true], ['background', 'set_background', NATIVE && can('cameras.manage')], ['recordings', 'set_recordings', NATIVE && can('cameras.manage')],
       ['staff', 'set_staff', can('staff.manage')], ['sms', 'set_sms', can('settings.manage')], ['printer', 'set_printer', can('cameras.manage')], ['backup', 'set_backup', can('backup.manage')], ['activity', 'set_activity', can('settings.manage')]];
     return tabs.filter((x) => x[2]);
   }
@@ -1838,7 +1933,7 @@
       bar.onclick = () => { S.settingsOpen = false; renderSettings(); };
       body.before(bar);
     }
-    const fn = { about: setAbout, shop: setShop, products: setProducts, suppliers: setSuppliers, cameras: setCameras, background: setBackground, recognition: setRecognition, privacy: setPrivacy, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
+    const fn = { about: setAbout, shop: setShop, products: setProducts, suppliers: setSuppliers, cameras: setCameras, background: setBackground, recordings: setRecordings, recognition: setRecognition, privacy: setPrivacy, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
     try { await fn(body); } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   }
   // ---------- phone app: keep running in the background ----------

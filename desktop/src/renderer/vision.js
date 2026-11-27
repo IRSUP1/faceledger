@@ -375,7 +375,14 @@
         }
       }
       const n = (v) => Math.round(v * 10) / 10;
-      return { show: true, x: n(r.left), y: n(r.top), w: n(r.width), h: n(r.height), cx: n(L), cy: n(T), cw: n(R - L), ch: n(B - T), dpr: devicePixelRatio || 1, name: this.cam.name || '' };
+      return { show: true, x: n(r.left), y: n(r.top), w: n(r.width), h: n(r.height), cx: n(L), cy: n(T), cw: n(R - L), ch: n(B - T), dpr: devicePixelRatio || 1, name: this.cam.name || '', rec: this.recSince || 0 };
+    }
+    /** Recording: a red REC badge with the time (here and on the app's own video view). */
+    setRecording(since) {
+      this.recSince = since || 0;
+      let b = this.el.querySelector('.cam-rec');
+      if (!this.recSince) { if (b) b.remove(); return; }
+      if (!b) { b = document.createElement('div'); b.className = 'cam-rec'; b.innerHTML = '<i></i>REC'; this.el.appendChild(b); }
     }
     destroy() {
       if (this.nativeVideo && root.fl.videoPlace) root.fl.videoPlace(this.cam.id, { show: false });
@@ -387,6 +394,7 @@
   }
 
   class Vision {
+    setRecording(id, since) { const v = this.views.get(id); if (v) v.setRecording(since); if (this.nativeSchedule) this.nativeSchedule(); }
     /** Keep the app's video views exactly over their tiles: on scroll, resize, any change on the page. */
     watchNativeVideo() {
       if (this.nativeWatch) return;

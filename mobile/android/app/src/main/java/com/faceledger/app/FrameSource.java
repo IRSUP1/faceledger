@@ -59,6 +59,11 @@ abstract class FrameSource {
         for (;;) { int n = inFlight.get(); if (n <= 0 || inFlight.compareAndSet(n, n - 1)) return; } // (updateAndGet needs Android 7)
     }
 
+    /** Recording (Wi-Fi cameras): see Recorder. */
+    void startRecording(String name, Recorder.Listener l) { l.ended(null, "rec_not_supported"); }
+    void stopRecording() { }
+    boolean recording() { return false; }
+
     abstract void start();
 
     abstract void stop();

@@ -69,6 +69,7 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
     });
     cap.addListener('FLCamera', 'status', (d) => { if (d && running.has(d.id) && d.status !== 'live') setStatus(d.id, d.status, d.detail); });
     // what the camera really sends (picture size, pictures per second), measured on the phone
+    cap.addListener('FLCamera', 'recording', (d) => { if (d) emit('cam-recording', d.id, d); });
     cap.addListener('FLCamera', 'info', (d) => { if (d && running.has(d.id)) emit('cam-info', d.id, { width: d.width, height: d.height, fps: d.fps }); });
   }
 
@@ -80,6 +81,13 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
     if (placed.get(id) === key) return; // unchanged
     placed.set(id, key);
     cap.nativePromise('FLCamera', 'view', { id, ...r }).catch(() => {});
+  }
+  // Android app: recording (see Recorder.java)
+  function rec(method, o) {
+    const cap = nativeCap();
+    if (!cap) return Promise.reject(new Error('rec_not_supported'));
+    nativeListeners(cap);
+    return cap.nativePromise('FLCamera', method, o || {});
   }
   function overlay(id, o) { const cap = nativeCap(); if (cap) cap.nativePromise('FLCamera', 'overlay', { id, ...o }).catch(() => {}); }
   function startNative(cap, c) {
@@ -203,7 +211,7 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
     } catch (e) { return { native: false, available: false }; }
   }
 
-  return { sync, stopAll, ack, snapshot, scan, helperInfo, place, overlay, status: () => Object.fromEntries(status) };
+  return { sync, stopAll, ack, snapshot, scan, helperInfo, place, overlay, rec, status: () => Object.fromEntries(status) };
 }
 
 export const _test = { splitJpegs };

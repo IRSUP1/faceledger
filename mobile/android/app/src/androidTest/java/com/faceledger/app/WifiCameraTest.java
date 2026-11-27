@@ -230,4 +230,69 @@ public class WifiCameraTest {
             screen.close();
         }
     }
+
+    /**
+     * Recording: the camera is recorded to MP4 files with the hardware encoder; a new file starts after
+     * the segment time (here 2.5 s instead of 15 minutes); every file plays and has the camera's size.
+     */
+    @Test
+    public void recordsCameraToPlayableFiles() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String url = arg("rtspUrl", "rtsp://shop:L2AB34@10.0.2.2:8554/cam");
+        Collector c = new Collector(1_000_000);
+        c.src = FrameSource.create(ctx, url, 5, 640, c);
+        c.src.id = "trec";
+        final CountDownLatch started = new CountDownLatch(1), ended = new CountDownLatch(1);
+        final String[] reason = new String[1];
+        final Recorder[] rec = new Recorder[1];
+        Recorder.segmentMsForTests = 2500;
+        c.src.start();
+        try {
+            long end = SystemClock.elapsedRealtime() + 60_000;
+            while (SystemClock.elapsedRealtime() < end && !c.statuses.toString().contains("live")) SystemClock.sleep(200);
+            SystemClock.sleep(2500); // the picture rate is measured first
+            c.src.startRecording("Test Rec", new Recorder.Listener() {
+                @Override public void started(Recorder r) { rec[0] = r; started.countDown(); }
+                @Override public void ended(Recorder r, String why) { reason[0] = why; ended.countDown(); }
+            });
+            assertTrue("recording started; ended: " + reason[0], started.await(20, TimeUnit.SECONDS));
+            assertTrue(c.src.recording());
+            SystemClock.sleep(7000);
+            c.src.stopRecording();
+            assertTrue("recording finished", ended.await(20, TimeUnit.SECONDS));
+        } finally {
+            c.src.stop();
+            Recorder.segmentMsForTests = 0;
+        }
+        android.util.Log.i("FLTest", "RECORDING: " + rec[0].width + "x" + rec[0].height + " " + rec[0].fps + " fps, " + rec[0].files + " files, " + rec[0].bytes + " bytes, end: " + reason[0]);
+        assertEquals("stopped", reason[0]);
+        assertTrue("a new file every segment: " + rec[0].files, rec[0].files >= 2);
+        // the files: in Movies/FaceLedger, each one plays and has the picture size
+        android.net.Uri base = android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        List<android.net.Uri> made = new ArrayList<>();
+        try (android.database.Cursor q = ctx.getContentResolver().query(base, new String[]{android.provider.MediaStore.Video.Media._ID, android.provider.MediaStore.Video.Media.DISPLAY_NAME},
+                android.provider.MediaStore.Video.Media.DISPLAY_NAME + " LIKE ?", new String[]{"FaceLedger Test Rec %"}, null)) {
+            while (q != null && q.moveToNext()) made.add(android.content.ContentUris.withAppendedId(base, q.getLong(0)));
+        }
+        assertTrue("files in Movies/FaceLedger: " + made.size(), made.size() >= 2);
+        long total = 0;
+        for (android.net.Uri u : made) {
+            android.media.MediaMetadataRetriever m = new android.media.MediaMetadataRetriever();
+            m.setDataSource(ctx, u);
+            long dur = Long.parseLong(m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION));
+            int w = Integer.parseInt(m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            Bitmap frame = m.getFrameAtTime(Math.max(0, dur * 500), android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            m.release();
+            android.util.Log.i("FLTest", "RECORDING file " + u + ": " + dur + " ms, width " + w);
+            assertEquals("recorded at the camera's size", rec[0].width, w);
+            assertNotNull("the file plays", frame);
+            total += dur;
+            ctx.getContentResolver().delete(u, null, null);
+        }
+        assertTrue("about 7 s recorded in all: " + total, total >= 4000);
+        // the largest size the encoder records, for a 4K camera at 60 a second
+        int[] fit = Recorder.fitSize(3840, 2160, 60);
+        android.util.Log.i("FLTest", "RECORDING a 4K 60 camera on this device: " + fit[0] + "x" + fit[1] + " " + fit[2] + " fps");
+        assertTrue(fit[0] >= 640 && fit[0] <= 3840 && fit[2] >= 25);
+    }
 }

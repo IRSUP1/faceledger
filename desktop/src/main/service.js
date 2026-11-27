@@ -387,6 +387,14 @@ class Service {
    *  the camera's sight for gapMinutes (default 2). While they stay in view it is the same visit. */
   visitCount() { this.session.require('customer.view'); return this.db.get('SELECT COUNT(*) n FROM visits WHERE deleted = 0').n; }
   /** Owner only: delete visit history - one visit (visitId), one customer's (customerId) or all (all). */
+  /** Camera recordings are kept in the activity log: who started, stopped or deleted which. */
+  logRecording({ action, camera, file }) {
+    if (!['started', 'stopped', 'deleted'].includes(action)) throw err('Unknown recording action', 'invalid');
+    if (action === 'deleted') this.session.require('cameras.manage'); else this.session.require('customer.view');
+    this.audit('recording.' + action, String(camera || '').slice(0, 80), { file: String(file || '').slice(0, 200) });
+    return true;
+  }
+
   deleteVisits({ visitId, customerId, all }) {
     this.session.require('customer.delete');
     let rows;

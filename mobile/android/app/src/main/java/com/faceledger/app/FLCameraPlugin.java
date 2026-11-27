@@ -60,6 +60,8 @@ public class FLCameraPlugin extends Plugin {
             @Override
             public void status(String status, String detail) {
                 if (!sources.containsKey(id)) return;
+                // recording was on and the camera came back (reconnected, restarted): carry on recording
+                if ("live".equals(status) && recordWanted.containsKey(id)) main.postDelayed(() -> startRec(id), 1500);
                 JSObject o = new JSObject();
                 o.put("id", id);
                 o.put("status", status);
@@ -104,7 +106,8 @@ public class FLCameraPlugin extends Plugin {
                 call.getFloat("x", 0f), call.getFloat("y", 0f), call.getFloat("w", 0f), call.getFloat("h", 0f),
                 call.getFloat("cx", 0f), call.getFloat("cy", 0f), call.getFloat("cw", 0f), call.getFloat("ch", 0f)};
         final String name = call.getString("name", "");
-        getActivity().runOnUiThread(() -> VideoLayer.place(id, show, r, dpr, name));
+        final long rec = (long) (double) call.getDouble("rec", 0d);
+        getActivity().runOnUiThread(() -> VideoLayer.place(id, show, r, dpr, name, rec));
         call.resolve();
     }
 
@@ -117,6 +120,181 @@ public class FLCameraPlugin extends Plugin {
         final JSObject zone = call.getObject("zone", null);
         getActivity().runOnUiThread(() -> VideoLayer.overlay(id, faces, zone));
         call.resolve();
+    }
+
+    // ---------- recording ----------
+    // cameras the owner wants recorded (id -> name), kept while the camera restarts or reconnects
+    private final Map<String, String> recordWanted = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** record({id, on, name}): start or stop recording a Wi-Fi camera. Events: "recording" {id, on, ...}. */
+    @PluginMethod
+    public void record(PluginCall call) {
+        String id = call.getString("id");
+        if (id == null) { call.reject("id is needed"); return; }
+        if (Boolean.TRUE.equals(call.getBoolean("on", false))) {
+            FrameSource src = sources.get(id);
+            if (src == null) { call.reject("rec_not_live"); return; }
+            recordWanted.put(id, call.getString("name", "Camera"));
+            startRec(id);
+        } else {
+            recordWanted.remove(id);
+            FrameSource src = sources.get(id);
+            if (src != null) src.stopRecording();
+        }
+        call.resolve();
+    }
+
+    private void startRec(final String id) {
+        FrameSource src = sources.get(id);
+        String name = recordWanted.get(id);
+        if (src == null || name == null || src.recording()) return;
+        src.startRecording(name, new Recorder.Listener() {
+            @Override
+            public void started(Recorder r) {
+                JSObject o = new JSObject();
+                o.put("id", id); o.put("on", true);
+                o.put("width", r.width); o.put("height", r.height); o.put("fps", r.fps);
+                notifyListeners("recording", o);
+            }
+
+            @Override
+            public void ended(Recorder r, String reason) {
+                boolean again = recordWanted.containsKey(id) && !"rec_storage_full".equals(reason) && !"rec_not_supported".equals(reason);
+                if (!again) recordWanted.remove(id);
+                JSObject o = new JSObject();
+                o.put("id", id); o.put("on", false);
+                // still wanted: the camera is reconnecting and recording goes on when it is back
+                o.put("reason", again ? "rec_waiting" : reason);
+                if (r != null) { o.put("files", r.files); o.put("bytes", r.bytes); o.put("ms", r.elapsedMs()); }
+                notifyListeners("recording", o);
+                if (again && "rec_failed".equals(reason)) recordWanted.remove(id); // do not loop on a broken encoder
+            }
+        });
+    }
+
+    /** All recordings made by this app, newest first: [{uri, name, size, duration, at}]. */
+    @PluginMethod
+    public void recordings(PluginCall call) {
+        JSArray out = new JSArray();
+        long used = 0;
+        java.util.List<JSObject> list = new java.util.ArrayList<>();
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                android.net.Uri base = android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                String[] cols = {android.provider.MediaStore.Video.Media._ID, android.provider.MediaStore.Video.Media.DISPLAY_NAME,
+                        android.provider.MediaStore.Video.Media.SIZE, android.provider.MediaStore.Video.Media.DURATION, android.provider.MediaStore.Video.Media.DATE_ADDED};
+                try (android.database.Cursor c = getContext().getContentResolver().query(base, cols,
+                        android.provider.MediaStore.Video.Media.RELATIVE_PATH + " LIKE ? AND " + android.provider.MediaStore.Video.Media.IS_PENDING + " = 0",
+                        new String[]{android.os.Environment.DIRECTORY_MOVIES + "/FaceLedger%"}, android.provider.MediaStore.Video.Media.DATE_ADDED + " DESC")) {
+                    while (c != null && c.moveToNext()) {
+                        JSObject o = new JSObject();
+                        o.put("uri", android.content.ContentUris.withAppendedId(base, c.getLong(0)).toString());
+                        o.put("name", c.getString(1));
+                        o.put("size", c.getLong(2));
+                        o.put("duration", c.getLong(3));
+                        o.put("at", c.getLong(4) * 1000);
+                        used += c.getLong(2);
+                        list.add(o);
+                    }
+                }
+            }
+            java.io.File[] files = Recorder.ownDir(getContext()).listFiles();
+            if (files != null) for (java.io.File f : files) {
+                if (!f.getName().endsWith(".mp4")) continue;
+                JSObject o = new JSObject();
+                o.put("uri", android.net.Uri.fromFile(f).toString());
+                o.put("name", f.getName());
+                o.put("size", f.length());
+                o.put("duration", durationOf(f));
+                o.put("at", f.lastModified());
+                used += f.length();
+                list.add(o);
+            }
+        } catch (Exception e) {
+            call.reject(String.valueOf(e.getMessage()));
+            return;
+        }
+        java.util.Collections.sort(list, (a, b) -> Long.compare(b.optLong("at"), a.optLong("at")));
+        for (JSObject o : list) out.put(o);
+        JSObject r = new JSObject();
+        r.put("list", out);
+        r.put("used", used);
+        r.put("free", Recorder.freeBytes(getContext()));
+        call.resolve(r);
+    }
+
+    private static long durationOf(java.io.File f) {
+        android.media.MediaMetadataRetriever m = new android.media.MediaMetadataRetriever();
+        try {
+            m.setDataSource(f.getAbsolutePath());
+            String d = m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+            return d == null ? 0 : Long.parseLong(d);
+        } catch (Exception e) {
+            return 0;
+        } finally {
+            try { m.release(); } catch (Exception ignored) { }
+        }
+    }
+
+    private android.net.Uri openable(String s) {
+        android.net.Uri u = android.net.Uri.parse(s);
+        if ("file".equals(u.getScheme())) {
+            java.io.File f = new java.io.File(u.getPath());
+            if (!f.getAbsolutePath().startsWith(Recorder.ownDir(getContext()).getAbsolutePath())) throw new SecurityException("not a recording");
+            return androidx.core.content.FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+        }
+        return u;
+    }
+
+    /** Play in the phone's video player. */
+    @PluginMethod
+    public void recordingOpen(PluginCall call) {
+        try {
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            i.setDataAndType(openable(call.getString("uri", "")), "video/mp4");
+            i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            getActivity().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(String.valueOf(e.getMessage()));
+        }
+    }
+
+    /** Send through the share sheet (WhatsApp, Drive, email...). */
+    @PluginMethod
+    public void recordingShare(PluginCall call) {
+        try {
+            android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND);
+            send.setType("video/mp4");
+            send.putExtra(android.content.Intent.EXTRA_STREAM, openable(call.getString("uri", "")));
+            send.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            android.content.Intent chooser = android.content.Intent.createChooser(send, call.getString("name", "FaceLedger video"));
+            chooser.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getActivity().startActivity(chooser);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(String.valueOf(e.getMessage()));
+        }
+    }
+
+    /** Delete a recording (the page asks the owner first). */
+    @PluginMethod
+    public void recordingDelete(PluginCall call) {
+        try {
+            String s = call.getString("uri", "");
+            android.net.Uri u = android.net.Uri.parse(s);
+            boolean ok;
+            if ("file".equals(u.getScheme())) {
+                java.io.File f = new java.io.File(u.getPath());
+                ok = f.getAbsolutePath().startsWith(Recorder.ownDir(getContext()).getAbsolutePath()) && f.delete();
+            } else {
+                ok = getContext().getContentResolver().delete(u, null, null) > 0;
+            }
+            if (!ok) { call.reject("rec_delete_failed"); return; }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("rec_delete_failed");
+        }
     }
 
     @PermissionCallback

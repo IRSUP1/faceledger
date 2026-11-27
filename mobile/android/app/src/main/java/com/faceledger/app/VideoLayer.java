@@ -87,7 +87,7 @@ final class VideoLayer {
 
     // ---------- the page (UI thread) ----------
 
-    static void place(String id, boolean show, float[] r, float dpr, String name) {
+    static void place(String id, boolean show, float[] r, float dpr, String name, long recSince) {
         if (layer == null) return;
         Tile t = tiles.get(id);
         if (!show || r[2] <= 1 || r[3] <= 1 || r[6] <= 1 || r[7] <= 1) {
@@ -96,6 +96,7 @@ final class VideoLayer {
         }
         if (t == null) { t = new Tile(layer.getContext(), id); tiles.put(id, t); layer.addView(t.box); }
         t.name = name;
+        t.recSince = recSince;
         float ox = web.getLeft() + web.getTranslationX(), oy = web.getTop() + web.getTranslationY();
         // the visible part of the tile...
         int cx = Math.round(ox + r[4] * dpr), cy = Math.round(oy + r[5] * dpr);
@@ -153,6 +154,7 @@ final class VideoLayer {
         final Overlay ov;
         Surface surface;
         String name = "";
+        long recSince;
         List<Face> faces = new ArrayList<>();
         RectF zone;
 
@@ -250,6 +252,21 @@ final class VideoLayer {
                 text.setColor(Color.WHITE);
                 c.drawText(t.name, 16 * d, 6 * d + ns * 1.2f, text);
                 text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            }
+            // recording: a red dot (blinking) and the time, top right
+            if (t.recSince > 0) {
+                long s = Math.max(0, (System.currentTimeMillis() - t.recSince) / 1000);
+                String tm = "REC " + (s >= 3600 ? (s / 3600) + ":" + String.format(java.util.Locale.US, "%02d", (s % 3600) / 60) : String.valueOf(s / 60)) + ":" + String.format(java.util.Locale.US, "%02d", s % 60);
+                float ns = 11 * d;
+                text.setTextSize(ns);
+                float tw = text.measureText(tm), pad = 8 * d, dot = 8 * d;
+                float right = W - 8 * d, left = right - tw - dot - pad * 2 - 5 * d, top = 6 * d, bottom = top + ns * 1.6f;
+                fill.setColor(Color.argb(140, 0, 0, 0));
+                c.drawRoundRect(new RectF(left, top, right, bottom), 6 * d, 6 * d, fill);
+                if (s % 2 == 0) { fill.setColor(Color.rgb(255, 59, 48)); c.drawCircle(left + pad + dot / 2, (top + bottom) / 2, dot / 2, fill); }
+                text.setColor(Color.WHITE);
+                c.drawText(tm, left + pad + dot + 5 * d, top + ns * 1.2f, text);
+                postInvalidateDelayed(1000 - System.currentTimeMillis() % 1000);
             }
         }
     }

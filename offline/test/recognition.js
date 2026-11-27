@@ -53,6 +53,15 @@ const FAKE = (pics) => {
         return Promise.resolve({});
       }
       if (plugin === 'FLCamera' && method === 'stop') { delete N.live[o.id]; return Promise.resolve({}); }
+      // recording, as the app does it: started a moment later; stopped -> a saved file
+      if (plugin === 'FLCamera' && method === 'record') {
+        N.recs = N.recs || [];
+        if (o.on) { N.recOn = Date.now(); setTimeout(() => emit('recording', { id: o.id, on: true, width: 3840, height: 2160, fps: 60 }), 300); }
+        else setTimeout(() => { const ms = Date.now() - N.recOn; N.recs.unshift({ uri: 'content://media/external/video/media/' + (100 + N.recs.length), name: 'FaceLedger ' + o.id + ' 2026-11-27 18.45.12.mp4', size: 52_400_000, duration: ms, at: Date.now() }); emit('recording', { id: o.id, on: false, reason: 'stopped', ms, files: 1 }); }, 200);
+        return Promise.resolve({});
+      }
+      if (plugin === 'FLCamera' && method === 'recordings') return Promise.resolve({ list: N.recs || [], used: (N.recs || []).reduce((a, r) => a + r.size, 0), free: 23_500_000_000 });
+      if (plugin === 'FLCamera' && method === 'recordingDelete') { N.recs = (N.recs || []).filter((r) => r.uri !== o.uri); return Promise.resolve({}); }
       if (plugin === 'FLCamera' && method === 'scan') return Promise.resolve({ found: N.scan });
       if (plugin === 'FLCamera' && method === 'snapshot') {
         const ip = (o.url.match(/@([\d.]+):/) || [])[1];
@@ -158,6 +167,27 @@ const FAKE = (pics) => {
     await page.evaluate(() => document.getElementById('unkBar').classList.add('hidden'));
     ok('video hides while a dialog covers the tile, comes back when it closes, and stops just above the "new face" bar');
 
+    // ---- recording ----
+    await page.waitForSelector('#recBar .rec-btn');
+    if (!/Record Door/.test(await page.textContent('#recBar'))) throw new Error('no record button: ' + await page.textContent('#recBar'));
+    await page.click('#recBar .rec-btn');
+    await page.waitForSelector('#recBar .rec-btn.on .rec-time');
+    await page.waitForSelector('.cam .cam-rec');
+    await until(() => { const v = window.__native.calls.filter((c) => c.method === 'view' && c.o.show).pop(); return v && v.o.rec > 0; }, null, 5000, 'REC shown on the video');
+    await sleep(3300);
+    const recText = await page.textContent('#recBar');
+    await page.screenshot({ path: path.join(OUT, 'rec-recording.png') });
+    if (!/0:0[2-9]/.test(recText)) throw new Error('recording time not counting: ' + recText);
+    // landscape: the video keeps its full width, the record button sits below it
+    await page.setViewportSize({ width: 800, height: 390 }); await sleep(800);
+    const land = await page.evaluate(() => { const g = document.querySelector('#camGrid').getBoundingClientRect(), b = document.querySelector('#recBar').getBoundingClientRect(), w = document.querySelector('.cams-wrap').getBoundingClientRect(); return { gw: g.width, ww: w.width, below: b.top >= g.bottom - 1 }; });
+    await page.screenshot({ path: path.join(OUT, 'rec-landscape.png') });
+    await page.setViewportSize({ width: 390, height: 800 }); await sleep(800);
+    if (!land.below || land.gw < land.ww - 2) throw new Error('landscape: record button beside the video: ' + JSON.stringify(land));
+    await page.click('#recBar .rec-btn.on');
+    await until(() => !document.querySelector('#recBar .rec-btn.on') && !document.querySelector('.cam .cam-rec'), null, 5000, 'recording stopped');
+    ok(`record button: recording shown under the camera ("${recText.trim()}") and as REC on the video; stopped and saved`);
+
     // ---- streaming resolution ----
     const info = (d) => page.evaluate((d) => (window.__native.listeners['FLCamera:info'] || []).forEach((cb) => cb(d)), d);
     const cam0 = () => page.evaluate(async () => (await window.fl.call('local.get')).cameras[0]);
@@ -183,6 +213,19 @@ const FAKE = (pics) => {
     await page.screenshot({ path: path.join(OUT, 'rec-resolution.png') });
     if (form.sel !== '2160' || form.opts.length !== 6 || !/3840×2160 · 60 fps/.test(form.info) || !/640×360/.test(form.info)) throw new Error('resolution setting: ' + JSON.stringify(form));
     ok(`resolution setting: ${form.opts.join(' / ')}; shows what the camera sends ("${form.info.trim().slice(0, 80)}...")`);
+    // the Recordings screen: the saved recording, play/share/delete, the space used
+    await page.click('.sback').catch(() => {});
+    await page.click('[data-st=recordings]');
+    await page.waitForSelector('.rec-row');
+    const rows = await page.$$eval('.rec-row', (r) => r.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
+    const space = await page.textContent('#setBody, .set-body, main').catch(() => '');
+    await page.screenshot({ path: path.join(OUT, 'rec-list.png') });
+    if (rows.length !== 1 || !/door/.test(rows[0]) || !/52\.4 MB/.test(rows[0])) throw new Error('recordings list: ' + JSON.stringify(rows));
+    page.once('dialog', (d) => d.accept());
+    await page.click('.rec-row [data-ract=del]');
+    await until(() => !document.querySelector('.rec-row'), null, 5000, 'recording deleted');
+    const log = await page.evaluate(async () => (await window.fl.call('svc.auditLog', { limit: 20 }).catch(() => [])).map((a) => a.action));
+    ok(`Recordings screen lists the saved recording (${rows[0].slice(0, 60)}...), deleting asks first and removes it; activity log: ${log.filter((a) => /^recording/.test(a)).join(', ') || '(not readable here)'}`);
     await page.click('#nav [data-tab=counter]').catch(() => {});
 
     // ---- far from the camera ----
