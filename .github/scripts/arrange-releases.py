@@ -3,7 +3,8 @@
 
   FaceLedger-b017-v1.2.0-2026-11-25.apk     (b = build number, zero-padded so it sorts right)
 
-Nothing is deleted: files are renamed in place. Safe to run again (only changes what differs).
+Files are renamed in place. Safe to run again (only changes what differs).
+With --keep N, only the newest N Android releases are kept: older ones (and their tags) are deleted.
 Notes come from .github/release-notes.json (build number -> what changed for the shop).
 """
 import datetime, json, os, re, subprocess, sys
@@ -27,6 +28,15 @@ def dhaka(iso):
 
 def main():
     rels = json.loads(gh(f'repos/{REPO}/releases?per_page=100'))
+    keep = int(sys.argv[sys.argv.index('--keep') + 1]) if '--keep' in sys.argv else 0
+    if keep:
+        builds = sorted((int(m.group(1)), r) for r in rels for m in [re.fullmatch(r'build-(\d+)', r['tag_name'])] if m)
+        for n, r in builds[:-keep]:
+            gh('-X', 'DELETE', f"repos/{REPO}/releases/{r['id']}")
+            subprocess.run(['gh', 'api', '-X', 'DELETE', f"repos/{REPO}/git/refs/tags/{r['tag_name']}"], capture_output=True)
+            print(f"{r['tag_name']}: deleted (keeping the newest {keep})")
+        gone = {id(r) for _, r in builds[:-keep]}
+        rels = [r for r in rels if id(r) not in gone]
     for r in rels:
         m = re.fullmatch(r'build-(\d+)', r['tag_name'])
         if not m:

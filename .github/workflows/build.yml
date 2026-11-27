@@ -78,20 +78,26 @@ jobs:
         working-directory: offline
         run: sudo apt-get install -y xdotool && xvfb-run -a -s "-screen 0 1280x900x24" node --disable-warning=ExperimentalWarning test/autobackup.js
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()   # only when a test failed, to see why
         with:
           name: e2e-screenshots
+          retention-days: 3
           path: |
             web/test/out
             offline/test/out
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'   # kept only when built by hand (saves storage)
         with:
           name: FaceLedger-offline-edition
+          retention-days: 3
           path: |
             offline/dist/FaceLedger-template.htm
             offline/dist/FaceLedger-KeyGenerator.htm
 
+  # PC installers: built only when started by hand from the Actions tab (the phone app is the focus;
+  # each build is ~400 MB of storage)
   windows-installer:
+    if: github.event_name == 'workflow_dispatch'
     needs: test
     runs-on: windows-latest
     env:
@@ -111,12 +117,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: FaceLedger-windows-installer
+          retention-days: 3
           path: |
             desktop/dist/*.exe
             desktop/dist/*.blockmap
             desktop/dist/latest.yml
 
   linux-desktop:
+    if: github.event_name == 'workflow_dispatch'
     needs: test
     runs-on: ubuntu-latest
     env:
@@ -135,6 +143,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: FaceLedger-linux
+          retention-days: 3
           path: |
             desktop/dist/*.AppImage
             desktop/dist/*.deb
@@ -156,6 +165,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: FaceLedger-Camera-Bridge-${{ runner.os }}
+          retention-days: 1   # only passed on to the release below, then deleted
           path: bridge/dist/*-x64/
 
   # A permanent download page for the Camera Helper (needed by the offline .htm on a PC for Wi-Fi cameras)
@@ -165,6 +175,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write   # to delete this run's build files once published
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -189,4 +200,12 @@ jobs:
             gh release upload camera-helper FaceLedger-Camera-Helper-Windows.zip FaceLedger-Camera-Helper-Linux.tar.gz --clobber && break
             [ "$try" = 5 ] && exit 1
             echo "upload failed (try $try), retrying"; sleep $((try * 20))
+          done
+      - name: Free storage (the release has the files; delete this run's copies)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" -q '.artifacts[].id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
           done
