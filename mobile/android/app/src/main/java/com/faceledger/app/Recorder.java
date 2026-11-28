@@ -52,7 +52,7 @@ final class Recorder {
     private Surface input;
     private Thread drain;
     private volatile boolean stopping;
-    private final long startedAt = System.currentTimeMillis();
+    final long startedAt = System.currentTimeMillis();
     // current file
     private MediaMuxer muxer;
     private int track = -1;

@@ -715,6 +715,7 @@
     $('#camsEmpty').classList.toggle('hidden', cams.length > 0);
     for (const [id, r] of S.rec) vision.setRecording && vision.setRecording(id, r.since || 0);
     renderRecBar();
+    syncRecState();
   }
 
   // ---------- recording (Android app, Wi-Fi cameras) ----------
@@ -723,6 +724,9 @@
   const recCams = () => (NATIVE && S.app ? (S.app.local.cameras || []).filter((c) => c.enabled && c.kind === 'stream' && /^rtsp:/i.test(c.url || '')) : []);
   const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
   function renderRecBar() {
+    // the app keeps running (and its cameras) while something is being recorded, see background.js
+    const n = [...S.rec.values()].filter((r) => r.on || r.waiting).length;
+    if ((window.__flRecording || 0) !== n) { window.__flRecording = n; window.dispatchEvent(new Event('fl-recording')); }
     const bar = $('#recBar');
     if (!bar) return;
     const cams = recCams();
@@ -760,7 +764,7 @@
     const name = c ? c.name : '';
     const was = S.rec.get(id);
     if (d.on) {
-      const since = was && was.since ? was.since : Date.now();
+      const since = was && was.on && was.since ? was.since : (d.since || (was && was.since) || Date.now());
       S.rec.set(id, { on: true, since });
       if (vision && vision.setRecording) vision.setRecording(id, since);
       if (!was || !was.on) toast(t('rec_started', { name, size: `${d.width}×${d.height} · ${d.fps} fps` }));
@@ -775,6 +779,20 @@
     }
     renderRecBar();
   });
+  // after the page was reloaded (an update, a restart of the screen), the phone may still be recording
+  let recSynced = false;
+  async function syncRecState() {
+    if (recSynced || !NATIVE || !S.app) return;
+    recSynced = true;
+    try {
+      const st = await fl.call('rec.state');
+      for (const r of (st && st.list) || []) {
+        S.rec.set(r.id, { on: !!r.on, waiting: !r.on, since: r.since || Date.now() });
+        if (vision && vision.setRecording) vision.setRecording(r.id, r.since || Date.now());
+      }
+      renderRecBar();
+    } catch (e) { /* not available */ }
+  }
   setInterval(() => { if ([...S.rec.values()].some((r) => r.on)) $$('#recBar .rec-btn.on').forEach((b) => { const r = S.rec.get(b.dataset.rec); const tm = $('.rec-time', b); if (r && r.on && tm) tm.textContent = clock(Date.now() - r.since); }); }, 1000);
 
   const fmtDateTime = (ts) => fmtDate(ts, { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + fmtTime(ts);
@@ -2330,10 +2348,11 @@
     const c = (S.app && S.app.local.cameras || []).find((x) => x.id === id);
     const pr = c && CAM_PRESETS[c.preset];
     if (!c || !pr || !pr.sub || c.sub !== false || !can('cameras.manage')) return;
-    // this phone cannot play the full-quality video (too big for its video chip), or it never worked
-    // in full quality: back to the lighter stream
+    // this phone cannot play the full-quality video (too big for its video chip), or this camera has no
+    // full-quality stream at that address: back to the lighter stream. Not for a camera that is off,
+    // unreachable or has a wrong password: that is not about quality, and it comes back by itself.
     const tooBig = detail === 'cam_err_decoder';
-    if (!tooBig && (c.hdOk || !c.hdAuto)) return;
+    if (!tooBig && !(detail === 'cam_err_path' && c.hdAuto && !c.hdOk)) return;
     const back = { ...c, sub: true, hdAuto: false, mainBad: tooBig || c.mainBad }; back.url = pr.url(back);
     saveLocal({ cameras: S.app.local.cameras.map((x) => (x.id === id ? back : x)) }, true);
     toast(`${c.name}: ${t(tooBig ? 'cam_res_too_big' : 'cam_hd_fallback')}`);
@@ -2599,7 +2618,7 @@
         read();
         const c = cams[+b.closest('.cam-cfg').dataset.i];
         if (cams.length >= 8) { toast(t('cam_max'), 'bad'); return; }
-        const n = { ...c, id: crypto.randomUUID(), channel: (c.channel || 1) + 1, zone: null, sceneHash: '' };
+        const n = { ...c, id: crypto.randomUUID(), channel: (c.channel || 1) + 1, zone: null, sceneHash: '', mainRes: undefined, subRes: undefined, hdOk: false, mainBad: false };
         n.name = `${t('cam_wifi_name')} ${cams.length + 1} (${t('cam_channel')} ${n.channel})`;
         n.url = camUrlFor(n);
         cams.push(n); draw();

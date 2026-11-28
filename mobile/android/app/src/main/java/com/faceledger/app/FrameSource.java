@@ -63,6 +63,7 @@ abstract class FrameSource {
     void startRecording(String name, Recorder.Listener l) { l.ended(null, "rec_not_supported"); }
     void stopRecording() { }
     boolean recording() { return false; }
+    Recorder recorder() { return null; }
 
     abstract void start();
 

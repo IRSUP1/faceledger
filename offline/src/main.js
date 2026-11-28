@@ -344,6 +344,7 @@ function platformHandlers() {
     // Android app: record a Wi-Fi camera to a video file; list, play, share and delete recordings
     'rec.start': ({ id, name }) => { backend.sess.require('customer.view'); return cams.rec('record', { id: String(id), on: true, name: String(name || 'Camera') }); },
     'rec.stop': ({ id }) => cams.rec('record', { id: String(id), on: false }),
+    'rec.state': () => cams.rec('recordState'),
     'rec.list': () => { backend.sess.require('customer.view'); return cams.rec('recordings'); },
     'rec.open': ({ uri }) => cams.rec('recordingOpen', { uri: String(uri) }),
     'rec.share': ({ uri, name }) => cams.rec('recordingShare', { uri: String(uri), name: String(name || '') }),

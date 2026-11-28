@@ -240,6 +240,8 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
 
     boolean recording() { return rec != null; }
 
+    Recorder recorder() { return rec; }
+
     private void endRecordingSurface() {
         if (recSurf != EGL14.EGL_NO_SURFACE) {
             EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx);

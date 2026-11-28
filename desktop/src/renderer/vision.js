@@ -512,7 +512,7 @@
       if (this.kind !== 'sface') return Promise.resolve(this.engine);
       if (!this.classicP) {
         this.classicP = (async () => { const w = new WorkerEngine(); await w.init(); this.classicReady = true; return w; })()
-          .catch((e) => { console.warn('[vision] classic engine unavailable', e); this.classicP = null; return null; });
+          .catch((e) => { console.warn('[vision] classic engine unavailable', e); this.classicFailed = true; return null; });
       }
       return this.classicP;
     }
@@ -720,12 +720,13 @@
           if (ml !== 'unknown' && ml !== 'unsure' && (lab === 'unknown' || lab === 'unsure' || lab === ml)) lab = ml;
         }
         // moving to the phone engine: a face it does not know may be a customer only the classic engine knows yet
-        if (this.kind === 'sface' && t && (lab === 'unknown' || lab === 'unsure') && this.oldIndex && this.oldIndex.size && f.descriptor) {
-          if (Date.now() - (t.oldAt || 0) > 1200) {
+        // (at most 3 classic checks per person in view, so passers-by cost little)
+        if (this.kind === 'sface' && t && (lab === 'unknown' || lab === 'unsure') && this.oldIndex && this.oldIndex.size && f.descriptor && !this.classicFailed) {
+          if (Date.now() - (t.oldAt || 0) > 1200 && (t.oldTries || 0) < 3) {
             t.oldAt = Date.now();
             const od = await this.classicCode(v.display, f.box);
+            if (this.classicReady) { t.oldTries = (t.oldTries || 0) + 1; t.oldChecked = true; } // looked (even if it saw no face)
             if (od) {
-              t.oldChecked = true;
               this.stats.oldChecks = (this.stats.oldChecks || 0) + 1;
               const mo = this.oldIndex.match(od, { threshold, margin });
               if (mo.id) { t.oldId = mo.id; t.oldIdAt = Date.now(); this.maybeMove(mo, f, v); }
@@ -759,9 +760,11 @@
           this.stats.recognized = (this.stats.recognized || 0) + 1;
           this.o.onRecognized(voted, v.cam, f === primary);
           this.maybeLearn(voted, f, v, s);
-        } else if (f === primary && voted === 'unknown' && !f.ambiguous && !(this.kind === 'sface' && this.oldIndex && this.oldIndex.size && !t.oldChecked)) {
+        } else if (f === primary && voted === 'unknown' && !f.ambiguous) {
           if (!t.unknownSince) t.unknownSince = now;
-          if (!t.unknownReported && now - t.unknownSince > 1500) {
+          // while customers are still being moved, wait for the classic engine's look first (never more than 6 s)
+          const waitClassic = this.kind === 'sface' && this.oldIndex && this.oldIndex.size && !this.classicFailed && !t.oldChecked && now - t.unknownSince <= 6000;
+          if (!waitClassic && !t.unknownReported && now - t.unknownSince > 1500) {
             const q = enrollmentQuality({ box: f.box, score: f.score, landmarks: f.landmarks, frameWidth: v.width });
             if (q.ok) {
               t.unknownReported = true;

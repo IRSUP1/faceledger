@@ -28,7 +28,8 @@ export function createBackground({ backend, emit }) {
     if (!cap) return false;
     if (window.__flScanning) return false; // the barcode scanner has the camera for a moment
     const bg = settings().background || {};
-    return bg.watch !== false && signedIn() && cams().length > 0;
+    // a camera being recorded keeps the app running too, even with background watching off
+    return (bg.watch !== false && signedIn() && cams().length > 0) || (window.__flRecording || 0) > 0;
   }
 
   // Android only lets the camera service start while the app is on screen: changes made while hidden
@@ -73,6 +74,7 @@ export function createBackground({ backend, emit }) {
 
   async function start() {
     if (!cap) return;
+    window.addEventListener('fl-recording', apply); // recording started or stopped
     // reopened by Android after a restart: keep watching as the last user, behind the lock screen
     try { await backend.invoke('auth.resumeLast'); } catch (e) { /* nobody to resume */ }
     cap.addListener('FLDevice', 'open', (d) => { if (d && d.customerId) emit('open-customer', d.customerId); });

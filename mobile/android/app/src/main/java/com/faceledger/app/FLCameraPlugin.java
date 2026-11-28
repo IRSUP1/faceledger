@@ -214,22 +214,29 @@ public class FLCameraPlugin extends Plugin {
         call.resolve();
     }
 
+    private void recStarted(String id, Recorder r) {
+        JSObject o = new JSObject();
+        o.put("id", id); o.put("on", true);
+        o.put("width", r.width); o.put("height", r.height); o.put("fps", r.fps); o.put("since", r.startedAt);
+        notifyListeners("recording", o);
+    }
+
     private void startRec(final String id) {
         FrameSource src = sources.get(id);
         String name = recordWanted.get(id);
-        if (src == null || name == null || src.recording()) return;
+        if (src == null || name == null) return;
+        // already recording (the page asked again, e.g. after it was reloaded): say so
+        Recorder now = src.recorder();
+        if (now != null) { recStarted(id, now); return; }
         src.startRecording(name, new Recorder.Listener() {
             @Override
-            public void started(Recorder r) {
-                JSObject o = new JSObject();
-                o.put("id", id); o.put("on", true);
-                o.put("width", r.width); o.put("height", r.height); o.put("fps", r.fps);
-                notifyListeners("recording", o);
-            }
+            public void started(Recorder r) { recStarted(id, r); }
 
             @Override
             public void ended(Recorder r, String reason) {
-                boolean again = recordWanted.containsKey(id) && !"rec_storage_full".equals(reason) && !"rec_not_supported".equals(reason);
+                // still wanted and worth waiting for (the camera reconnecting); not when the phone is full,
+                // cannot record this camera, or its encoder failed (it would only fail again)
+                boolean again = recordWanted.containsKey(id) && !"rec_storage_full".equals(reason) && !"rec_not_supported".equals(reason) && !"rec_failed".equals(reason);
                 if (!again) recordWanted.remove(id);
                 JSObject o = new JSObject();
                 o.put("id", id); o.put("on", false);
@@ -237,9 +244,26 @@ public class FLCameraPlugin extends Plugin {
                 o.put("reason", again ? "rec_waiting" : reason);
                 if (r != null) { o.put("files", r.files); o.put("bytes", r.bytes); o.put("ms", r.elapsedMs()); }
                 notifyListeners("recording", o);
-                if (again && "rec_failed".equals(reason)) recordWanted.remove(id); // do not loop on a broken encoder
             }
         });
+    }
+
+    /** What is being recorded now (the page asks after it was reloaded): {list: [{id, on, since}]}. on false: waiting for the camera. */
+    @PluginMethod
+    public void recordState(PluginCall call) {
+        JSArray list = new JSArray();
+        for (String id : recordWanted.keySet()) {
+            FrameSource src = sources.get(id);
+            Recorder r = src == null ? null : src.recorder();
+            JSObject o = new JSObject();
+            o.put("id", id);
+            o.put("on", r != null);
+            if (r != null) o.put("since", r.startedAt);
+            list.put(o);
+        }
+        JSObject res = new JSObject();
+        res.put("list", list);
+        call.resolve(res);
     }
 
     /** All recordings made by this app, newest first: [{uri, name, size, duration, at}]. */

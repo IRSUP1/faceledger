@@ -131,6 +131,9 @@ final class RtspSource extends FrameSource {
     boolean recording() { GlGrabber g = gl; return g != null && g.recording(); }
 
     @Override
+    Recorder recorder() { GlGrabber g = gl; return g == null ? null : g.recorder(); }
+
+    @Override
     void stop() {
         stopped = true;
         main.post(() -> {
