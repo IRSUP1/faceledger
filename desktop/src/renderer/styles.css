@@ -824,3 +824,16 @@ html.phone .crcards{grid-template-columns:1fr 1fr}
 .rec-row .b{flex:1;min-width:150px;display:flex;flex-direction:column}
 .rec-row .b small{color:var(--muted)}
 html.dark .rec-btn.on{background:#3a1d1b;border-color:#6b2a25;color:#ff8a80}
+
+/* passed by / promises / corrections */
+.promise-line { margin: 6px 0; padding: 6px 10px; border-radius: 10px; background: var(--soft); font-size: 14px; }
+.promise-line.missed { background: #fff1ef; color: var(--due); }
+.promise-line .x { margin-left: 4px; }
+.notme { font-size: 12px; padding: 2px 8px; min-height: 0; border-radius: 999px; vertical-align: middle; }
+.pick-list { max-height: 46vh; overflow: auto; display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.pick-row { display: flex; align-items: center; gap: 10px; text-align: left; padding: 6px 8px; }
+.pick-row .av { width: 36px; height: 36px; flex: none; }
+.remind1 { min-height: 0; padding: 4px 8px; margin-right: 6px; }
+.acc-box { padding: 10px 12px; border-radius: 10px; background: var(--soft); display: flex; flex-direction: column; gap: 2px; }
+a.btnlink.done::after { content: ' ✓'; }
+.linkish { background: none; border: 0; padding: 0; min-height: 0; font-weight: 700; color: inherit; text-decoration: underline; cursor: pointer; }

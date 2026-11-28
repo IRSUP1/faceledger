@@ -329,6 +329,12 @@ function platformHandlers() {
     'app.canInstall': () => false,
     'app.install': () => false,
     'print.printers': () => [],
+    'open.url': ({ url }) => {
+      const u = String(url || '');
+      if (!/^(https:\/\/wa\.me\/|sms:|tel:)/.test(u)) throw new Error('bad_url');
+      if (nativeDevice()) return nativeDevice().nativePromise('FLDevice', 'openUrl', { url: u }).then(() => true);
+      window.open(u, '_blank', 'noopener'); return true;
+    },
     'print.html': ({ html }) => (nativeDevice() ? nativeDevice().nativePromise('FLDevice', 'print', { html: String(html), name: 'FaceLedger' }).then(() => true) : new Promise((resolve) => {
       const f = document.createElement('iframe');
       f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';

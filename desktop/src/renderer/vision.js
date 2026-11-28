@@ -716,6 +716,8 @@
         const m = this.index.match(f.descriptor, { threshold, margin });
         f.match = m; f.ambiguous = m.ambiguous; f.distance = m.distance;
         let lab = labelOf(m);
+        // the owner said "not this person" for a face like this one: do not put that name on it again
+        if (lab !== 'unknown' && lab !== 'unsure' && this.isCorrected(lab, f.descriptor)) lab = 'unsure';
         // the same face over the last few checks, averaged: steadier in poor light or at an angle
         const t = f.track;
         if (t && t.descs.length >= 2) {
@@ -761,6 +763,7 @@
         if (t) t.sure = voted && voted !== 'unknown' && voted !== 'unsure' ? voted : null;
         if (voted && voted !== 'unknown' && voted !== 'unsure') {
           t.unknownSince = 0;
+          if (f.descriptor) { if (!this.lastSeenCode) this.lastSeenCode = new Map(); this.lastSeenCode.set(voted, { code: Array.from(f.descriptor), kind: this.kind || 'classic', at: Date.now() }); }
           this.stats.recognized = (this.stats.recognized || 0) + 1;
           this.o.onRecognized(voted, v.cam, f === primary);
           this.maybeLearn(voted, f, v, s);
@@ -782,6 +785,36 @@
       }
     }
 
+    /** What "not this person" needs: the face last seen as this customer, and a look learned from it. */
+    forCorrection(id) {
+      const seen = this.lastSeenCode && this.lastSeenCode.get(id);
+      const l = this.lastLearned && this.lastLearned.get(id);
+      const fresh = (x) => x && Date.now() - x.at < 15 * 60000;
+      return { code: fresh(seen) ? seen.code : null, kind: (seen && seen.kind) || this.kind || 'classic', learned: fresh(l) ? l.code : null };
+    }
+    /** Remember a wrong name (last 50, 30 days, kept on this phone) and stop learning that customer for an hour. */
+    corrected(wrongId, code) {
+      if (!this.learnedAt) this.learnedAt = new Map();
+      this.learnedAt.set(wrongId, Date.now() + 3600000);
+      if (this.lastLearned) this.lastLearned.delete(wrongId);
+      if (this.lastSeenCode) this.lastSeenCode.delete(wrongId);
+      if (!code) return;
+      const list = this.corrections().concat([{ id: wrongId, code: Array.from(code).map((n) => Math.round(n * 1e4) / 1e4), kind: this.kind || 'classic', at: Date.now() }]).slice(-50);
+      this.corr = list;
+      try { localStorage.setItem('fl.corrections', JSON.stringify(list)); } catch (e) {}
+    }
+    corrections() {
+      if (!this.corr) { try { this.corr = JSON.parse(localStorage.getItem('fl.corrections') || '[]'); } catch (e) { this.corr = []; } }
+      const old = Date.now() - 30 * 86400000;
+      this.corr = (Array.isArray(this.corr) ? this.corr : []).filter((c) => c && c.at > old && Array.isArray(c.code));
+      return this.corr;
+    }
+    isCorrected(id, d) {
+      if (!d) return false;
+      const k = this.kind || 'classic';
+      return this.corrections().some((c) => c.id === id && c.kind === k && c.code.length === d.length && distance(c.code, d) < 0.25);
+    }
+
     /**
      * A customer seen certainly, from a new angle or in different light: keep that look too, so this
      * camera knows them better next time. Very strict, so a wrong person is never learned.
@@ -794,6 +827,8 @@
       if (!shouldLearn({ match: { ...f.match, vec: f.descriptor }, stored: this.index.vectorsOf(id), quality })) return;
       this.learnedAt.set(id, Date.now());
       this.index.add(id, f.descriptor);
+      if (!this.lastLearned) this.lastLearned = new Map();
+      this.lastLearned.set(id, { code: Array.from(f.descriptor), at: Date.now() });
       this.stats.learned = (this.stats.learned || 0) + 1;
       this.o.onLearn(id, Array.from(f.descriptor), this.kind || 'classic');
     }

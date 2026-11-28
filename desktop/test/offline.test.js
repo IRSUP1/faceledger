@@ -509,8 +509,8 @@ test('seen by the camera since the last payment (avoiding payment)', () => {
   assert.equal(be.svc.recordVisit({ id, camera: 'c', gapMinutes: 1 }).newVisit, false);
   // two days later the camera sees them again
   db.db.prepare('UPDATE entries SET created_at = created_at - ? WHERE customer_id = ?').run(2 * 86400000, id);
-  db.db.prepare('UPDATE visits SET at = at - ? WHERE customer_id = ?').run(2 * 86400000, id);
-  be.svc.lastSeen.clear(); // (the clock moved: forget "in view a moment ago")
+  db.db.prepare('UPDATE visits SET at = at - ?, ended_at = ended_at - ? WHERE customer_id = ?').run(2 * 86400000, 2 * 86400000, id);
+  if (be.svc.openVisits) be.svc.openVisits.clear(); // (the clock moved: forget "in view a moment ago")
   const a = be.svc.recordVisit({ id, camera: 'c', gapMinutes: 10 });
   assert.equal(a.newVisit, true); assert.equal(a.seenSince, 1); assert.ok(a.lastPaid > 0);
   assert.equal(row().seen_since, 1);
@@ -663,4 +663,91 @@ test('quality check works with the phone engine\'s 5 landmarks', () => {
   assert.equal(enrollmentQuality({ box, score: 0.9, landmarks: front, frameWidth: 640 }).ok, true);
   const turned = front.map((p, i) => (i === 2 ? { x: 205, y: 170 } : p));
   assert.ok(enrollmentQuality({ box, score: 0.9, landmarks: turned, frameWidth: 640 }).reasons.includes('turned_away'));
+});
+
+test('visits: passed by vs came in; promises; day summary; correcting a wrong name', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const real = Date.now; let now = real(); Date.now = () => now;
+  try {
+    const code = (k) => Array.from({ length: 128 }, (_, i) => Math.sin(i * k) * 0.04);
+    const a = be.svc.createCustomer({ name: 'Karim', openingDue: 50000, descriptors: [code(1)], consent: true, photo: '' }).id;
+    const b = be.svc.createCustomer({ name: 'Rahim', descriptors: [code(2)], consent: true, photo: '' }).id;
+    now += 3600000;
+    // a door camera sees Karim for 4 s: he walked past
+    let r = be.svc.recordVisit({ id: a, camera: 'Door', role: 'door', passSec: 10 });
+    assert.equal(r.newVisit, true);
+    now += 4000; be.svc.recordVisit({ id: a, camera: 'Door', role: 'door', passSec: 10 });
+    let log = be.svc.getCustomer({ id: a }).visitLog;
+    assert.equal(log[0].kind, 'pass');
+    assert.equal(be.svc.getCustomer({ id: a }).passedSince, 1);
+    // later he stays 12 s in view: came in
+    now += 10 * 60000;
+    r = be.svc.recordVisit({ id: a, camera: 'Door', role: 'door', passSec: 10 });
+    assert.equal(r.newVisit, true);
+    now += 6000; be.svc.recordVisit({ id: a, camera: 'Door', role: 'door', passSec: 10 });
+    now += 6000; r = be.svc.recordVisit({ id: a, camera: 'Door', role: 'door', passSec: 10 });
+    assert.equal(r.kind, 'came');
+    log = be.svc.getCustomer({ id: a }).visitLog;
+    assert.equal(log[0].kind, 'came'); assert.ok(log[0].seen_s >= 12);
+    assert.equal(be.svc.listCustomers().find((c) => c.id === a).passed_since, 1);
+    // a counter camera: came in at once
+    now += 10 * 60000;
+    r = be.svc.recordVisit({ id: b, camera: 'Counter', role: 'counter' });
+    assert.equal(be.svc.getCustomer({ id: b }).visitLog[0].kind, 'came');
+    // walked past, then bought something within the same visit: came in
+    now += 10 * 60000;
+    be.svc.recordVisit({ id: b, camera: 'Door', role: 'door' });
+    assert.equal(be.svc.getCustomer({ id: b }).visitLog[0].kind, 'pass');
+    be.svc.createSale({ customerId: b, items: [{ name: 'Rice', qty: 1, price: 10000 }], paid: 0 });
+    assert.equal(be.svc.getCustomer({ id: b }).visitLog[0].kind, 'came');
+    // a visit in progress may be filled in, but its time or customer never change (sync rule)
+    const { wins } = require('../src/shared/schema');
+    const v = db.all('SELECT * FROM visits WHERE ended_at IS NOT NULL LIMIT 1')[0];
+    assert.equal(wins('visits', { ...v, ended_at: (v.ended_at || v.at) + 5, kind: 'came' }, v), true);
+    assert.equal(wins('visits', { ...v, at: v.at - 1000, ended_at: (v.ended_at || v.at) + 5 }, v), false);
+    assert.equal(wins('visits', { ...v, ended_at: (v.ended_at || v.at) - 5 }, v), false);
+
+    // promise: Karim promises ৳300 by tomorrow
+    be.svc.setPromise({ id: a, at: now + 86400000, amount: 30000, note: 'after salary' });
+    let p = be.svc.getCustomer({ id: a }).promise;
+    assert.equal(p.status, 'pending'); assert.equal(p.amount, 30000);
+    now += 3 * 86400000;
+    assert.equal(be.svc.getCustomer({ id: a }).promise.status, 'missed');
+    be.svc.createPayment({ customerId: a, amount: 10000 });
+    assert.equal(be.svc.getCustomer({ id: a }).promise.status, 'missed', 'part payment: promise not yet kept');
+    be.svc.createPayment({ customerId: a, amount: 20000 });
+    assert.equal(be.svc.getCustomer({ id: a }).promise, null, 'paid in full: kept and cleared');
+    assert.ok(be.svc.auditLog({ limit: 50 }).some((x) => x.action === 'promise.kept'));
+
+    // the day in one look
+    const day0 = new Date(now); day0.setHours(0, 0, 0, 0);
+    now = day0.getTime() + 10 * 3600000;
+    be.svc.recordVisit({ id: a, camera: 'Door', role: 'door' });
+    now += 2000;
+    const sum = be.svc.daySummary({ from: day0.getTime(), to: day0.getTime() + 86400000 });
+    assert.equal(sum.passed.length, 1); assert.equal(sum.passed[0].name, 'Karim'); assert.equal(sum.passed[0].due, 20000);
+    assert.equal(sum.passedDue, 20000);
+
+    // a reminder was sent
+    be.svc.logReminder({ id: a, via: 'wa' });
+    assert.ok(be.svc.listCustomers().find((c) => c.id === a).reminded_at > 0);
+
+    // the camera said "Karim" but it was Rahim: Karim's visit and the learned look are taken back, Rahim gets them
+    const learned = code(7);
+    const k0 = db.getRow('customers', a);
+    db.tx(() => be.svc.save('customers', { ...k0, descriptors: [...k0.descriptors, learned] }));
+    now += 3 * 60000;
+    const wrongVisit = be.svc.recordVisit({ id: a, camera: 'Door', role: 'door' }).visitId;
+    const before = be.svc.getCustomer({ id: b }).visits;
+    const res = be.svc.correctRecognition({ wrongId: a, rightId: b, visitId: wrongVisit, learned, code: learned, kind: 'classic' });
+    assert.equal(res.taught, true);
+    assert.ok(!be.svc.getCustomer({ id: a }).visitLog.some((x) => x.id === wrongVisit), 'wrong visit removed');
+    const faces = Object.fromEntries(be.svc.faces().map((f) => [f.id, f]));
+    assert.equal(faces[a].descriptors.length, 1, 'learned look removed from Karim');
+    assert.equal(faces[b].descriptors.length, 2, 'Rahim taught');
+    assert.equal(be.svc.getCustomer({ id: b }).visits, before + 1);
+  } finally { Date.now = real; }
 });

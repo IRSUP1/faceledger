@@ -306,6 +306,18 @@ public class FLDevicePlugin extends Plugin {
         return false;
     }
 
+    /** WhatsApp (https://wa.me/...) and SMS (sms:...) links: the page cannot open them inside the app. */
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        String url = call.getString("url", "");
+        if (!(url.startsWith("https://wa.me/") || url.startsWith("sms:") || url.startsWith("tel:"))) { call.reject("bad_url"); return; }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) { call.reject("no_app"); }
+    }
+
     @PluginMethod
     public void notify(PluginCall call) {
         Context c = getContext();

@@ -31,6 +31,12 @@
         sms_opt_out: { type: 'int' },
         credit_limit: { type: 'int' }, // 0 = no limit
         tags: { type: 'text', max: 120 }, // comma-separated, e.g. "vip,bad-debt"
+        // a promise to pay: by when (end of that day), how much, when it was made; kept when paid
+        promise_at: { type: 'int' },
+        promise_amount: { type: 'int' },
+        promise_set_at: { type: 'int' },
+        promise_note: { type: 'text', max: 200 },
+        reminded_at: { type: 'int' }, // last due reminder sent (SMS / WhatsApp)
       },
     },
     entries: {
@@ -59,6 +65,11 @@
         at: { type: 'int', required: true },
         camera: { type: 'text', max: 80 },
         device_id: { type: 'text', max: 64 },
+        // how the visit went, filled in while the customer stays in view: 'pass' (walked past the
+        // door) or 'came' (stayed, came to the counter, bought or paid); seconds in view; last seen
+        kind: { type: 'text', max: 8 },
+        seen_s: { type: 'int' },
+        ended_at: { type: 'int' },
       },
     },
     products: {
@@ -346,8 +357,15 @@
   /** Should `incoming` replace `existing`? */
   function wins(table, incoming, existing) {
     if (!existing) return true;
-    // never overwritten; the one exception: visit history may be deleted by the owner
-    if (TABLES[table].appendOnly) return table === 'visits' && incoming.deleted === 1 && !existing.deleted;
+    // never overwritten. Exceptions, for visits only: the owner may delete visit history, and a visit
+    // in progress may be filled in (how long the customer stayed, passed by or came in) - nothing else
+    if (TABLES[table].appendOnly) {
+      if (table !== 'visits' || existing.deleted) return false;
+      if (incoming.deleted === 1) return true;
+      const same = (k) => incoming[k] === existing[k];
+      return ['id', 'customer_id', 'at', 'camera', 'device_id'].every(same) && !incoming.deleted
+        && (incoming.ended_at || 0) > (existing.ended_at || 0);
+    }
     if (incoming.updated_at !== existing.updated_at) return incoming.updated_at > existing.updated_at;
     return rowHash(incoming) > rowHash(existing);
   }

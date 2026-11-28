@@ -143,14 +143,16 @@ class Service {
       -- times the camera saw the customer after their last dealing with the shop (sale, payment, due entry;
       -- 30 minutes' grace for the same stay): seen, but did not come to pay
       seen AS (
-        SELECT v.customer_id, COUNT(*) AS n FROM visits v LEFT JOIN dues p ON p.customer_id = v.customer_id
+        SELECT v.customer_id, COUNT(*) AS n, SUM(CASE WHEN COALESCE(v.kind, 'pass') = 'pass' THEN 1 ELSE 0 END) AS passed
+        FROM visits v LEFT JOIN dues p ON p.customer_id = v.customer_id
         WHERE v.deleted = 0 AND v.at > COALESCE(p.last_tx, 0) + 1800000 GROUP BY v.customer_id)
       SELECT c.id, c.name, c.phone, c.notes, c.sms_opt_out, c.credit_limit, c.tags, c.updated_at, c.created_at,
         MAX(CASE WHEN c.descriptors IS NULL OR c.descriptors IN ('null', '[]') THEN 0 ELSE json_array_length(c.descriptors) END,
             CASE WHEN c.sface IS NULL OR c.sface IN ('null', '[]') THEN 0 ELSE json_array_length(c.sface) END) AS faces,
         CASE WHEN c.photo IS NULL OR c.photo = '' THEN 0 ELSE 1 END AS has_photo,
         COALESCE(d.due, 0) AS due, d.last_tx, COALESCE(v.n, 0) AS visits, v.last AS last_visit,
-        pd.last_paid, COALESCE(sn.n, 0) AS seen_since
+        pd.last_paid, COALESCE(sn.n, 0) AS seen_since, COALESCE(sn.passed, 0) AS passed_since,
+        c.promise_at, c.promise_amount, c.promise_set_at, c.reminded_at
       FROM customers c LEFT JOIN dues d ON d.customer_id = c.id LEFT JOIN vis v ON v.customer_id = c.id
         LEFT JOIN paid pd ON pd.customer_id = c.id LEFT JOIN seen sn ON sn.customer_id = c.id
       WHERE c.deleted = 0`);
@@ -187,7 +189,8 @@ class Service {
       topItems: [...items.values()].sort((a, b) => b.times - a.times || b.amount - a.amount).slice(0, 12),
       // for the customer's report: everything bought (by money spent) and when the camera saw them
       allItems: [...items.values()].sort((a, b) => b.amount - a.amount || b.times - a.times).slice(0, 100),
-      visitLog: this.db.all('SELECT id, at, camera FROM visits WHERE customer_id = ? AND deleted = 0 ORDER BY at DESC LIMIT 5000', id),
+      visitLog: this.db.all('SELECT id, at, camera, kind, seen_s FROM visits WHERE customer_id = ? AND deleted = 0 ORDER BY at DESC LIMIT 5000', id),
+      promise: this.promiseOf(c),
       visits: visits.n, lastVisit: visits.last, sms, ...this.seenSincePaid(id),
     };
   }
@@ -411,7 +414,9 @@ class Service {
       AND id NOT IN (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL)`, id).t || 0;
     // seen after the last dealing with the shop (30 minutes' grace for the same stay)
     const seenSince = this.db.get('SELECT COUNT(*) n FROM visits WHERE customer_id = ? AND deleted = 0 AND at > ?', id, lastTx + 1800000).n;
-    return { lastPaid, seenSince };
+    // walked past without coming in (older visits, from before this was told apart, count as passes)
+    const passedSince = this.db.get("SELECT COUNT(*) n FROM visits WHERE customer_id = ? AND deleted = 0 AND at > ? AND COALESCE(kind, 'pass') = 'pass'", id, lastTx + 1800000).n;
+    return { lastPaid, seenSince, passedSince, promise: this.promiseOf(this.db.getRow('customers', id)) };
   }
   /** Every visit is recorded: a new visit whenever the customer is seen again after being out of
    *  the camera's sight for gapMinutes (default 2). While they stay in view it is the same visit. */
@@ -433,23 +438,169 @@ class Service {
     else if (all === true) rows = this.db.all('SELECT * FROM visits WHERE deleted = 0');
     else throw err('Nothing to delete', 'invalid');
     this.db.tx(() => { for (const r of rows) this.save('visits', { ...r, deleted: 1 }); });
-    if (this.lastSeen) { if (all === true) this.lastSeen.clear(); else for (const r of rows) this.lastSeen.delete(r.customer_id); }
+    if (this.openVisits) { if (all === true) this.openVisits.clear(); else for (const r of rows) this.openVisits.delete(r.customer_id); }
     this.audit('visits.deleted', customerId || visitId || 'all', { count: rows.length });
     this.changed('visits');
     return { deleted: rows.length };
   }
-  recordVisit({ id, camera, gapMinutes }) {
+  /**
+   * Every sighting. A new visit starts when the customer is seen again after being out of sight for
+   * gapMinutes (default 2); while they stay in view the same visit goes on. Each visit is told apart:
+   * 'came' (seen by a counter camera, in view for passSec seconds or more, or bought / paid during
+   * it) or 'pass' (walked past the door without coming in).
+   */
+  recordVisit({ id, camera, gapMinutes, role, passSec }) {
     this.session.requireWatch('customer.view');
     this.customerOrThrow(id);
     const gap = Math.max(1, Math.min(24 * 60, Number(gapMinutes) || 2)) * 60000;
-    if (!this.lastSeen) this.lastSeen = new Map();
+    const dwell = Math.max(2, Math.min(600, Number(passSec) || 10)) * 1000;
+    if (!this.openVisits) this.openVisits = new Map();
     const now = Date.now();
-    const last = this.lastSeen.has(id) ? this.lastSeen.get(id) : (this.db.get('SELECT MAX(at) at FROM visits WHERE customer_id = ? AND deleted = 0', id).at || 0);
-    this.lastSeen.set(id, now);
-    if (now - last < gap) return { newVisit: false };
-    this.save('visits', { id: uid(), customer_id: id, at: now, camera: str(camera, 80), device_id: this.ctx.deviceId() });
-    this.changed('visits');
-    return { newVisit: true, ...this.seenSincePaid(id) };
+    let open = this.openVisits.get(id);
+    if (!open) {
+      // after a restart: the last visit may still be going on
+      const r = this.db.get('SELECT * FROM visits WHERE customer_id = ? AND deleted = 0 ORDER BY at DESC LIMIT 1', id);
+      if (r) open = { row: r, last: r.ended_at || r.at, saved: r.ended_at || r.at };
+    }
+    if (!open || now - open.last >= gap) {
+      const row = { id: uid(), customer_id: id, at: now, camera: str(camera, 80), device_id: this.ctx.deviceId(), kind: role === 'counter' ? 'came' : 'pass', seen_s: 0, ended_at: now };
+      this.save('visits', row);
+      this.openVisits.set(id, { row, last: now, saved: now });
+      this.changed('visits');
+      return { newVisit: true, visitId: row.id, ...this.seenSincePaid(id) };
+    }
+    open.last = now;
+    const was = open.row.kind;
+    const seen = Math.round((now - open.row.at) / 1000);
+    const kind = was === 'came' || role === 'counter' || seen * 1000 >= dwell ? 'came' : 'pass';
+    // write it down when it changes, and otherwise at most every 15 s (not on every picture)
+    if (kind !== was || now - open.saved >= 15000) {
+      open.row = { ...open.row, kind, seen_s: seen, ended_at: now };
+      open.saved = now;
+      this.save('visits', open.row);
+      if (kind !== was) this.changed('visits');
+    }
+    this.openVisits.set(id, open);
+    return { newVisit: false, visitId: open.row.id, kind };
+  }
+
+  /** Bought or paid: the visit going on (or just ended) was a real visit, not a pass. */
+  markCame(customerId) {
+    const r = this.db.get('SELECT * FROM visits WHERE customer_id = ? AND deleted = 0 AND COALESCE(ended_at, at) > ? ORDER BY at DESC LIMIT 1', customerId, Date.now() - 30 * 60000);
+    if (!r || r.kind === 'came') return;
+    const row = { ...r, kind: 'came', ended_at: Math.max(Date.now(), (r.ended_at || r.at) + 1) };
+    this.save('visits', row);
+    if (this.openVisits && this.openVisits.get(customerId)) this.openVisits.get(customerId).row = row;
+  }
+
+  // ---------- promises to pay ----------
+  /** { at, amount, note, setAt, status: 'pending' | 'missed', paid } or null. Kept promises are cleared when paid. */
+  promiseOf(c) {
+    if (!c || !c.promise_at) return null;
+    const paid = this.db.get(`SELECT COALESCE(SUM(CASE type WHEN 'payment' THEN amount WHEN 'sale' THEN paid ELSE 0 END), 0) s FROM entries
+      WHERE customer_id = ? AND deleted = 0 AND created_at >= ? AND type IN ('payment', 'sale')
+      AND id NOT IN (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL)`, c.id, c.promise_set_at || 0).s;
+    return { at: c.promise_at, amount: c.promise_amount || 0, note: c.promise_note || '', setAt: c.promise_set_at || 0, paid,
+      status: Date.now() > c.promise_at ? 'missed' : 'pending' };
+  }
+  setPromise({ id, at, amount, note }) {
+    this.session.require('payment.create');
+    const c = this.customerOrThrow(id);
+    const when = Number(at);
+    if (!Number.isFinite(when) || when < Date.now() - 86400000 || when > Date.now() + 400 * 86400000) throw err('Pick a date for the promise', 'invalid');
+    const amt = Math.max(0, Math.round(Number(amount) || 0));
+    // the end of that day
+    const end = new Date(when); end.setHours(23, 59, 59, 0);
+    this.save('customers', { ...c, promise_at: end.getTime(), promise_amount: amt, promise_set_at: Date.now(), promise_note: str(note, 200) || null });
+    this.audit('promise.set', id, { at: end.getTime(), amount: amt });
+    this.changed('customers');
+    return { at: end.getTime() };
+  }
+  clearPromise({ id, reason }) {
+    this.session.require('payment.create');
+    const c = this.customerOrThrow(id);
+    if (!c.promise_at) return true;
+    this.save('customers', { ...c, promise_at: null, promise_amount: null, promise_set_at: null, promise_note: null });
+    this.audit('promise.' + (reason === 'kept' ? 'kept' : 'cleared'), id);
+    this.changed('customers');
+    return true;
+  }
+  /** After money came in: a promise paid in full is kept (and cleared). */
+  checkPromise(customerId) {
+    const c = this.db.getRow('customers', customerId);
+    const p = this.promiseOf(c);
+    if (!p) return;
+    const due = this.db.get(`SELECT COALESCE(SUM(CASE type WHEN 'sale' THEN total - paid WHEN 'payment' THEN -amount WHEN 'adjust' THEN amount WHEN 'return' THEN -(amount - COALESCE(refunded, 0)) ELSE 0 END), 0) d
+      FROM entries WHERE customer_id = ? AND deleted = 0 AND type != 'void' AND id NOT IN (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL)`, customerId).d;
+    if (p.paid > 0 && (p.paid >= p.amount || due <= 0)) {
+      this.save('customers', { ...c, promise_at: null, promise_amount: null, promise_set_at: null, promise_note: null });
+      this.audit('promise.kept', customerId, { paid: p.paid });
+    }
+  }
+
+  // ---------- reminders ----------
+  /** A due reminder was sent (SMS or WhatsApp, from the phone). */
+  logReminder({ id, via }) {
+    this.session.require('customer.view');
+    const c = this.customerOrThrow(id);
+    this.save('customers', { ...c, reminded_at: Date.now() });
+    this.audit('reminder.sent', id, { via: via === 'wa' ? 'whatsapp' : 'sms' });
+    this.changed('customers');
+    return true;
+  }
+
+  /**
+   * The day in one look: customers who owe money and walked past without coming in, how many times,
+   * promises missed, money received. from/to: the day (ms).
+   */
+  daySummary({ from, to }) {
+    this.session.requireWatch('customer.view');
+    const a = Number(from) || 0, b = Number(to) || Date.now();
+    const dueOf = Object.fromEntries(this.listCustomers().map((c) => [c.id, c]));
+    const passes = this.db.all(`SELECT customer_id, COUNT(*) n FROM visits WHERE deleted = 0 AND at >= ? AND at < ? AND COALESCE(kind, 'pass') = 'pass' GROUP BY customer_id`, a, b);
+    const passed = passes.filter((p) => dueOf[p.customer_id] && dueOf[p.customer_id].due > 0)
+      .map((p) => ({ id: p.customer_id, name: dueOf[p.customer_id].name, due: dueOf[p.customer_id].due, passes: p.n }))
+      .sort((x, y) => y.due - x.due);
+    const came = this.db.get('SELECT COUNT(DISTINCT customer_id) n FROM visits WHERE deleted = 0 AND at >= ? AND at < ? AND kind = \'came\'', a, b).n;
+    const missed = Object.values(dueOf).filter((c) => c.promise_at && c.promise_at < b && c.promise_at >= a - 86400000 * 30 && c.due > 0).map((c) => ({ id: c.id, name: c.name, due: c.due, at: c.promise_at }));
+    const received = this.db.get(`SELECT COALESCE(SUM(CASE type WHEN 'payment' THEN amount WHEN 'sale' THEN paid ELSE 0 END), 0) s FROM entries
+      WHERE deleted = 0 AND created_at >= ? AND created_at < ? AND type IN ('payment', 'sale') AND customer_id IS NOT NULL
+      AND id NOT IN (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL)`, a, b).s;
+    return { passed, passedDue: passed.reduce((s, p) => s + p.due, 0), came, missed, received };
+  }
+
+  /**
+   * The camera put the wrong name on someone. The visit it made for that customer is removed, a look
+   * the app learned from that sighting is unlearned, and - if the owner said who it really was - that
+   * customer gets this face code and the visit.
+   */
+  correctRecognition({ wrongId, rightId, visitId, learned, code, kind }) {
+    this.session.require('customer.view');
+    const wrong = this.customerOrThrow(wrongId);
+    if (visitId) {
+      const v = this.db.getRow('visits', String(visitId));
+      if (v && v.customer_id === wrongId && !v.deleted && v.at > Date.now() - 3 * 3600000) this.save('visits', { ...v, deleted: 1 });
+    }
+    if (this.openVisits) this.openVisits.delete(wrongId);
+    const col = kind === 'sface' ? 'sface' : 'descriptors';
+    const isCode = (d) => Array.isArray(d) && d.length === 128 && d.every((n) => typeof n === 'number' && isFinite(n));
+    if (isCode(learned) && Array.isArray(wrong[col])) {
+      const keep = wrong[col].filter((d) => distance(d, learned) > 1e-4);
+      if (keep.length && keep.length < wrong[col].length) this.save('customers', { ...wrong, [col]: keep });
+    }
+    let taught = false;
+    if (rightId) {
+      const right = this.customerOrThrow(rightId);
+      if (isCode(code) && right.consent_at) {
+        const have = Array.isArray(right[col]) ? right[col] : [];
+        this.save('customers', { ...right, [col]: pruneDescriptors([...have, code], 12) });
+        taught = true;
+      }
+      this.save('visits', { id: uid(), customer_id: rightId, at: Date.now(), camera: null, device_id: this.ctx.deviceId(), kind: 'came', seen_s: 0, ended_at: Date.now() });
+    }
+    this.audit('recognition.corrected', wrongId, { right: rightId || null });
+    this.changed('customers'); this.changed('visits');
+    return { taught };
   }
 
   // ---------- ledger ----------
@@ -488,6 +639,8 @@ class Service {
       this.audit('sale.create', entry.id, { customerId, total, paid: entry.paid, discount: disc, roundoff });
     });
     this.changed('entries', 'products', 'stock_moves');
+    this.markCame(customerId);
+    if (entry.paid > 0) this.checkPromise(customerId);
     return { id: entry.id, total, roundoff, due: total - entry.paid };
   }
   createReturn({ customerId, amount, refunded, note }) {
@@ -533,7 +686,7 @@ class Service {
     const entry = { id: uid(), customer_id: customerId, type: 'payment', amount: Number(amount), note: str(note, 300), method: str(method, 30), staff_id: staff.id, device_id: this.ctx.deviceId() };
     const e = validateEntry(entry);
     if (e) throw err(e, 'invalid');
-    this.db.tx(() => { this.save('entries', entry); this.audit('payment.create', entry.id, { customerId, amount: entry.amount }); });
+    this.db.tx(() => { this.save('entries', entry); this.audit('payment.create', entry.id, { customerId, amount: entry.amount }); this.markCame(customerId); this.checkPromise(customerId); });
     this.changed('entries');
     return { id: entry.id };
   }

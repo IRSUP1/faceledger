@@ -44,7 +44,7 @@
     app: null, customers: [], byId: new Map(), photos: new Map(), products: [], settings: null,
     tab: 'counter', current: null, live: false, flash: false, detail: null,
     q: '', onlyDue: false, sort: 'due', unknown: null, faceCounts: {}, settingsTab: 'about',
-    rep: { preset: 'today', from: null, to: null, data: null }, lastVisitCall: new Map(),
+    rep: { preset: 'today', from: null, to: null, data: null }, lastVisitCall: new Map(), lastVisit: new Map(),
     visionState: 'loading', update: null, screen: '', revealDetail: false, hideGettingStarted: false,
   };
   let vision = null;
@@ -842,15 +842,21 @@
     if (!primary) { if (S.current === id) primary = true; }
     const now = Date.now();
     const last = S.lastVisitCall.get(id) || 0;
-    if (now - last > 60000) {
+    // every few seconds while in view: the visit learns how long they stayed (walked past or came in)
+    if (now - last > 3000) {
       S.lastVisitCall.set(id, now);
       try {
-        const r = await fl.call('svc.recordVisit', { id, camera: cam.name, gapMinutes: S.app.local.recognition.visitGapMin });
+        const rs = S.app.local.recognition;
+        const r = await fl.call('svc.recordVisit', { id, camera: cam.name, gapMinutes: rs.visitGapMin, role: camRole(cam), passSec: rs.passSec || 10 });
+        if (r.visitId) S.lastVisit.set(id, { visitId: r.visitId, at: now });
         if (r.newVisit) {
+          accCount('rec');
           const hi = highDueThreshold() > 0 && c.due >= highDueThreshold();
-          c.seen_since = r.seenSince; c.last_paid = r.lastPaid; // keep the list current
-          if (document.hidden || S.app.locked) alertArrival(c, hi || isAvoiding(c.due, r.seenSince), r);
-          chime(c.due > 0, hi);
+          const missed = c.due > 0 && r.promise && r.promise.status === 'missed';
+          c.seen_since = r.seenSince; c.passed_since = r.passedSince; c.last_paid = r.lastPaid; // keep the list current
+          if (document.hidden || S.app.locked) alertArrival(c, hi || missed || isAvoiding(c.due, r.passedSince), r);
+          else if (missed) toast(`⚠ ${c.name} — ${t('promise_missed_seen', { date: fmtDay(r.promise.at) })}`);
+          chime(c.due > 0, hi || missed);
           greet(c);
           if (S.app.locked) return; // behind the lock: logged and alerted, nothing opened
           if (!primary) { toast(`${c.name} — ${c.due > 0 ? t('amount_due') + ' ' + fmt(c.due) : t('no_dues')}`); return; }
@@ -864,18 +870,43 @@
     if (!$('#dlg').open && S.current !== id && S.tab === 'counter' && !manualHold && (!S.live || now - (S.liveSince || 0) > 8000)) showCustomer(id, true, false);
     if (S.unknown) hideUnknown();
   }
-  // "Avoiding payment": owes money and the camera has seen them 3 times or more since they last paid.
+  // "Avoiding payment": owes money and walked past the shop 3 times or more since they last paid.
   const AVOID_AFTER = 3;
-  const isAvoiding = (due, seenSince) => due > 0 && (seenSince || 0) >= AVOID_AFTER;
+  const isAvoiding = (due, passed) => due > 0 && (passed || 0) >= AVOID_AFTER;
   const daysAgo = (ts) => Math.max(0, Math.floor((Date.now() - ts) / 86400000));
-  const seenLine = (seenSince, lastPaid) => (!seenSince ? '' : lastPaid
+  const seenLine = (seenSince, lastPaid, passed) => (!seenSince ? '' : (lastPaid
     ? t(seenSince === 1 ? 'seen_since_1' : 'seen_since', { n: seenSince, d: daysAgo(lastPaid) })
-    : t(seenSince === 1 ? 'seen_never_paid_1' : 'seen_never_paid', { n: seenSince }));
+    : t(seenSince === 1 ? 'seen_never_paid_1' : 'seen_never_paid', { n: seenSince })) + (passed ? ' · ' + (passed >= seenSince ? t('passed_all') : t(passed === 1 ? 'passed_n_1' : 'passed_n', { n: passed })) : ''));
+  const fmtDay = (ts) => fmtDate(ts, { day: 'numeric', month: 'short' });
+  /** Door / street cameras count people walking past; a counter camera sees only people who came in. */
+  const camRole = (cam) => cam.role || (cam.kind === 'webcam' ? 'counter' : 'door');
+  const remindedLine = (ts) => (ts ? t('reminded_ago', { d: daysAgo(ts) === 0 ? t('today_word') : t('days_ago', { n: daysAgo(ts) }) }) : '');
+  // how often the camera named someone, and how often the owner had to say "not this person" (per day, on this phone)
+  const dayKey = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  function accCount(k) {
+    try {
+      const a = JSON.parse(localStorage.getItem('fl.accuracy') || '{}');
+      const day = dayKey(Date.now());
+      a[day] = a[day] || { rec: 0, corr: 0 }; a[day][k]++;
+      for (const d of Object.keys(a).sort().slice(0, -60)) delete a[d];
+      localStorage.setItem('fl.accuracy', JSON.stringify(a));
+    } catch (e) {}
+  }
+  function accuracy(days) {
+    let rec = 0, corr = 0;
+    try {
+      const a = JSON.parse(localStorage.getItem('fl.accuracy') || '{}');
+      const from = dayKey(Date.now() - (days - 1) * 86400000);
+      for (const [d, v] of Object.entries(a)) if (d >= from) { rec += v.rec || 0; corr += v.corr || 0; }
+    } catch (e) {}
+    return { rec, corr, pct: rec ? Math.max(0, Math.round(((rec - corr) / rec) * 1000) / 10) : null };
+  }
   /** Phone app hidden or locked: tell the owner with a notification. */
   function alertArrival(c, urgent, r) {
     const bg = S.app.local.background || {};
     if (!fl.notify || bg.notify === 'off' || (bg.notify !== 'all' && !(c.due > 0))) return;
-    const seen = c.due > 0 && r ? seenLine(r.seenSince, r.lastPaid) : '';
+    let seen = c.due > 0 && r ? seenLine(r.seenSince, r.lastPaid, r.passedSince) : '';
+    if (c.due > 0 && r && r.promise && r.promise.status === 'missed') seen = t('promise_missed_seen', { date: fmtDay(r.promise.at) }) + (seen ? ' · ' + seen : '');
     const body = amountsHidden() ? t('notif_arrived') : c.due > 0 ? `${t('amount_due')} ${fmt(c.due)}${seen ? ' · ' + seen : ''}` : t('no_dues');
     fl.notify({ title: c.name, body: (urgent ? '⚠ ' : '') + body, customerId: c.id, urgent: !!urgent });
   }
@@ -1055,7 +1086,7 @@
       ${back ? `<button class="backbtn" data-act="back">${ICON.back}<span>${t('nav_customers')}</span></button>` : ''}
       <div class="cust-head">${avatar(c)}
         <div style="flex:1;min-width:0">
-          ${S.live ? `<span class="badge-live">${t('recognised')}</span>` : ''}
+          ${S.live ? `<span class="badge-live">${t('recognised')}</span> <button class="notme" data-act="notme">${t('not_this_person')}</button>` : ''}
           <h2>${esc(c.name)}</h2>
           <div class="muted">${c.phone ? esc(c.phone) + ' · ' : ''}${visitsText(d.visits)} · ${t('last_seen', { ago: ago(d.lastVisit) })}</div>
           ${c.notes ? `<div class="muted"><small>${esc(c.notes)}</small></div>` : ''}
@@ -1066,11 +1097,13 @@
         ${back ? '' : `<button class="ghost closebtn" data-act="close" title="${t('close')}" aria-label="${t('close')}">✕</button>`}
       </div>
       ${highDueThreshold() > 0 && due >= highDueThreshold() ? `<div class="high-due-alert">${t('high_due_alert')}</div>` : ''}
-      ${due > 0 && d.seenSince ? `<div class="seen-line ${isAvoiding(due, d.seenSince) ? 'avoid' : ''}">${isAvoiding(due, d.seenSince) ? `<b>${t('avoiding')}</b> · ` : ''}${seenLine(d.seenSince, d.lastPaid)}</div>` : ''}
+      ${due > 0 && (d.seenSince || c.reminded_at) ? `<div class="seen-line ${isAvoiding(due, d.passedSince) ? 'avoid' : ''}">${isAvoiding(due, d.passedSince) ? `<b>${t('avoiding')}</b> · ` : ''}${seenLine(d.seenSince, d.lastPaid, d.passedSince)}${c.reminded_at ? `${d.seenSince ? ' · ' : ''}${remindedLine(c.reminded_at)}` : ''}</div>` : ''}
+      ${d.promise ? `<div class="promise-line ${d.promise.status}">${d.promise.status === 'missed' ? `<b>${t('promise_missed')}</b> · ` : ''}${t('promise_text', { amount: d.promise.amount ? fmt(d.promise.amount) : t('promise_some'), date: fmtDay(d.promise.at) })}${d.promise.paid > 0 ? ' · ' + t('promise_paid_so_far', { amount: fmt(d.promise.paid) }) : ''}${d.promise.note ? ` · <i>${esc(d.promise.note)}</i>` : ''}${can('payment.create') ? ` <button class="x" data-act="unpromise" title="${t('promise_clear')}">✕</button>` : ''}</div>` : ''}
       <div class="due-box ${due > 0 ? 'owes' : 'clear'} ${S.flash ? 'flash' : ''}" ${amountsHidden() ? `data-act="revealDue" title="${t('tap_to_show')}" style="cursor:pointer"` : ''}><span>${due > 0 ? t('amount_due') : due < 0 ? t('advance') : t('no_dues')}</span><strong>${fmtDue(Math.abs(due), S.revealDetail)}</strong></div>
       <div class="actions">
         ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}<kbd>S</kbd></button>` : ''}
         ${can('payment.create') ? `<button class="big" data-act="pay">${t('receive_payment')}<kbd>P</kbd></button>` : ''}
+        ${can('payment.create') && due > 0 ? `<button data-act="promise">${t(d.promise ? 'promise_change' : 'promise_set')}</button>` : ''}
         ${can('sms.send') && due > 0 ? `<button data-act="sms" ${ro && !OFFLINE ? 'disabled' : ''}>${OFFLINE ? t('due_reminder') : t('sms_reminder')}<kbd>R</kbd></button>` : ''}
         ${can('customer.face') ? `<button data-act="face" ${ro ? 'disabled' : ''}>${t('add_face')}<kbd>F</kbd></button>` : ''}
         ${can('customer.edit') ? `<button data-act="edit">${t('edit')}<kbd>E</kbd></button>` : ''}
@@ -1176,6 +1209,9 @@
       case 'again': saleDialog(c, [{ name: b.dataset.name, price: +b.dataset.price }]); break;
       case 'pay': paymentDialog(c, d.due); break;
       case 'sms': smsDialog(c); break;
+      case 'promise': promiseDialog(c, d); break;
+      case 'unpromise': if (confirm(t('promise_clear_confirm'))) call('svc.clearPromise', { id: c.id }).then(() => showCustomer(c.id, false, false)).catch(() => {}); break;
+      case 'notme': notThisPersonDialog(c); break;
       case 'face': addFaceDialog(c); break;
       case 'edit': editDialog(c); break;
       case 'adjust': adjustDialog(c); break;
@@ -1198,6 +1234,7 @@
           <label><input type="checkbox" id="onlyDue"> ${t('with_dues')}</label>
           <select id="tagFilter"><option value="">${t('all_tags')}</option><option value="vip" ${S.tagFilter === 'vip' ? 'selected' : ''}>${t('tag_vip')}</option><option value="bad-debt" ${S.tagFilter === 'bad-debt' ? 'selected' : ''}>${t('tag_bad')}</option></select>
           <button id="heldBtn" class="${heldBills().length ? '' : 'hidden'}">${t('held')} (<span id="heldN">${heldBills().length}</span>)</button>
+          <button id="todayBtn">${t('today_summary')}</button>
           ${can('customer.create') ? `<button id="addCust">${t('add_customer')}</button>` : ''}</div>
         <div class="summary" id="custSummary"></div>
         <div class="list" id="custList"></div>
@@ -1209,6 +1246,14 @@
     $('#tagFilter').onchange = (e) => { S.tagFilter = e.target.value; renderCustomerList(); };
     const hb = $('#heldBtn'); if (hb) hb.onclick = heldDialog;
     const ac = $('#addCust'); if (ac) ac.onclick = () => registerDialog(null, true);
+    $('#todayBtn').onclick = () => daySummaryDialog();
+    $('#custList').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-remind1]');
+      if (!b) return;
+      e.stopPropagation();
+      const c = S.byId.get(b.dataset.remind1);
+      if (c) smsDialog(c);
+    }, true);
   }
   function renderCustomerList() {
     const el = $('#custList');
@@ -1218,12 +1263,13 @@
     const total = all.reduce((s, c) => s + Math.max(0, c.due), 0);
     $('#custSummary').innerHTML = `${t('customers_count', { n: all.length })} · ${t('owing', { n: all.filter((c) => c.due > 0).length })} · ${t('total_outstanding')} <b>${fmt(total)}</b>`;
     let list = all.filter((c) => (!q || (c.name + ' ' + (c.phone || '')).toLowerCase().includes(q)) && (!S.onlyDue || c.due > 0) && (!S.tagFilter || (c.tags || '').split(',').includes(S.tagFilter)));
-    if (S.sort === 'avoid') list = list.filter((c) => c.due > 0 && c.seen_since > 0);
-    list.sort(S.sort === 'avoid' ? (a, b) => b.seen_since - a.seen_since || b.due - a.due : S.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : S.sort === 'recent' ? (a, b) => (b.last_visit || 0) - (a.last_visit || 0) : (a, b) => b.due - a.due || a.name.localeCompare(b.name));
+    if (S.sort === 'avoid') list = list.filter((c) => c.due > 0 && (c.passed_since > 0 || (c.promise_at && c.promise_at < Date.now())));
+    const missedP = (c) => (c.promise_at && c.promise_at < Date.now() ? 1 : 0);
+    list.sort(S.sort === 'avoid' ? (a, b) => missedP(b) - missedP(a) || b.passed_since - a.passed_since || (b.last_visit || 0) - (a.last_visit || 0) || b.due - a.due : S.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : S.sort === 'recent' ? (a, b) => (b.last_visit || 0) - (a.last_visit || 0) : (a, b) => b.due - a.due || a.name.localeCompare(b.name));
     const shown = list.slice(0, 300);
     el.innerHTML = shown.length ? shown.map((c) => `<div class="row ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}">${avatar(c)}
-      <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${isAvoiding(c.due, c.seen_since) || S.sort === 'avoid' ? `<span class="avoidtx">${seenLine(c.seen_since, c.last_paid)}</span>` : esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
-      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
+      <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' ? `<span class="avoidtx">${c.due > 0 && c.promise_at && c.promise_at < Date.now() ? t('promise_missed') + ' · ' : ''}${seenLine(c.seen_since, c.last_paid, c.passed_since)}${c.reminded_at ? ' · ' + remindedLine(c.reminded_at) : ''}</span>` : esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
+      ${S.sort === 'avoid' && can('sms.send') && c.phone ? `<button class="remind1" data-remind1="${esc(c.id)}" title="${t('due_reminder')}">💬</button>` : ''}<span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
       : `<div class="empty"><span class="ico">${all.length ? '🔍' : '👤'}</span>${S.sort === 'avoid' && all.length ? t('avoid_none') : all.length ? t('no_matches') : t('no_customers')}</div>`;
   }
 
@@ -1772,6 +1818,114 @@
 
   const waLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : ''; };
   const smsLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `sms:+${n}?body=${encodeURIComponent(text)}` : ''; };
+  // ---------- promise to pay ----------
+  function promiseDialog(c, d) {
+    const p = d.promise;
+    const in3 = toDateInput(Date.now() + 3 * 86400000);
+    openDialog({
+      html: `<h2>${t('promise_title', { name: esc(c.name) })}</h2><p class="muted">${t('promise_help')}</p>
+        <div class="grid2"><label>${t('promise_by')}<input type="date" name="at" required value="${p ? toDateInput(p.at) : in3}" min="${toDateInput(Date.now())}"></label>
+        <label>${t('promise_amount')}<input name="amount" inputmode="decimal" value="${esc(M.toInputString(p ? p.amount || d.due : d.due))}"></label></div>
+        <div class="chips">${[[1, 'promise_tomorrow'], [3, 'promise_3d'], [7, 'promise_week']].map(([n, k]) => `<button type="button" data-days="${n}">${t(k)}</button>`).join('')}</div>
+        <label>${t('note')}<input name="note" maxlength="200" value="${esc(p ? p.note : '')}" placeholder="${t('promise_note_ph')}"></label>
+        <div class="err"></div>
+        <div class="dlg-foot"><button type="button" data-close>${t('cancel')}</button><button class="primary">${t('save')}</button></div>`,
+      onOpen(f) { $$('[data-days]', f).forEach((b) => (b.onclick = () => { f.at.value = toDateInput(Date.now() + +b.dataset.days * 86400000); })); },
+      async onSubmit(f) {
+        const at = new Date(f.at.value + 'T12:00:00').getTime();
+        if (!Number.isFinite(at)) throw new Error(t('promise_pick_date'));
+        await call('svc.setPromise', { id: c.id, at, amount: M.toPaisa(f.amount.value || '0') || 0, note: f.note.value });
+        toast(t('saved'));
+        showCustomer(c.id, false, false); reloadCustomers();
+      },
+    });
+  }
+
+  // ---------- "not this person": the camera put the wrong name on someone ----------
+  function notThisPersonDialog(c) {
+    const info = vision && vision.forCorrection ? vision.forCorrection(c.id) : {};
+    const lv = S.lastVisit.get(c.id);
+    const visitId = lv && Date.now() - lv.at < 15 * 60000 ? lv.visitId : null;
+    const list = (q) => S.customers.filter((x) => x.id !== c.id && (!q || (x.name + ' ' + (x.phone || '')).toLowerCase().includes(q))).slice(0, 30)
+      .map((x) => `<button type="button" class="pick-row" data-right="${esc(x.id)}">${avatar(x)}<span><b>${esc(x.name)}</b><br><small class="muted">${esc(x.phone || '')}</small></span></button>`).join('') || `<div class="empty">${t('no_matches')}</div>`;
+    const done = async (rightId) => {
+      try {
+        const r = await call('svc.correctRecognition', { wrongId: c.id, rightId: rightId || null, visitId, learned: info.learned, code: info.code, kind: info.kind });
+        if (vision && vision.corrected) vision.corrected(c.id, info.code);
+        accCount('corr');
+        S.lastVisit.delete(c.id); S.lastVisitCall.delete(c.id);
+        closeDialog();
+        S.live = false;
+        toast(rightId ? (r.taught ? t('corr_taught', { name: (S.byId.get(rightId) || {}).name || '' }) : t('corr_moved')) : t('corr_noted'));
+        await reloadCustomers();
+        if (rightId) showCustomer(rightId, false, false); else { S.current = null; S.detail = null; renderDetail(); }
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+    openDialog({
+      html: `<h2>${t('corr_title', { name: esc(c.name) })}</h2><p class="muted">${t('corr_help')}</p>
+        <input type="search" name="q" placeholder="${t('search')}" autocomplete="off">
+        <div class="pick-list" id="corrList">${list('')}</div>
+        <div class="actions"><button type="button" data-right="">${t('corr_someone_new')}</button><button type="button" data-right="" data-unknown="1">${t('corr_dont_know')}</button></div>
+        <div class="dlg-foot"><button type="button" data-close>${t('cancel')}</button></div>`,
+      onOpen(f) {
+        f.q.oninput = () => { $('#corrList').innerHTML = list(f.q.value.trim().toLowerCase()); };
+        f.addEventListener('click', (e) => { const b = e.target.closest('[data-right]'); if (b) done(b.dataset.right); });
+      },
+    });
+  }
+
+  // ---------- the day in one look ----------
+  async function daySummaryDialog(back = 0) {
+    const d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() - back);
+    const sum = await call('svc.daySummary', { from: d0.getTime(), to: d0.getTime() + 86400000 });
+    const row = (x, extra) => `<tr><td><button type="button" class="linkish" data-sumopen="${esc(x.id)}">${esc(x.name)}</button><br><small class="muted">${extra}</small></td><td class="num plus">${fmt(x.due)}</td>
+      <td>${can('sms.send') ? `<button type="button" data-remind1d="${esc(x.id)}" title="${t('due_reminder')}">💬</button>` : ''}</td></tr>`;
+    openDialog({
+      wide: true,
+      html: `<h2>${t(back ? 'summary_yesterday' : 'summary_today')}</h2>
+        <div class="cards">${[[sum.passed.length, t('sum_passed')], [fmt(sum.passedDue), t('sum_passed_due')], [sum.came, t('sum_came')], [fmt(sum.received), t('sum_received')]].map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+        ${sum.missed.length ? `<h4>${t('sum_missed')}</h4><table><tbody>${sum.missed.map((x) => row(x, t('promise_missed_on', { date: fmtDay(x.at) }))).join('')}</tbody></table>` : ''}
+        <h4>${t('sum_passed_list')}</h4>${sum.passed.length ? `<table><tbody>${sum.passed.map((x) => row(x, t(x.passes === 1 ? 'passed_today_1' : 'passed_today', { n: x.passes }))).join('')}</tbody></table>` : `<p class="muted">${t('sum_none')}</p>`}
+        <div class="dlg-foot"><button type="button" id="sumOther">${t(back ? 'summary_today' : 'summary_yesterday')}</button><button type="button" class="primary" data-close>${t('close')}</button></div>`,
+      onOpen(f) {
+        $('#sumOther').onclick = () => daySummaryDialog(back ? 0 : 1);
+        f.addEventListener('click', (e) => {
+          const o = e.target.closest("[data-sumopen]"); if (o) { closeDialog(); setTab("customers"); showCustomer(o.dataset.sumopen, false, false); return; }
+          const b = e.target.closest('[data-remind1d]'); if (b) { const c = S.byId.get(b.dataset.remind1d); if (c) smsDialog(c); }
+        });
+      },
+    });
+  }
+  // at the time the owner chose (default 21:00): a notification with the day's passers-by who owe money
+  setInterval(async () => {
+    try {
+      const rs = S.app && S.app.local && S.app.local.recognition;
+      if (!rs || rs.summaryAt === 'off' || !fl.notify) return;
+      const [h, m] = String(rs.summaryAt || '21:00').split(':').map(Number);
+      const at = new Date(); at.setHours(h || 0, m || 0, 0, 0);
+      const key = dayKey(Date.now());
+      if (Date.now() < at.getTime() || Date.now() - at.getTime() > 3 * 3600000 || localStorage.getItem('fl.summaryDay') === key) return;
+      const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+      const sum = await fl.call('svc.daySummary', { from: d0.getTime(), to: d0.getTime() + 86400000 });
+      localStorage.setItem('fl.summaryDay', key);
+      if (!sum.passed.length && !sum.missed.length) return;
+      const body = amountsHidden() ? t('notif_summary_hidden', { n: sum.passed.length }) : t('notif_summary', { n: sum.passed.length, amount: fmt(sum.passedDue), names: sum.passed.slice(0, 3).map((x) => x.name).join(', ') }) + (sum.missed.length ? ' · ' + t('notif_summary_missed', { n: sum.missed.length }) : '');
+      fl.notify({ title: t('summary_today'), body, customerId: '' });
+    } catch (e) {}
+  }, 60000);
+
+  // one handler for every WhatsApp / SMS reminder link: the phone app opens them through Android
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-remind]');
+    if (!a) return;
+    const url = a.getAttribute('href') || '';
+    if (!url || url === '#') { e.preventDefault(); return; }
+    if (NATIVE || OFFLINE) {
+      e.preventDefault();
+      fl.call('open.url', { url }).catch((er) => { const m = String(er.message || er); if (m.includes('no_app')) toast(t('no_app_for_link')); else try { window.open(url, '_blank', 'noopener'); } catch (x) {} });
+    }
+    fl.call('svc.logReminder', { id: a.dataset.remind, via: a.dataset.via }).then(() => { const c = S.byId.get(a.dataset.remind); if (c) c.reminded_at = Date.now(); a.classList.add('done'); }).catch(() => {});
+  });
   async function reminderDialogOffline(c) {
     const lang0 = (S.settings && S.settings.sms.lang) || 'bn';
     const p = await call('svc.smsPreview', { customerId: c.id, lang: lang0 });
@@ -1780,7 +1934,7 @@
         <div class="grid2"><label>${t('phone')}<input value="${esc(p.phone || '')}" readonly></label>
         <label>${t('lang')}<select name="lang"><option value="bn">বাংলা</option><option value="en">English</option></select></label></div>
         <label><textarea name="message" rows="4" maxlength="700">${esc(p.text)}</textarea></label><small class="muted">${t('reminder_offline')}</small>
-        <div class="dlg-foot"><button type="button" data-close>${t('close')}</button><a class="btnlink primary" id="waGo" target="_blank" rel="noopener">${t('wa_send')}</a><a class="btnlink" id="smsGo">${t('sms_app')}</a></div>`,
+        <div class="dlg-foot"><button type="button" data-close>${t('close')}</button><a class="btnlink primary" id="waGo" target="_blank" rel="noopener" data-remind="${esc(c.id)}" data-via="wa">${t('wa_send')}</a><a class="btnlink" id="smsGo" data-remind="${esc(c.id)}" data-via="sms">${t('sms_app')}</a></div>`,
       onOpen(f) {
         f.lang.value = lang0;
         const upd = () => { const w = waLink(p.phone, f.message.value), m = smsLink(p.phone, f.message.value); $('#waGo').href = w || '#'; $('#smsGo').href = m || '#'; $('#waGo').classList.toggle('hidden', !w); $('#smsGo').classList.toggle('hidden', !m); };
@@ -1930,7 +2084,7 @@
       const rows = [];
       for (const x of targets.slice(0, 200)) { const p = await fl.call('svc.smsPreview', { customerId: x.id }); rows.push({ ...x, phone: p.phone, text: p.text }); }
       openDialog({ wide: true, html: `<h2>${t('reminders_list')}</h2><small class="muted">${t('reminder_offline')}</small><table><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}<br><small class="muted">${esc(r.phone)}</small></td><td class="num plus">${fmt(r.due)}</td>
-          <td style="white-space:nowrap"><a class="btnlink primary" target="_blank" rel="noopener" href="${esc(waLink(r.phone, r.text))}">${t('wa_send')}</a> <a class="btnlink" href="${esc(smsLink(r.phone, r.text))}">${t('sms_app')}</a></td></tr>`).join('') || `<tr><td>${t('no_matches')}</td></tr>`}</tbody></table>
+          <td style="white-space:nowrap"><a class="btnlink primary" target="_blank" rel="noopener" data-remind="${esc(r.id)}" data-via="wa" href="${esc(waLink(r.phone, r.text))}">${t('wa_send')}</a> <a class="btnlink" data-remind="${esc(r.id)}" data-via="sms" href="${esc(smsLink(r.phone, r.text))}">${t('sms_app')}</a></td></tr>`).join('') || `<tr><td>${t('no_matches')}</td></tr>`}</tbody></table>
           <div class="dlg-foot"><button type="button" data-close>${t('close')}</button></div>` });
     };
     else if (sa) sa.onclick = async () => {
@@ -2563,6 +2717,7 @@
                  <small class="muted">${t('cam_help_' + pk)}</small>`}
                <div class="grid2"><label>${t('cam_fps')}<input class="cfps" type="number" min="1" max="10" value="${c.fps || 4}"></label><div style="align-self:end"><button type="button" class="ctest">${t('cam_test')}</button></div></div><div class="ctestres"></div>`;
             })()}
+          <label>${t('cam_role')}<select class="crole"><option value="door" ${camRole(c) === 'door' ? 'selected' : ''}>${t('cam_role_door')}</option><option value="counter" ${camRole(c) === 'counter' ? 'selected' : ''}>${t('cam_role_counter')}</option></select><small class="muted" style="font-weight:400">${t('cam_role_hint')}</small></label>
           <div class="czone-row"><span>${c.zone ? `<b>${t('zone_on')}</b>` : t('zone_off')}</span><button type="button" class="czone">${t(c.zone ? 'zone_change' : 'zone_set')}</button></div>
         </div>`).join('')}</div>
         ${OFFLINE && helper && !helper.native && !helper.available ? `<div class="helper-box"><b>${t('helper_title')}</b><p class="muted" style="margin:4px 0 8px">${t('helper_body')}</p><button type="button" id="helperRecheck">${t('helper_check')}</button></div>` : ''}
@@ -2575,6 +2730,7 @@
       const read = () => $$('.cam-cfg', body).forEach((el) => {
         const c = cams[+el.dataset.i];
         c.name = $('.cname', el).value; c.enabled = $('.cen', el).checked;
+        const ro = $('.crole', el); if (ro) c.role = ro.value;
         if (c.kind === 'webcam') { c.deviceId = $('.cdev', el).value; const f = $('.cface', el); if (f) c.facing = f.value; }
         else {
           const v = (sel) => { const x = $(sel, el); return x ? x.value : undefined; };
@@ -2673,6 +2829,9 @@
         <small class="muted" style="font-weight:400">${esc(t('rec_engine_now', { name: vision && vision.backend ? vision.backend : '…' }))}${vision && vision.kind === 'sface' && vision.stats.toMove ? ' ' + esc(t('rec_moving', { n: vision.stats.toMove })) : ''}</small></label>` : ''}
       <label>${t('rec_mode')}<select name="mode"><option value="fast">${t('rec_fast')}</option><option value="accurate">${t('rec_accurate')}</option></select></label>
       <label>${t('rec_visit_gap')}<input name="gap" type="number" min="1" max="1440" value="${r.visitGapMin}"></label>
+      <label>${t('rec_pass_sec')}<input name="passSec" type="number" min="2" max="600" value="${r.passSec || 10}"><small class="muted" style="font-weight:400">${t('rec_pass_hint')}</small></label>
+      <label>${t('rec_summary_at')}<input name="summaryAt" type="time" value="${esc(r.summaryAt === 'off' ? '' : r.summaryAt || '21:00')}"><small class="muted" style="font-weight:400">${t('rec_summary_hint')}</small></label>
+      ${(() => { const w = accuracy(7), m = accuracy(30); return `<div class="acc-box"><b>${t('acc_title')}</b><div>${t('acc_line', { days: 7, rec: w.rec, corr: w.corr, pct: w.pct == null ? '—' : w.pct + '%' })}</div><div>${t('acc_line', { days: 30, rec: m.rec, corr: m.corr, pct: m.pct == null ? '—' : m.pct + '%' })}</div><small class="muted">${t('acc_hint')}</small></div>`; })()}
       <label class="check"><input type="checkbox" name="sound" ${r.sound ? 'checked' : ''}> ${t('rec_sound')}</label>
       <label class="check"><input type="checkbox" name="learn" ${r.learn !== false ? 'checked' : ''}> ${t('rec_learn')}<small class="muted" style="display:block;font-weight:400">${t('rec_learn_hint')}</small></label>
       <label class="check"><input type="checkbox" name="greet" ${r.greet ? 'checked' : ''}> ${t('rec_greet')}</label>
@@ -2687,7 +2846,7 @@
     f.threshold.oninput = thv; thv();
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 2), gapReviewed: true, sound: f.sound.checked, learn: f.learn.checked, engine: f.engine ? f.engine.value : r.engine, greet: f.greet.checked, greetDue: f.greetDue.checked } };
+      const patch = { recognition: { ...r, threshold: +f.threshold.value, mode: f.mode.value, visitGapMin: Math.max(1, +f.gap.value || 2), gapReviewed: true, passSec: Math.max(2, Math.min(600, +f.passSec.value || 10)), summaryAt: f.summaryAt.value || 'off', sound: f.sound.checked, learn: f.learn.checked, engine: f.engine ? f.engine.value : r.engine, greet: f.greet.checked, greetDue: f.greetDue.checked } };
       if (f.idle) patch.idleLockMin = Math.max(0, +f.idle.value || 0);
       if (f.highdue || f.roundto) {
         const value = {};
@@ -2889,5 +3048,5 @@
   // ---------- start ----------
   window.addEventListener('error', (e) => console.error('[ui]', e.error || e.message));
   refreshState().catch((e) => { document.body.innerHTML = '<pre>' + esc(e.stack || e.message) + '</pre>'; });
-  window.__fl = { S, get vision() { return vision; }, showCustomer: (id) => showCustomer(id, false, false) }; // for diagnostics/tests
+  window.__fl = { S, get vision() { return vision; }, showCustomer: (id) => showCustomer(id, false, false), recognized: (id, cam) => onRecognized(id, cam, true) }; // for diagnostics/tests
 })();

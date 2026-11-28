@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+/* Watching dues (phone app, fake native plugins):
+ *  - walked past (short, door camera) vs came in (long, or a counter camera, or bought / paid)
+ *  - the "Walked past, not paying" list, with a one-tap reminder that opens WhatsApp and is remembered
+ *  - promise to pay: set, shown, missed -> an urgent alert when they walk past; paid in full -> kept
+ *  - the day's summary (and its notification at the chosen time)
+ *  - "Not this person?": the wrong visit is taken back, the right customer gets it, accuracy is counted
+ *   xvfb-run -a node test/dues-watch.js
+ */
+'use strict';
+const { chromium } = require('../../desktop/node_modules/playwright-core');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const { personalise } = require('./personalise');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-dues-'));
+const OUT = path.join(__dirname, 'out'); fs.mkdirSync(OUT, { recursive: true });
+const APP = path.join(TMP, 'FaceLedger.htm');
+personalise(path.join(__dirname, '..', 'dist', 'FaceLedger-template.htm'), APP, { trialDays: 7, name: 'Rafiq Tech' });
+const ok = (m) => console.log('  ✓ ' + m);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const FAKE = () => {
+  window.__native = { calls: [] };
+  // the test moves the clock forward (the service runs in the page)
+  const realNow = Date.now.bind(Date); window.__shift = 0; Date.now = () => realNow() + window.__shift;
+  window.Capacitor = {
+    isNativePlatform: () => true, Plugins: { FLCamera: {}, FLDevice: {} },
+    addListener() { return { remove() {} }; },
+    nativePromise(plugin, method, o) {
+      window.__native.calls.push({ plugin, method, o: JSON.parse(JSON.stringify(o || {})) });
+      if (method === 'status') return Promise.resolve({ notifications: true, battery: true, reopen: true, running: true, sdk: 34 });
+      if (method === 'recordState') return Promise.resolve({ list: [] });
+      if (method === 'recordings') return Promise.resolve({ list: [], used: 0, free: 1e10 });
+      return Promise.resolve({});
+    },
+  };
+};
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true });
+  await ctx.addInitScript(FAKE);
+  const page = await ctx.newPage();
+  const errs = []; page.on('pageerror', (e) => errs.push(e.message));
+  const calls = (m) => page.evaluate((m) => window.__native.calls.filter((c) => c.method === m).map((c) => c.o), m);
+  const svc = (name, args) => page.evaluate(([n, a]) => window.fl.call('svc.' + n, a), [name, args]);
+  const seen = (id, cam) => page.evaluate(([id, cam]) => window.__fl.recognized(id, cam), [id, cam]);
+  const DOOR = { id: 'door', name: 'Door', kind: 'stream', role: 'door' }, COUNTER = { id: 'phone', name: 'Counter', kind: 'webcam' };
+  try {
+    await page.goto('file://' + APP);
+    await page.waitForSelector('#setupForm', { timeout: 60000 });
+    await page.evaluate(async () => { await window.fl.call('local.set', { lang: 'en' }); await window.fl.call('auth.setupOwner', { name: 'Owner', pin: '1234' }); });
+    await page.waitForSelector('#camGrid', { timeout: 30000 });
+    await page.evaluate(() => window.fl.call('local.set', { background: { watch: false, notify: 'all' }, cameras: [] }));
+    const code = (k) => Array.from({ length: 128 }, (_, i) => Math.sin(i * k) * 0.04);
+    const karim = (await svc('createCustomer', { name: 'Karim', phone: '01711223344', openingDue: 50000, descriptors: [code(1)], consent: true, photo: '' })).id;
+    const rahim = (await svc('createCustomer', { name: 'Rahim', phone: '01811223344', openingDue: 20000, descriptors: [code(2)], consent: true, photo: '' })).id;
+    const later = (min) => page.evaluate((m) => { window.__shift += m * 60000; window.__fl.S.lastVisitCall.clear(); }, min);
+    await page.waitForFunction(([a, b]) => window.__fl.S.byId.has(a) && window.__fl.S.byId.has(b), [karim, rahim]);
+    await later(60); // (sightings in the same half hour as the last dealing do not count)
+
+    // 1. Karim walks past the door three times (a moment each); Rahim is seen at the counter
+    for (let i = 0; i < 3; i++) { await seen(karim, DOOR); await sleep(200); await later(5); }
+    let k = await svc('getCustomer', { id: karim });
+    if (k.visitLog.filter((v) => v.kind === 'pass').length !== 3) throw new Error('a short door sighting should be a pass: ' + JSON.stringify(k.visitLog));
+    await seen(rahim, COUNTER); await sleep(400);
+    const r = await svc('getCustomer', { id: rahim });
+    if (r.visitLog[0].kind !== 'came') throw new Error('a counter camera sighting should be "came in": ' + JSON.stringify(r.visitLog[0]));
+    ok('door camera, a moment in view: walked past; counter camera: came in');
+
+    // 2. the "Walked past, not paying" list with a one-tap WhatsApp reminder
+    await page.evaluate(() => window.__fl.S.lastVisitCall.clear());
+    await page.click('#nav [data-tab=customers]');
+    await page.waitForSelector('#sort');
+    await page.selectOption('#sort', 'avoid');
+    await sleep(300);
+    const listTxt = await page.textContent('#custList');
+    if (!/Karim/.test(listTxt) || /Rahim/.test(listTxt) || !/walk(ed|ing) past/.test(listTxt)) throw new Error('avoiding list: ' + listTxt);
+    await page.click(`[data-remind1="${karim}"]`);
+    await page.waitForSelector('#waGo');
+    await sleep(800);
+    await page.click('#waGo');
+    await sleep(800);
+    const opened = (await calls('openUrl')).pop();
+    if (!opened || !/^https:\/\/wa\.me\/8801711223344\?text=/.test(opened.url)) throw new Error('WhatsApp not opened through the phone: ' + JSON.stringify(opened));
+    const cust = (await svc('listCustomers')).find((c) => c.id === karim);
+    if (!cust.reminded_at) throw new Error('reminder not remembered');
+    await page.keyboard.press('Escape'); await sleep(300);
+    ok('"Walked past, not paying" lists Karim; 💬 opens WhatsApp with the due message and remembers the reminder');
+
+    // 3. promise to pay, set from the customer card
+    await page.evaluate((id) => window.__fl.showCustomer(id), karim);
+    await page.waitForSelector('#detail-customers [data-act=promise]');
+    await page.click('#detail-customers [data-act=promise]');
+    await page.waitForSelector('[data-days="3"]');
+    await page.click('[data-days="3"]');
+    await page.fill('input[name=amount]', '300');
+    await page.click('#dlgForm .dlg-foot button.primary');
+    await page.waitForSelector('.promise-line >> visible=true');
+    const pl = await page.textContent('.promise-line >> visible=true');
+    if (!/promised ৳\s?300/.test(pl)) throw new Error('promise line: ' + pl);
+    ok(`promise shown on the card ("${pl.trim().replace(/\s+/g, ' ').replace(' ✕', '')}")`);
+    // the date passes (pretend: move the promise into the past); Karim walks past -> urgent alert
+    await page.evaluate((id) => { const d = new Date(Date.now()); d.setHours(0, 0, 0, 0); return window.fl.call('svc.setPromise', { id, at: d.getTime() - 1000, amount: 30000 }); }, karim);
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); });
+    // a new visit: forget the open one
+    await later(5);
+    await seen(karim, DOOR); await sleep(600);
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); });
+    const note = (await calls('notify')).filter((n) => n.customerId === karim).pop();
+    if (!note || !note.urgent || !/promise/.test(note.body)) throw new Error('missed promise alert: ' + JSON.stringify(note));
+    ok(`missed promise + walks past: urgent alert ("${note.body}")`);
+
+    // 4. the day's summary
+    await page.click('#nav [data-tab=customers]');
+    await page.click('#todayBtn');
+    await page.waitForSelector('#sumOther');
+    const sum = await page.textContent('#dlgForm');
+    if (!/Karim/.test(sum) || !/Promises missed/.test(sum)) throw new Error('summary: ' + sum);
+    await page.keyboard.press('Escape'); await sleep(300);
+    // the notification at the chosen time (set it to now)
+    const hm = await page.evaluate(() => { const d = new Date(Date.now() - 60000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; });
+    await page.evaluate(async (hm) => { const l = await window.fl.call('local.get'); await window.fl.call('local.set', { recognition: { ...l.recognition, summaryAt: hm } }); localStorage.removeItem('fl.summaryDay'); }, hm);
+    await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'notify' && /walked past today/.test(c.o.body || '')), null, { timeout: 70000 });
+    ok("today's summary lists who owes money and walked past, and missed promises; its notification comes at the chosen time");
+
+    // 5. paid in full -> the promise is kept and cleared; the visit becomes "came in"
+    await svc('createPayment', { customerId: karim, amount: 30000 });
+    k = await svc('getCustomer', { id: karim });
+    if (k.promise) throw new Error('promise not kept after paying: ' + JSON.stringify(k.promise));
+    if (k.visitLog[0].kind !== 'came') throw new Error('paying should make the visit "came in"');
+    ok('paid in full: the promise is kept and cleared; the visit counts as came in');
+
+    // 6. "Not this person?": the camera opened Karim, but it was Rahim
+    await svc('deleteVisits', { customerId: karim });
+    await later(5);
+    await page.click('#nav [data-tab=counter]');
+    const rv0 = (await svc('getCustomer', { id: rahim })).visits;
+    await seen(karim, DOOR); await sleep(800);
+    await page.waitForSelector('[data-act=notme] >> visible=true', { timeout: 10000 });
+    await page.click('[data-act=notme] >> visible=true');
+    await page.waitForSelector(`[data-right="${rahim}"]`);
+    await page.click(`[data-right="${rahim}"]`);
+    await sleep(1000);
+    k = await svc('getCustomer', { id: karim });
+    const rv1 = (await svc('getCustomer', { id: rahim })).visits;
+    if (k.visits !== 0 || rv1 !== rv0 + 1) throw new Error('correction: ' + JSON.stringify({ karim: k.visits, rahim: [rv0, rv1] }));
+    const acc = await page.evaluate(() => JSON.parse(localStorage.getItem('fl.accuracy') || '{}'));
+    const day = Object.values(acc)[0] || {};
+    if (!(day.corr === 1 && day.rec >= 2)) throw new Error('accuracy counts: ' + JSON.stringify(acc));
+    await page.click('#nav [data-tab=settings]'); await page.click('[data-st=recognition]');
+    await page.waitForSelector('.acc-box');
+    const accTxt = await page.textContent('.acc-box');
+    if (!/1 corrected/.test(accTxt)) throw new Error('accuracy in settings: ' + accTxt);
+    ok(`"Not this person?" moves the visit to Rahim; settings show "${accTxt.split('Last')[1].trim().split('Last')[0]}"`);
+
+    // 7. texts in Bangla exist for everything new
+    const miss = await page.evaluate(() => { const I = window.I18N, keys = ['passed_n', 'promise_set', 'not_this_person', 'today_summary', 'acc_line', 'cam_role', 'rec_pass_sec', 'notif_summary']; I.setLang('bn'); const r = keys.filter((k) => !I.t(k) || I.t(k) === k || /[a-z]{4}/.test(I.t(k).replace(/\{[a-z]+\}|WhatsApp|SMS/g, ''))); I.setLang('en'); return r; });
+    if (miss.length) throw new Error('missing Bangla: ' + miss.join(', '));
+    ok('Bangla texts present');
+    if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
+    console.log('DUES WATCH TEST PASSED');
+  } catch (e) {
+    console.error('FAILED:', e.message);
+    await page.screenshot({ path: path.join(OUT, 'dues-watch-fail.png') }).catch(() => {});
+    process.exitCode = 1;
+  } finally { await browser.close(); }
+})();

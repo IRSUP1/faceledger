@@ -205,6 +205,7 @@ function registerIpc() {
       } finally { pw.destroy(); }
       return true;
     },
+    'open.url': async ({ url }) => { const u = String(url || ''); if (!/^(https:\/\/wa\.me\/|sms:|tel:)/.test(u)) throw new Error('bad_url'); await shell.openExternal(u); return true; },
     'print.printers': async () => (win ? (await win.webContents.getPrintersAsync()).map((p) => ({ name: p.name, isDefault: p.isDefault })) : []),
     'file.saveText': async ({ name, content, ext }) => {
       const r = await dialog.showSaveDialog(win, { defaultPath: String(name || 'export'), filters: [{ name: (ext || 'csv').toUpperCase(), extensions: [ext || 'csv'] }] });
