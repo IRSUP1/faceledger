@@ -160,22 +160,38 @@ jobs:
           nohup ffmpeg -loglevel error -re -stream_loop -1 -i face.mp4 -c:v libx264 -preset veryfast -tune zerolatency -g 10 -pix_fmt yuv420p \
             -f rtsp -rtsp_transport tcp rtsp://shop:L2AB34@127.0.0.1:8554/face > face.log 2>&1 &
           # a camera whose picture is a clock (tenths of a second as 16 black / white blocks), and the host's time, to measure the live delay
-          date +%s%3N > clock_start
           nohup ffmpeg -loglevel error -re -f lavfi -i "testsrc2=size=640x480:rate=15[a];color=black:size=640x80:rate=15,format=gray,geq=lum='255*mod(floor(floor(T*10)/pow(2,floor(X/40))),2)',format=yuv420p[b];[a][b]overlay=0:0,format=yuv420p[out0]" \
             -c:v libx264 -preset veryfast -tune zerolatency -g 15 -pix_fmt yuv420p -f rtsp -rtsp_transport tcp rtsp://shop:L2AB34@127.0.0.1:8554/clock > clock.log 2>&1 &
-          nohup python3 -c "
-          import http.server, time
-          S = open('clock_start').read().strip()
-          class H(http.server.BaseHTTPRequestHandler):
+          # the host reads the clock camera itself: "when was 0 drawn" as seen with no extra delay, so the phone's own delay can be measured
+          cat > clock_time.py <<'PY'
+          import http.server, subprocess, threading, time
+          W, H = 640, 480
+          start = [None]
+          def watch():
+              while True:
+                  p = subprocess.Popen(['ffmpeg', '-loglevel', 'error', '-fflags', 'nobuffer', '-flags', 'low_delay', '-rtsp_transport', 'tcp',
+                                        '-i', 'rtsp://shop:L2AB34@127.0.0.1:8554/clock', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], stdout=subprocess.PIPE)
+                  while True:
+                      f = p.stdout.read(W * H)
+                      if len(f) < W * H: break
+                      now = time.time() * 1000
+                      v = sum(1 << k for k in range(16) if f[40 * W + k * 40 + 20] > 128)
+                      est = now - v * 100
+                      if start[0] is None or est < start[0] or est - start[0] > 3000000: start[0] = est
+                  time.sleep(1)
+          threading.Thread(target=watch, daemon=True).start()
+          class H_(http.server.BaseHTTPRequestHandler):
               def do_GET(self):
-                  b = ('%d %s' % (time.time() * 1000, S)).encode(); self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+                  if start[0] is None: self.send_response(503); self.end_headers(); return
+                  b = ('%d %d' % (time.time() * 1000, start[0])).encode(); self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
               def log_message(self, *a): pass
-          http.server.ThreadingHTTPServer(('0.0.0.0', 8091), H).serve_forever()
-          " > time.log 2>&1 &
+          http.server.ThreadingHTTPServer(('0.0.0.0', 8091), H_).serve_forever()
+          PY
+          nohup python3 clock_time.py > time.log 2>&1 &
           sleep 4
           ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name,width,height rtsp://shop:L2AB34@127.0.0.1:8554/cam
           ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name,width,height rtsp://shop:L2AB34@127.0.0.1:8554/clock || (cat clock.log; exit 1)
-          curl -s http://127.0.0.1:8091/ || (cat time.log; exit 1)
+          sleep 3; curl -sf http://127.0.0.1:8091/ || (cat time.log; exit 1)
       - name: Run camera tests on an Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
