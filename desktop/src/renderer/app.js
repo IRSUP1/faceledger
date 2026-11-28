@@ -352,6 +352,7 @@
     renderSyncPill(); renderBanners(); renderLock();
     if (OFFLINE) fl.call('backup.status').then((b) => { S.backup = b; renderBanners(); }).catch(() => {});
     if (NATIVE) fl.call('device.status').then((st) => { S.bgStatus = st; renderBanners(); }).catch(() => {});
+    if (NATIVE) setTimeout(() => maybeCheckUpdate(false), 4000);
     if (vision && S.camKey !== camKey()) applyCameras();
     setupIdleLock();
   }
@@ -1975,6 +1976,75 @@
 
   const waLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : ''; };
   const smsLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `sms:+${n}?body=${encodeURIComponent(text)}` : ''; };
+  // ---------- in-app update (Android): check GitHub, download and install the newer APK ----------
+  const UPDATE_REPO = 'IRSUP1/faceledger';
+  const myBuild = () => { const m = /b(\d+)/i.exec(String(window.FL_VERSION || '')); return m ? parseInt(m[1], 10) : 0; };
+  const fmtSize = (b) => (b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB');
+  async function latestRelease() {
+    const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) throw new Error('gh_' + r.status);
+    const j = await r.json();
+    const apk = (j.assets || []).find((a) => /\.apk$/i.test(a.name || ''));
+    const m = /b(?:uild)?[-_ ]?0*(\d+)/i.exec(j.tag_name || '') || (apk && /b0*(\d+)/i.exec(apk.name));
+    return { build: m ? parseInt(m[1], 10) : 0, name: j.name || j.tag_name || '', notes: j.body || '', url: apk ? apk.browser_download_url : '', size: apk ? apk.size : 0 };
+  }
+  async function maybeCheckUpdate(manual) {
+    if (!NATIVE) { if (manual) toast(t('update_only_android')); return; }
+    if ($('#dlg') && $('#dlg').open) { if (manual) toast(t('update_busy')); return; }
+    const now = Date.now();
+    if (!manual && now - (+(localStorage.getItem('fl.updateCheck') || 0)) < 20 * 3600000) return;
+    let info, rel;
+    try { info = await fl.call('update.info'); rel = await latestRelease(); }
+    catch (e) { if (manual) toast(t('update_check_failed')); return; }
+    localStorage.setItem('fl.updateCheck', String(now));
+    const cur = (info && info.build) || myBuild();
+    if (!rel.url || !rel.build || rel.build <= cur) { if (manual) toast(t('update_none', { v: window.FL_VERSION || '' })); return; }
+    updateDialog(rel, info, cur);
+  }
+  function updateDialog(rel, info, cur) {
+    let onEvt = null;
+    openDialog({
+      html: `<h2>${t('update_title')}</h2>
+        <div class="muted" style="margin:-4px 0 8px">${t('update_from_to', { from: cur, to: rel.build })}${rel.size ? ' · ' + fmtSize(rel.size) : ''}</div>
+        ${rel.notes ? `<div class="update-notes">${esc(rel.notes)}</div>` : ''}
+        <div id="upProg" class="hidden"><div class="upbar"><div id="upFill"></div></div><div id="upMsg" class="muted"></div></div>
+        <div class="err"></div>
+        <div class="dlg-foot"><button type="button" data-close>${t('later')}</button><button type="button" class="primary" id="upGo">${t('update_now')}</button></div>`,
+      onClose() { if (onEvt) window.removeEventListener('fl-update', onEvt); },
+      onOpen(f) {
+        const prog = $('#upProg', f), fill = $('#upFill', f), msg = $('#upMsg', f), go = $('#upGo', f), err = $('.err', f);
+        onEvt = (e) => {
+          const d = e.detail || {};
+          prog.classList.remove('hidden');
+          if (d.state === 'downloading') { fill.style.width = (d.pct || 0) + '%'; msg.textContent = t('update_downloading', { pct: d.pct || 0 }); }
+          else if (d.state === 'installing') { fill.style.width = '100%'; msg.textContent = t('update_installing'); }
+          else if (d.state === 'confirm') { msg.textContent = t('update_confirm'); }
+          else if (d.state === 'done') { msg.textContent = t('update_done'); }
+          else if (d.state === 'cancelled') { prog.classList.add('hidden'); go.disabled = false; go.textContent = t('update_now'); }
+          else if (d.state === 'failed') { prog.classList.add('hidden'); go.disabled = false; go.textContent = t('update_retry'); err.textContent = t('update_failed'); }
+        };
+        window.addEventListener('fl-update', onEvt);
+        go.onclick = async () => {
+          err.textContent = '';
+          if (!info.canInstall) {
+            try { await fl.call('update.allow'); } catch (e) {}
+            err.textContent = t('update_allow_then_retry');
+            info = await fl.call('update.info').catch(() => info);
+            return;
+          }
+          go.disabled = true;
+          try { await fl.call('update.install', { url: rel.url }); }
+          catch (e) {
+            const m = String(e.message || e);
+            go.disabled = false;
+            if (m.includes('need_permission')) { err.textContent = t('update_allow_then_retry'); info.canInstall = false; }
+            else { err.textContent = t('update_failed'); go.textContent = t('update_retry'); }
+          }
+        };
+      },
+    });
+  }
+
   // ---------- change the shop owes (the customer paid more than the bill) ----------
   function changeBackDialog(c, owed) {
     openDialog({
@@ -2347,11 +2417,12 @@
         ${L.tierName ? `<div>${t('about_plan')}</div><div><b>${t('plan_' + L.tierName)}</b>${L.trial ? ' · ' + t('trial') : ''}</div>` : ''}
         ${a.seller ? `<div>${t('seller_contact')}</div><div>${esc(a.seller.name || '')} ${esc(a.seller.phone || '')}</div>` : ''}
         <div>${t('about_version', { v: '' })}</div><div>${esc(a.version)} · ${esc(vision && vision.backend || '')}</div></div>
-        <br><div class="actions"><button class="primary" id="abKey">${t('renew_key')}</button></div><p class="muted"><small>${t('licence_moved')}</small></p>
+        <br><div class="actions"><button class="primary" id="abKey">${t('renew_key')}</button>${NATIVE ? `<button id="abUpd">${t('check_updates')}</button>` : ''}</div><p class="muted"><small>${t('licence_moved')}</small></p>
         <div class="grid2"><label>${t('lang')}<select id="langSel"><option value="bn">বাংলা</option><option value="en">English</option></select></label>
         <label>${t('theme')}<select id="themeSel"><option value="light">${t('theme_light')}</option><option value="dark">${t('theme_dark')}</option><option value="auto">${t('theme_auto')}</option></select></label></div>`;
       wireCopy('ab');
       $('#abKey').onclick = keyDialog;
+      if ($('#abUpd')) $('#abUpd').onclick = () => maybeCheckUpdate(true);
       $('#langSel').value = a.local.lang;
       $('#langSel').onchange = async (e) => { await fl.call('local.set', { lang: e.target.value }); };
       $('#themeSel').value = a.local.theme || 'light';

@@ -2,10 +2,13 @@ package com.faceledger.app;
 
 import android.Manifest;
 import android.app.Notification;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -34,7 +37,10 @@ import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -106,6 +112,110 @@ public class FLDevicePlugin extends Plugin {
         JSObject o = new JSObject();
         o.put("customerId", id);
         instance.notifyListeners("open", o, true);
+    }
+
+    // ---------- in-app update: download the new APK and stream it straight into Android's installer ----------
+    // No APK file is saved where the user can see or keep it; Android installs from the stream and
+    // clears it. The update must be signed with the same key as the installed app (it always is).
+
+    private boolean canInstall() {
+        if (Build.VERSION.SDK_INT < 26) return true;
+        try { return getContext().getPackageManager().canRequestPackageInstalls(); } catch (Exception e) { return false; }
+    }
+
+    /** The installed build number (Android versionCode) and whether this app may install updates. */
+    @PluginMethod
+    public void appBuild(PluginCall call) {
+        JSObject o = new JSObject();
+        long vc = 0; String vn = "";
+        try {
+            PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            vc = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : (long) pi.versionCode;
+            vn = pi.versionName;
+        } catch (Exception e) { /* keep 0 */ }
+        o.put("build", vc);
+        o.put("versionName", vn);
+        o.put("canInstall", canInstall());
+        call.resolve(o);
+    }
+
+    /** Open Android's "allow installing apps from FaceLedger" screen (one-time, remembered). */
+    @PluginMethod
+    public void openInstallSettings(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getContext().getPackageName()))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) { call.reject("no_settings"); }
+    }
+
+    /** Download the APK at {url} and feed it straight into Android's installer, with progress events. */
+    @PluginMethod
+    public void installUpdate(final PluginCall call) {
+        final String url = call.getString("url", "");
+        if (url == null || !url.startsWith("https://")) { call.reject("bad_url"); return; }
+        if (!canInstall()) { call.reject("need_permission"); return; }
+        new Thread(() -> {
+            PackageInstaller.Session session = null;
+            try {
+                emitUpdate("downloading", 0, null);
+                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(40000);
+                conn.setInstanceFollowRedirects(true);
+                int code = conn.getResponseCode();
+                if (code != 200) { emitUpdate("failed", 0, "http_" + code); call.reject("http_" + code); return; }
+                long total = conn.getContentLengthLong();
+                PackageInstaller installer = getContext().getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                if (total > 0) params.setSize(total);
+                int sessionId = installer.createSession(params);
+                session = installer.openSession(sessionId);
+                byte[] buf = new byte[65536];
+                long written = 0; int lastPct = -1, n;
+                try (InputStream in = conn.getInputStream(); OutputStream out = session.openWrite("fl", 0, total > 0 ? total : -1)) {
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        written += n;
+                        if (total > 0) {
+                            int pct = (int) (written * 100L / total);
+                            if (pct != lastPct) { lastPct = pct; emitUpdate("downloading", pct, null); }
+                        }
+                    }
+                    session.fsync(out);
+                }
+                conn.disconnect();
+                emitUpdate("installing", 100, null);
+                Intent intent = new Intent(getContext(), UpdateReceiver.class);
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                PendingIntent pi = PendingIntent.getBroadcast(getContext(), sessionId, intent, flags);
+                session.commit(pi.getIntentSender());
+                session.close();
+                call.resolve();
+            } catch (Exception e) {
+                if (session != null) { try { session.abandon(); } catch (Exception x) { /* ignore */ } }
+                emitUpdate("failed", 0, e.getMessage());
+                call.reject("install_failed", e);
+            }
+        }).start();
+    }
+
+    private void emitUpdate(String state, int pct, String message) {
+        JSObject o = new JSObject();
+        o.put("state", state);
+        o.put("pct", pct);
+        if (message != null) o.put("message", message);
+        notifyListeners("update", o, true);
+    }
+
+    /** Called by UpdateReceiver with the install result. */
+    static void onInstallResult(String state, String message) {
+        if (instance == null) return;
+        JSObject o = new JSObject();
+        o.put("state", state);
+        if (message != null) o.put("message", message);
+        instance.notifyListeners("update", o, true);
     }
 
     // ---------- automatic backup to a folder the owner picks once (Android's own folder picker) ----------

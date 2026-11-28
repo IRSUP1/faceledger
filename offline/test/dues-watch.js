@@ -22,14 +22,26 @@ const FAKE = () => {
   window.__native = { calls: [] };
   // the test moves the clock forward (the service runs in the page)
   const realNow = Date.now.bind(Date); window.__shift = 0; Date.now = () => realNow() + window.__shift;
+  window.__listeners = {};
+  window.__update = { canInstall: true, build: 60 }; // the test tweaks these
   window.Capacitor = {
     isNativePlatform: () => true, Plugins: { FLCamera: {}, FLDevice: {} },
-    addListener() { return { remove() {} }; },
+    addListener(plugin, event, cb) { const k = plugin + ':' + event; (window.__listeners[k] = window.__listeners[k] || []).push(cb); return { remove() {} }; },
     nativePromise(plugin, method, o) {
       window.__native.calls.push({ plugin, method, o: JSON.parse(JSON.stringify(o || {})) });
       if (method === 'status') return Promise.resolve({ notifications: true, battery: true, reopen: true, running: true, sdk: 34 });
       if (method === 'recordState') return Promise.resolve({ list: [] });
       if (method === 'recordings') return Promise.resolve({ list: [], used: 0, free: 1e10 });
+      if (method === 'appBuild') return Promise.resolve({ build: window.__update.build, versionName: '1.2.0 · b060', canInstall: window.__update.canInstall });
+      if (method === 'openInstallSettings') { window.__update.canInstall = true; return Promise.resolve({}); }
+      if (method === 'installUpdate') {
+        if (!window.__update.canInstall) return Promise.reject(new Error('need_permission'));
+        const fire = (d) => (window.__listeners['FLDevice:update'] || []).forEach((cb) => cb(d));
+        let pct = 0;
+        const iv = setInterval(() => { pct += 50; if (pct <= 100) fire({ state: 'downloading', pct }); }, 40);
+        setTimeout(() => { clearInterval(iv); fire({ state: 'installing', pct: 100 }); fire({ state: 'confirm' }); window.__update.installedUrl = o.url; }, 180);
+        return Promise.resolve({});
+      }
       return Promise.resolve({});
     },
   };
@@ -287,6 +299,48 @@ const FAKE = () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     if (still > 0.001) throw new Error('reduced motion not respected: ' + still);
     ok(`transitions: screens ${anim[1] * 1000} ms (${anim[0]}); none when the phone is set to reduce motion`);
+    // 12. in-app update: check GitHub, download with a progress bar, hand to the installer
+    const APK = 'https://objects.example/app.apk';
+    const relJson = (build) => JSON.stringify({ tag_name: 'build-' + build, name: 'b0' + build, body: 'What is new in this build.', assets: [{ name: 'FaceLedger-b0' + build + '-v1.2.0.apk', browser_download_url: APK, size: 40000000 }] });
+    const fakeGithub = (build) => page.evaluate((body) => {
+      if (!window.__origFetch) window.__origFetch = window.fetch;
+      window.fetch = (u, o) => (String(u).includes('api.github.com') ? Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })) : window.__origFetch(u, o));
+    }, relJson(build));
+    await fakeGithub(65);
+    await page.evaluate(() => { window.__update = { canInstall: true, build: 60 }; localStorage.removeItem('fl.updateCheck'); });
+    await page.click('#nav [data-tab=settings]');
+    await page.click('[data-st=about]').catch(() => {});
+    await page.waitForSelector('#abUpd');
+    await page.click('#abUpd');
+    await page.waitForSelector('#dlg[open] #upGo', { timeout: 8000 });
+    const head = await page.textContent('#dlg h2');
+    const fromto = await page.textContent('#dlg .muted');
+    if (!/Update available/.test(head) || !/b60 . b65/.test(fromto)) throw new Error('update dialog: ' + head + ' / ' + fromto);
+    if (!/What is new/.test(await page.textContent('#dlg .update-notes'))) throw new Error('release notes not shown');
+    await page.click('#upGo');
+    await page.waitForFunction(() => /Tap Update/.test((document.querySelector('#upMsg') || {}).textContent || ''), null, { timeout: 5000 });
+    if (await page.evaluate(() => document.getElementById('upFill').style.width) !== '100%') throw new Error('progress bar did not fill');
+    const inst = (await calls('installUpdate')).pop();
+    if (!inst || inst.url !== APK) throw new Error('installUpdate not called with the APK url: ' + JSON.stringify(inst));
+    await page.keyboard.press('Escape'); await sleep(300);
+    // "already latest" when the installed build is not older
+    await page.evaluate(() => { window.__update.build = 65; localStorage.removeItem('fl.updateCheck'); document.querySelectorAll('.toast').forEach((x) => x.remove()); });
+    await page.click('#abUpd');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((x) => /latest version/.test(x.textContent)), null, { timeout: 5000 });
+    if (await page.$('#dlg[open]')) throw new Error('no dialog when already latest');
+    await sleep(200);
+    // permission path: Android hasn't allowed installs yet
+    await page.evaluate(() => { window.__update = { canInstall: false, build: 60 }; localStorage.removeItem('fl.updateCheck'); });
+    await page.click('#abUpd');
+    await page.waitForSelector('#dlg[open] #upGo', { timeout: 8000 });
+    await page.click('#upGo');
+    await page.waitForFunction(() => /Allow FaceLedger/.test((document.querySelector('#dlg .err') || {}).textContent || ''), null, { timeout: 4000 });
+    if (!(await calls('openInstallSettings')).length) throw new Error('should open the install-permission settings');
+    await page.click('#upGo');
+    await page.waitForFunction(() => window.__native.calls.filter((c) => c.method === 'installUpdate').length >= 2, null, { timeout: 4000 });
+    await page.keyboard.press('Escape'); await sleep(200);
+    ok('in-app update: checks GitHub, shows b60 -> b65 with notes, downloads with a progress bar, hands the APK to Android; asks to allow installs first when needed; says "latest" when up to date');
+
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('DUES WATCH TEST PASSED');
   } catch (e) {

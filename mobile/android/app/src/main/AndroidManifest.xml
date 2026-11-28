@@ -50,6 +50,9 @@
         <!-- download the barcode scanner module ahead of time, so the first scan is instant -->
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
 
+        <!-- result of a streaming self-update -->
+        <receiver android:name=".UpdateReceiver" android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -70,6 +73,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- in-app update: install a newer APK over this one (the user confirms on Android's own screen) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Wi-Fi cameras: read the shop network to find cameras; cameras and phone-webcam apps
          speak plain http/rtsp on the local network, hence usesCleartextTraffic above. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

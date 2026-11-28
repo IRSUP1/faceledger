@@ -298,6 +298,14 @@ function nativeDevice() {
   const cap = window.Capacitor;
   return cap && cap.isNativePlatform && cap.isNativePlatform() && cap.Plugins && cap.Plugins.FLDevice ? cap : null;
 }
+
+// update progress/status from the native installer -> a window event the page listens to
+let flUpdateWired = false;
+function flUpdateBridge(cap) {
+  if (flUpdateWired || !cap) return;
+  flUpdateWired = true;
+  try { cap.addListener('FLDevice', 'update', (d) => { try { window.dispatchEvent(new CustomEvent('fl-update', { detail: d || {} })); } catch (e) {} }); } catch (e) { flUpdateWired = false; }
+}
 function blobToBase64(blob) {
   return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] || ''); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
 }
@@ -329,6 +337,24 @@ function platformHandlers() {
     'app.canInstall': () => false,
     'app.install': () => false,
     'print.printers': () => [],
+    // in-app update (Android): compare build, then download + stream-install the newer APK
+    'update.info': async () => {
+      const cap = nativeDevice();
+      if (!cap) return { native: false };
+      const r = await cap.nativePromise('FLDevice', 'appBuild', {}).catch(() => ({}));
+      return { native: true, build: Number(r.build) || 0, versionName: r.versionName || '', canInstall: !!r.canInstall };
+    },
+    'update.install': ({ url }) => {
+      const cap = nativeDevice();
+      if (!cap) return Promise.reject(new Error('not_native'));
+      flUpdateBridge(cap);
+      return cap.nativePromise('FLDevice', 'installUpdate', { url: String(url || '') });
+    },
+    'update.allow': () => {
+      const cap = nativeDevice();
+      if (!cap) return Promise.reject(new Error('not_native'));
+      return cap.nativePromise('FLDevice', 'openInstallSettings', {});
+    },
     'open.url': ({ url }) => {
       const u = String(url || '');
       if (!/^(https:\/\/wa\.me\/|sms:|tel:)/.test(u)) throw new Error('bad_url');
