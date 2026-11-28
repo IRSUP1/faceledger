@@ -41,7 +41,7 @@ final class RtspSource extends FrameSource {
     private volatile int jumps;
     private long lastJump;
     private float speed = 1f;
-    private static final long TARGET_MS = 120, SPEED_UP_MS = 300, JUMP_MS = 1500, TICK_MS = 250;
+    private static final long TARGET_MS = 120, SPEED_UP_MS = 300, JUMP_MS = 2500, TICK_MS = 250;
 
     RtspSource(Context ctx, String url, int fps, int width, Sink sink) {
         super(url, fps, width, sink);
@@ -59,7 +59,7 @@ final class RtspSource extends FrameSource {
     private void open(Surface surface) {
         if (stopped) return;
         DefaultLoadControl load = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(100, 1500, 100, 100)
+                .setBufferDurationsMs(100, 4000, 100, 100) // (room to see a backlog; it is played away at once)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         player = new ExoPlayer.Builder(ctx).setLoadControl(load).build();
@@ -104,19 +104,24 @@ final class RtspSource extends FrameSource {
             ExoPlayer p = player;
             if (stopped || p == null) return;
             main.postDelayed(this, TICK_MS);
-            if (p.getPlaybackState() != Player.STATE_READY) return;
+            if (p.getPlaybackState() != Player.STATE_READY || !p.getPlayWhenReady()) return;
             long behind = Math.max(0, p.getTotalBufferedDuration());
             behindMs = behind;
             long now = android.os.SystemClock.elapsedRealtime();
             if (behind > JUMP_MS && now - lastJump > 5000) {
-                // far behind: skip the backlog (playing it faster would take too long)
+                // far behind: skip the backlog (playing it faster would take too long) by asking the
+                // camera for the live picture again (a moment of still picture; seeking a live RTSP stream can freeze it)
                 lastJump = now; jumps++;
                 setSpeed(1f);
-                p.seekTo(p.getBufferedPosition() - TARGET_MS);
+                main.removeCallbacks(this);
+                p.stop();
+                p.seekToDefaultPosition();
+                p.prepare();
+                p.setPlayWhenReady(true);
                 return;
             }
             // a little behind: 1.0x up to 2x, smoothly, back to 1x once caught up
-            float want = behind > SPEED_UP_MS ? Math.min(2f, 1f + (behind - TARGET_MS) / 800f) : behind < TARGET_MS * 2 ? 1f : speed;
+            float want = behind > SPEED_UP_MS ? Math.min(2f, 1f + (behind - TARGET_MS) / 1000f) : behind < TARGET_MS * 2 ? 1f : speed;
             if (Math.abs(want - speed) > 0.05f) setSpeed(want);
         }
     };

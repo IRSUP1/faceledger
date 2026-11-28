@@ -428,13 +428,17 @@ public class WifiCameraTest {
             long before = median(delays, 6000, 12000);
             android.util.Log.i("FLTest", "LIVE DELAY steady: " + before + " ms (behind in player " + src.delayMs() + " ms)");
             assertTrue("steady live delay under 800 ms, was " + before, before > -300 && before < 800);
-            ((RtspSource) src).stallForTest(3000);
-            SystemClock.sleep(3000);
-            long stalled = median(delays, 13500, 15000);
-            SystemClock.sleep(9000);
-            long after = median(delays, 21000, 24000);
-            android.util.Log.i("FLTest", "LIVE DELAY during a 3 s stall: " + stalled + " ms, 6 s after it: " + after + " ms (jumps " + ((RtspSource) src).jumps() + ")");
-            assertTrue("caught up with live after a stall: " + after + " ms", after > -300 && after < 800);
+            // a 2 s hiccup: played away a little faster; then a 6 s one: skipped
+            for (long stall : new long[]{ 2000, 6000 }) {
+                long from = System.currentTimeMillis() - t0a[0];
+                ((RtspSource) src).stallForTest(stall);
+                SystemClock.sleep(stall + 1500);
+                long right = median(delays, from + stall, from + stall + 1500);
+                SystemClock.sleep(6000);
+                long after = median(delays, from + stall + 4500, from + stall + 7500);
+                android.util.Log.i("FLTest", "LIVE DELAY after a " + stall + " ms stall: " + right + " ms just after, " + after + " ms 3-6 s later (jumps " + ((RtspSource) src).jumps() + ", behind in player " + src.delayMs() + " ms)");
+                assertTrue("caught up with live after a " + stall + " ms stall: " + after + " ms", after > -300 && after < 800);
+            }
         } finally {
             done[0] = true;
             src.stop();
@@ -446,7 +450,7 @@ public class WifiCameraTest {
     private static long median(List<long[]> d, long from, long to) {
         List<Long> v = new ArrayList<>();
         synchronized (d) { for (long[] x : d) if (x[0] >= from && x[0] < to) v.add(x[1]); }
-        if (v.isEmpty()) return -1;
+        if (v.isEmpty()) return Long.MIN_VALUE; // no pictures at all: fails every check
         java.util.Collections.sort(v);
         return v.get(v.size() / 2);
     }
