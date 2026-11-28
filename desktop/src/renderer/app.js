@@ -696,6 +696,7 @@
         onFaceCount: (cam, n) => { S.faceCounts[cam] = n; },
         onRecognized,
         onUnknown,
+        onFaceTap,
       });
       setVisionMsg(t('models_loading'));
       vision.init().then(async () => { setVisionMsg(''); await reloadFaces(); if (!S.app.locked || keepWatching()) vision.start(); })
@@ -942,6 +943,19 @@
     const bar = $('#unkBar');
     $('#unkImg').src = info.photo;
     bar.classList.remove('hidden');
+  }
+  /** A tap on a face in the live picture: open that customer, or add this person as a new one. */
+  function onFaceTap(info) {
+    if (S.app.locked || $('#dlg').open) return;
+    if (info.id) {
+      if (!S.byId.has(info.id)) return;
+      if (S.tab !== 'counter') setTab('counter');
+      showCustomer(info.id, true, false).then(() => { const d = $('#detail-counter'); if (d && d.scrollIntoView) d.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+      return;
+    }
+    if (!can('customer.create')) { toast(t('face_tap_no_right')); return; }
+    hideUnknown();
+    registerDialog(info.descriptor ? info : null);
   }
   function hideUnknown() { S.unknown = null; const b = $('#unkBar'); if (b) b.classList.add('hidden'); }
 

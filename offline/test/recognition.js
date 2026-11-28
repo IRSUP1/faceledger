@@ -144,6 +144,35 @@ const FAKE = (pics) => {
     await page.screenshot({ path: path.join(OUT, 'rec-two.png') });
     ok('two customers in view at once: both recognised and named on screen, both visits recorded');
 
+    // tap a face in the live picture: a known customer opens; anyone else can be added with that face
+    const tapFace = (want) => page.evaluate((want) => {
+      const V = window.__fl.vision, f = (V.lastFaces || []).find((x) => (want ? x.id === want : !x.id));
+      if (!f) return false;
+      const v = V.views.get(f.cam), r = v.overlay.getBoundingClientRect(), sc = Math.min(r.width / v.width, r.height / v.height);
+      const x = r.left + (r.width - v.width * sc) / 2 + (f.box.x + f.box.width / 2) * sc, y = r.top + (r.height - v.height * sc) / 2 + (f.box.y + f.box.height / 2) * sc;
+      v.el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
+      return true;
+    }, want);
+    for (const [who, name] of [[ids.shirin, 'Shirin'], [ids.karim, 'Karim']]) {
+      await until((w) => (window.__fl.vision.lastFaces || []).some((f) => f.id === w), who, 15000, name + ' in view');
+      if (!(await tapFace(who))) throw new Error('could not tap ' + name);
+      if (process.env.DBG) { await sleep(1500); console.log(name, await page.evaluate(() => { const V = window.__fl.vision; return JSON.stringify({ cur: window.__fl.S.current, tab: window.__fl.S.tab, dlg: document.getElementById('dlg').open, locked: window.__fl.S.app.locked, ages: [...V.views.values()].map((v) => v.onScreen && Date.now() - v.onScreen.at), faces: V.lastFaces }); })); }
+      await until((w) => window.__fl.S.current === w && /\S/.test(document.getElementById('detail-counter').textContent), who, 8000, name + ' opened by a tap on the face');
+    }
+    // nobody known (as for a stranger): the tap opens "add customer" with this face
+    await page.evaluate(() => { window.__fl.vision.setIndex([]); for (const v of window.__fl.vision.views.values()) v.tracker = new v.tracker.constructor({ window: 5, need: 3, keep: 4, forgetMs: 4000 }); });
+    await until(() => { const l = window.__fl.vision.lastFaces || []; return l.length > 0 && l.every((f) => !f.id); }, null, 15000, 'faces unknown');
+    await sleep(600);
+    if (!(await tapFace(null))) throw new Error('could not tap the unknown face');
+    await page.waitForSelector('dialog[open] input[name=name]', { timeout: 8000 });
+    const gotPhoto = await page.evaluate(() => !![...document.querySelectorAll('dialog[open] img')].find((i) => /^data:image/.test(i.src)));
+    if (!gotPhoto) throw new Error('add-customer dialog opened without the tapped face');
+    await page.keyboard.press('Escape'); await sleep(400);
+    await page.evaluate(async () => { document.getElementById('dlg').open && document.getElementById('dlg').close(); window.__fl.vision.setIndex(await window.fl.call('svc.faces')); });
+    await page.evaluate(() => { const b = document.getElementById('unkDis'); if (b && !document.getElementById('unkBar').classList.contains('hidden')) b.click(); document.querySelectorAll('*').forEach((e) => { if (e.scrollTop) e.scrollTop = 0; }); window.scrollTo(0, 0); });
+    await until(() => (window.__fl.vision.lastFaces || []).filter((f) => f.id).length === 2, null, 20000, 'both named again');
+    ok('tap a face in the live picture: a known customer opens; an unknown face opens "add customer" with that face');
+
     // ---- full-quality video shown by the app over the tile, face boxes on top ----
     const views = () => page.evaluate(() => window.__native.calls.filter((c) => c.method === 'view').map((c) => c.o));
     await until(() => window.__native.calls.some((c) => c.method === 'view' && c.o.show), null, 10000, 'video placed');

@@ -605,11 +605,34 @@
       const wanted = cams.filter((c) => c.enabled);
       const key = (c) => [c.id, c.kind, c.deviceId, c.url, c.name].join('|');
       for (const [id, v] of this.views) if (!wanted.find((c) => c.id === id && key(c) === key(v.cam))) { v.destroy(); this.views.delete(id); }
-      for (const c of wanted) if (!this.views.has(c.id)) { const v = new CameraView(c, host); this.views.set(c.id, v); v.start(); if (v.nativeVideo) this.watchNativeVideo(); }
+      for (const c of wanted) if (!this.views.has(c.id)) { const v = new CameraView(c, host); this.views.set(c.id, v); v.el.addEventListener('click', (e) => this.tap(v, e)); v.start(); if (v.nativeVideo) this.watchNativeVideo(); }
         else this.views.get(c.id).cam = c; // settings that need no restart (watch zone)
       // keep DOM order as configured
       for (const c of wanted) host.appendChild(this.views.get(c.id).el);
       host.dataset.n = String(Math.min(4, wanted.length));
+    }
+    /**
+     * A tap on the live picture. On a face: a customer the camera knows is opened; anyone else can be
+     * added as a new customer, with this face. (The tap area is a little bigger than the box: small
+     * faces far from the camera are hard to hit with a finger.)
+     */
+    tap(v, e) {
+      if (!this.o.onFaceTap || !v.onScreen || Date.now() - v.onScreen.at > 3000 || !v.width || !v.height) return;
+      const r = v.overlay.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const sc = Math.min(r.width / v.width, r.height / v.height); // the picture is fitted inside the tile
+      const px = (e.clientX - r.left - (r.width - v.width * sc) / 2) / sc, py = (e.clientY - r.top - (r.height - v.height * sc) / 2) / sc;
+      let best = null, bestD = Infinity;
+      for (const f of v.onScreen.faces) {
+        const b = f.box, pad = Math.max(b.width * 0.3, 22 / sc);
+        if (px < b.x - pad || px > b.x + b.width + pad || py < b.y - pad || py > b.y + b.height + pad) continue;
+        const d = Math.hypot(px - (b.x + b.width / 2), py - (b.y + b.height / 2));
+        if (d < bestD) { bestD = d; best = f; }
+      }
+      if (!best) return;
+      const id = best.id || null;
+      let photo = ''; try { photo = v.crop(best.box); } catch (x) {}
+      this.o.onFaceTap({ id, cam: v.cam, descriptor: !id && best.descriptor ? Array.from(best.descriptor) : null, kind: this.kind || 'classic', photo });
     }
     /** Close one camera and open it again from scratch (stuck picture, lost connection). */
     reloadCamera(id) {
@@ -773,6 +796,7 @@
       if (background) { if (!v.blank) { v.clearOverlay(); v.blank = true; } } else { v.draw(faces); v.blank = false; }
       if (faces.length) { this.stats.faces++; this.lastFaceAt = Date.now(); }
       this.lastFaces = faces.map((f) => ({ box: f.box, cam: v.cam.id, id: f.id })); // diagnostics / tests
+      v.onScreen = { at: Date.now(), faces }; // what is on screen now: a tap on a face opens that person
       this.o.onFaceCount && this.o.onFaceCount(v.cam.id, faces.length);
 
       if (this.enroll) { this.enrollStep(v, primary); return; }
