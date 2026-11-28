@@ -733,14 +733,37 @@
     if ((window.__flRecording || 0) !== n) { window.__flRecording = n; window.dispatchEvent(new Event('fl-recording')); }
     const bar = $('#recBar');
     if (!bar) return;
-    const cams = recCams();
+    // one row per camera on screen: record (Wi-Fi cameras in the phone app) on the left, reload on the right
+    const canRec = new Set(recCams().map((c) => c.id));
+    const cams = S.app ? (S.app.local.cameras || []).filter((c) => c.enabled && !(S.scanPause && c.kind === 'webcam')) : [];
     bar.classList.toggle('hidden', !cams.length);
     bar.innerHTML = cams.map((c) => {
       const r = S.rec.get(c.id);
-      if (r && (r.on || r.waiting)) return `<button type="button" class="rec-btn on" data-rec="${esc(c.id)}"><span class="rec-dot"></span><b>${esc(c.name)}</b> <span class="rec-time">${r.waiting ? t('rec_waiting') : clock(Date.now() - r.since)}</span><span class="rec-stop">${t('rec_stop')}</span></button>`;
-      return `<button type="button" class="rec-btn" data-rec="${esc(c.id)}"><span class="rec-dot off"></span>${t('rec_record', { name: esc(c.name) })}</button>`;
+      const rec = !canRec.has(c.id) ? `<span class="rec-name">${esc(c.name)}</span>`
+        : r && (r.on || r.waiting) ? `<button type="button" class="rec-btn on" data-rec="${esc(c.id)}"><span class="rec-dot"></span><b>${esc(c.name)}</b> <span class="rec-time">${r.waiting ? t('rec_waiting') : clock(Date.now() - r.since)}</span><span class="rec-stop">${t('rec_stop')}</span></button>`
+          : `<button type="button" class="rec-btn" data-rec="${esc(c.id)}"><span class="rec-dot off"></span>${t('rec_record', { name: esc(c.name) })}</button>`;
+      return `<div class="cam-row">${rec}<button type="button" class="cam-reload${S.reloading.has(c.id) ? ' busy' : ''}" data-reload="${esc(c.id)}" title="${t('cam_reload', { name: esc(c.name) })}" aria-label="${t('cam_reload', { name: esc(c.name) })}"><span>↻</span></button></div>`;
     }).join('');
     $$('[data-rec]', bar).forEach((b) => (b.onclick = () => toggleRec(b.dataset.rec)));
+    $$('[data-reload]', bar).forEach((b) => (b.onclick = () => reloadCam(b.dataset.reload)));
+  }
+  /** Stuck or lost picture: close this camera and connect to it again. A recording goes on in a new file. */
+  S.reloading = new Set();
+  async function reloadCam(id) {
+    if (!vision || S.reloading.has(id)) return;
+    const c = (S.app.local.cameras || []).find((x) => x.id === id);
+    if (!c) return;
+    S.reloading.add(id); renderRecBar();
+    const r = S.rec.get(id);
+    const wasRec = !!(r && (r.on || r.waiting));
+    try {
+      if (wasRec) { await fl.call('rec.stop', { id }).catch(() => {}); S.rec.delete(id); if (vision.setRecording) vision.setRecording(id, 0); }
+      await fl.call('camera.restart', { id }).catch(() => {}); // Wi-Fi cameras: a new connection to the camera
+      vision.reloadCamera(id);
+      toast(t('cam_reloading', { name: c.name }));
+      if (wasRec) { await new Promise((ok) => setTimeout(ok, 800)); await toggleRec(id); }
+    } catch (e) { toast(e.message || String(e), 'bad'); }
+    setTimeout(() => { S.reloading.delete(id); renderRecBar(); }, 1500);
   }
   async function toggleRec(id) {
     const c = recCams().find((x) => x.id === id);

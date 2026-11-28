@@ -170,6 +170,14 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
     }
   }
 
+  /** The reload button: close this camera's connection and open it again. */
+  function restart(id) {
+    const r = running.get(id);
+    if (r) { r.stop(); running.delete(id); busy.delete(id); status.delete(id); placed.delete(id); }
+    sync();
+    return running.has(id);
+  }
+
   function stopAll() { for (const r of running.values()) r.stop(); running.clear(); busy.clear(); }
 
   // a backgrounded phone should not keep pulling video: stop, and pick up again when the app returns
@@ -211,7 +219,7 @@ export function createCameraManager({ emit, getCameras, helper = HELPER, keepInB
     } catch (e) { return { native: false, available: false }; }
   }
 
-  return { sync, stopAll, ack, snapshot, scan, helperInfo, place, overlay, rec, status: () => Object.fromEntries(status) };
+  return { sync, restart, stopAll, ack, snapshot, scan, helperInfo, place, overlay, rec, status: () => Object.fromEntries(status) };
 }
 
 export const _test = { splitJpegs };

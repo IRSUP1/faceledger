@@ -345,6 +345,7 @@ function platformHandlers() {
     'file.saveText': ({ name, content, ext }) => { download(new Blob([(ext === 'csv' ? '﻿' : '') + String(content)], { type: ext === 'csv' ? 'text/csv' : 'text/plain' }), name || 'export.' + (ext || 'txt')); return name; },
     'camera.test': async ({ url }) => { backend.sess.require('cameras.manage'); return cams.snapshot(String(url || '')); },
     'camera.status': () => (cams ? cams.status() : {}),
+    'camera.restart': ({ id }) => (cams ? cams.restart(String(id)) : false),
     'camera.scan': async () => { backend.sess.require('cameras.manage'); return cams.scan(); },
     'camera.helper': () => cams.helperInfo(),
     // Android app: record a Wi-Fi camera to a video file; list, play, share and delete recordings

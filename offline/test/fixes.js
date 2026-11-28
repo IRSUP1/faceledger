@@ -156,6 +156,19 @@ const FAKE = (pics) => {
 
     // (the app opened behind its PIN lock, as it should: unlock to change settings)
     await unlock(); await sleep(800);
+    // 3b. the reload button (bottom right, under the picture): the camera is closed and opened again; a recording goes on
+    await page.click('#nav [data-tab=counter]').catch(() => {});
+    await page.waitForSelector('#recBar [data-reload="door"]', { timeout: 10000 });
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    const n0 = { stop: (await calls('stop')).length, start: (await calls('start')).length, rec: (await calls('record')).length };
+    await page.click('#recBar [data-reload="door"]');
+    await sleep(3000);
+    const stops = (await calls('stop')).slice(n0.stop), starts = (await calls('start')).slice(n0.start), recs = (await calls('record')).slice(n0.rec);
+    if (!stops.some((c) => c.id === 'door') || !starts.some((c) => c.id === 'door')) throw new Error('reload did not close and open the camera: ' + JSON.stringify({ stops, starts }));
+    if (!(recs.length >= 2 && recs[0].on === false && recs[recs.length - 1].on === true)) throw new Error('reload while recording should stop and start the recording again: ' + JSON.stringify(recs));
+    await page.waitForSelector('#recBar .rec-btn.on', { timeout: 10000 });
+    ok('reload button: the camera is closed and connected again; its recording goes on in a new file');
+
     // 4. next DVR channel: its own measurements, not channel 1's
     await setCam({ mainRes: { w: 3840, h: 2160, fps: 25 }, subRes: { w: 704, h: 576, fps: 25 }, hdOk: true });
     await sleep(800);

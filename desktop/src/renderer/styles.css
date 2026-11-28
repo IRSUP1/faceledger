@@ -837,3 +837,12 @@ html.dark .rec-btn.on{background:#3a1d1b;border-color:#6b2a25;color:#ff8a80}
 .acc-box { padding: 10px 12px; border-radius: 10px; background: var(--soft); display: flex; flex-direction: column; gap: 2px; }
 a.btnlink.done::after { content: ' ✓'; }
 .linkish { background: none; border: 0; padding: 0; min-height: 0; font-weight: 700; color: inherit; text-decoration: underline; cursor: pointer; }
+
+/* one row per camera under the live pictures: record on the left, reload on the right */
+.rec-bar{flex-direction:column;flex-wrap:nowrap}
+.cam-row{display:flex;align-items:center;gap:8px;min-width:0}
+.cam-row .rec-btn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cam-row .rec-name{color:#bbb;font-size:14px;padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cam-reload{margin-left:auto;flex:none;width:44px;height:40px;min-height:40px;padding:0;border-radius:20px;background:#2a2a2a;border:1px solid #444;color:#eee;font-size:22px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+.cam-reload.busy span{display:inline-block;animation:camspin .8s linear infinite}
+@keyframes camspin{to{transform:rotate(360deg)}}

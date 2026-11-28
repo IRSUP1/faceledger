@@ -611,6 +611,14 @@
       for (const c of wanted) host.appendChild(this.views.get(c.id).el);
       host.dataset.n = String(Math.min(4, wanted.length));
     }
+    /** Close one camera and open it again from scratch (stuck picture, lost connection). */
+    reloadCamera(id) {
+      const v = this.views.get(id);
+      if (!v || !this.host) return false;
+      v.destroy(); this.views.delete(id);
+      this.setCameras(this.lastCams || [], this.host);
+      return this.views.has(id);
+    }
     start() { if (this.running) return; this.running = true; this.loop(); }
     stop() { this.running = false; for (const v of this.views.values()) v.clearOverlay(); }
 
