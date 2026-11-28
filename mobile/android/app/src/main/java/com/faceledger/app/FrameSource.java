@@ -65,6 +65,9 @@ abstract class FrameSource {
     boolean recording() { return false; }
     Recorder recorder() { return null; }
 
+    /** How far the shown picture is behind what the camera sends (ms), or -1 when not known. */
+    long delayMs() { return -1; }
+
     abstract void start();
 
     abstract void stop();

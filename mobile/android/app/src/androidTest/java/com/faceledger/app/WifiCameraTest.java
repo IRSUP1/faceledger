@@ -353,4 +353,86 @@ public class WifiCameraTest {
         assertTrue("the face is found in the pictures that show it: " + withFace + "/" + n, withFace >= 12);
         assertTrue("the same person stays well inside the match limit: " + worst, worst < 0.4);
     }
+
+    /**
+     * The live picture is almost instant. The host sends a camera whose picture is a clock (16 black /
+     * white blocks = tenths of a second since it started); a tiny server on the host says what time
+     * it is there. Delay = host time when the phone has the picture - time drawn in it. Then the Wi-Fi
+     * "stalls" for 3 s: the picture must catch up with live again within a few seconds.
+     */
+    @Test
+    public void liveDelayIsSmallAndCatchesUp() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String clockUrl = arg("clockUrl", "rtsp://shop:L2AB34@10.0.2.2:8554/clock");
+        String timeUrl = arg("timeUrl", "http://10.0.2.2:8091/");
+        // host clock: start of the clock picture (ms since 1970) and the offset between the two clocks
+        long[] best = { Long.MAX_VALUE, 0, 0 };
+        for (int i = 0; i < 8; i++) {
+            long a = System.currentTimeMillis();
+            String[] r = httpGet(timeUrl).trim().split(" ");
+            long b = System.currentTimeMillis();
+            if (b - a < best[0]) { best[0] = b - a; best[1] = Long.parseLong(r[0]) - (a + b) / 2; best[2] = Long.parseLong(r[1]); }
+        }
+        final long offset = best[1], start = best[2];
+        final List<long[]> delays = new ArrayList<>(); // { phone time, delay }
+        final long t0 = System.currentTimeMillis();
+        FrameSource.Sink sink = new FrameSource.Sink() {
+            FrameSource src;
+            @Override public void frame(byte[] jpeg) {
+                long hostNow = System.currentTimeMillis() + offset;
+                Bitmap bm = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+                if (bm != null) {
+                    int w = bm.getWidth(), v = 0;
+                    for (int k = 0; k < 16; k++) {
+                        int px = bm.getPixel((int) ((k * 20 + 10) * (w / 320f)), (int) (60 * (w / 320f)));
+                        if ((px & 0xff) > 128) v |= 1 << k;
+                    }
+                    long drawn = start + v * 100L;
+                    // (the 16 blocks wrap every 109 minutes)
+                    while (hostNow - drawn > 3276800L) drawn += 6553600L;
+                    synchronized (delays) { delays.add(new long[]{ System.currentTimeMillis() - t0, hostNow - drawn }); }
+                }
+                FrameSource s = srcRef[0]; if (s != null) s.ack();
+            }
+            @Override public void status(String status, String detail) { android.util.Log.i("FLTest", "clock camera " + status + " " + detail); }
+        };
+        FrameSource src = FrameSource.create(ctx, clockUrl, 10, 320, sink);
+        srcRef[0] = src;
+        src.start();
+        try {
+            SystemClock.sleep(12000);
+            long before = median(delays, 6000, 12000);
+            android.util.Log.i("FLTest", "LIVE DELAY steady: " + before + " ms (behind in player " + src.delayMs() + " ms)");
+            assertTrue("steady live delay under 800 ms, was " + before, before >= 0 && before < 800);
+            ((RtspSource) src).stallForTest(3000);
+            SystemClock.sleep(3000);
+            long stalled = median(delays, 13500, 15000);
+            SystemClock.sleep(9000);
+            long after = median(delays, 21000, 24000);
+            android.util.Log.i("FLTest", "LIVE DELAY during a 3 s stall: " + stalled + " ms, 6 s after it: " + after + " ms (jumps " + ((RtspSource) src).jumps() + ")");
+            assertTrue("caught up with live after a stall: " + after + " ms", after >= 0 && after < 800);
+        } finally {
+            src.stop();
+        }
+    }
+
+    private static final FrameSource[] srcRef = new FrameSource[1];
+
+    private static long median(List<long[]> d, long from, long to) {
+        List<Long> v = new ArrayList<>();
+        synchronized (d) { for (long[] x : d) if (x[0] >= from && x[0] < to) v.add(x[1]); }
+        if (v.isEmpty()) return -1;
+        java.util.Collections.sort(v);
+        return v.get(v.size() / 2);
+    }
+
+    private static String httpGet(String u) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+        c.setConnectTimeout(3000); c.setReadTimeout(3000);
+        try (java.io.InputStream in = c.getInputStream()) {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[256]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
+            return o.toString("UTF-8");
+        } finally { c.disconnect(); }
+    }
 }

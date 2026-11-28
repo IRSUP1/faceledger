@@ -9,6 +9,7 @@ import android.view.Surface;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -19,8 +20,13 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource;
  * RTSP camera (Imou/Dahua, Hikvision/Ezviz, Tapo, Reolink, ...): ExoPlayer decodes the stream with the
  * phone's hardware decoder (H.264 or H.265, up to 4K 60) onto a {@link GlGrabber} surface, which shows
  * it on screen at full quality and turns pictures into JPEGs for face recognition. Credentials in the address (rtsp://user:pass@ip/...) are used for Basic or Digest login.
- * Video only, interleaved over TCP (reliable on busy shop Wi-Fi), small buffer for low delay, and it
- * reconnects by itself after a power cut or Wi-Fi drop.
+ * Video only, interleaved over TCP (reliable on busy shop Wi-Fi), and it reconnects by itself after a
+ * power cut or Wi-Fi drop.
+ * <p>Almost no delay: the player starts showing as soon as it has 0.1 s of video, and it never lets
+ * the delay build up. Shop Wi-Fi delivers video in bursts, and the player would otherwise keep every
+ * late picture and stay behind for good (seconds, growing after each hiccup). A small controller
+ * watches how much video is waiting: a little extra and it plays a bit faster until it has caught up;
+ * a lot (the phone cannot keep up, or after a long stall) and it jumps straight to the live picture.
  */
 @SuppressLint("UnsafeOptInUsageError")
 final class RtspSource extends FrameSource {
@@ -30,6 +36,12 @@ final class RtspSource extends FrameSource {
     private GlGrabber gl;
     private volatile boolean stopped;
     private boolean retryPending;
+    /** Video waiting to be shown (ms): how far behind live the picture is, on top of the camera's own delay. */
+    private volatile long behindMs = -1;
+    private volatile int jumps;
+    private long lastJump;
+    private float speed = 1f;
+    private static final long TARGET_MS = 120, SPEED_UP_MS = 300, JUMP_MS = 1500, TICK_MS = 250;
 
     RtspSource(Context ctx, String url, int fps, int width, Sink sink) {
         super(url, fps, width, sink);
@@ -47,7 +59,7 @@ final class RtspSource extends FrameSource {
     private void open(Surface surface) {
         if (stopped) return;
         DefaultLoadControl load = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(500, 3000, 250, 250)
+                .setBufferDurationsMs(100, 1500, 100, 100)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         player = new ExoPlayer.Builder(ctx).setLoadControl(load).build();
@@ -62,7 +74,7 @@ final class RtspSource extends FrameSource {
             }
 
             @Override
-            public void onRenderedFirstFrame() { sink.status("live", ""); }
+            public void onRenderedFirstFrame() { sink.status("live", ""); main.removeCallbacks(keepLive); main.postDelayed(keepLive, TICK_MS); }
 
             @Override
             public void onPlayerError(PlaybackException e) {
@@ -85,6 +97,49 @@ final class RtspSource extends FrameSource {
         player.prepare();
     }
 
+    /** Keeps the picture at the live edge (see the class comment). */
+    private final Runnable keepLive = new Runnable() {
+        @Override
+        public void run() {
+            ExoPlayer p = player;
+            if (stopped || p == null) return;
+            main.postDelayed(this, TICK_MS);
+            if (p.getPlaybackState() != Player.STATE_READY) return;
+            long behind = Math.max(0, p.getTotalBufferedDuration());
+            behindMs = behind;
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (behind > JUMP_MS && now - lastJump > 5000) {
+                // far behind: skip the backlog (playing it faster would take too long)
+                lastJump = now; jumps++;
+                setSpeed(1f);
+                p.seekTo(p.getBufferedPosition() - TARGET_MS);
+                return;
+            }
+            // a little behind: 1.0x up to 2x, smoothly, back to 1x once caught up
+            float want = behind > SPEED_UP_MS ? Math.min(2f, 1f + (behind - TARGET_MS) / 800f) : behind < TARGET_MS * 2 ? 1f : speed;
+            if (Math.abs(want - speed) > 0.05f) setSpeed(want);
+        }
+    };
+
+    private void setSpeed(float v) {
+        speed = v;
+        if (player != null) player.setPlaybackParameters(new PlaybackParameters(v));
+    }
+
+    @Override
+    long delayMs() { return behindMs; }
+
+    int jumps() { return jumps; }
+
+    /** Test only: stop showing for a while as if the Wi-Fi had stalled; the backlog piles up. */
+    void stallForTest(long ms) {
+        main.post(() -> {
+            if (player == null) return;
+            player.setPlayWhenReady(false);
+            main.postDelayed(() -> { if (player != null) player.setPlayWhenReady(true); }, ms);
+        });
+    }
+
     private void retry(long delayMs) {
         if (retryPending || stopped) return;
         retryPending = true;
@@ -92,6 +147,7 @@ final class RtspSource extends FrameSource {
             retryPending = false;
             if (stopped || player == null) return;
             sink.status("connecting", "");
+            setSpeed(1f);
             player.seekToDefaultPosition();
             player.prepare();
             player.setPlayWhenReady(true);
@@ -137,6 +193,7 @@ final class RtspSource extends FrameSource {
     void stop() {
         stopped = true;
         main.post(() -> {
+            main.removeCallbacks(keepLive);
             if (player != null) { player.release(); player = null; }
             if (gl != null) { VideoLayer.unregister(id, gl); gl.release(); gl = null; }
         });

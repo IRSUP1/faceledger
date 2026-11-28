@@ -139,6 +139,7 @@ jobs:
             cam:
             face:
             cam4k:
+            clock:
           YML
           nohup ./mediamtx mediamtx.yml > mtx.log 2>&1 &
           sleep 2
@@ -156,6 +157,19 @@ jobs:
           ffmpeg -loglevel error -i a.mp4 -i blank.mp4 -filter_complex "[0:v][1:v]concat=n=2:v=1[v]" -map "[v]" -c:v libx264 -pix_fmt yuv420p face.mp4
           nohup ffmpeg -loglevel error -re -stream_loop -1 -i face.mp4 -c:v libx264 -preset veryfast -tune zerolatency -g 10 -pix_fmt yuv420p \
             -f rtsp -rtsp_transport tcp rtsp://shop:L2AB34@127.0.0.1:8554/face > face.log 2>&1 &
+          # a camera whose picture is a clock (tenths of a second as 16 black / white blocks), and the host's time, to measure the live delay
+          date +%s%3N > clock_start
+          nohup ffmpeg -loglevel error -re -f lavfi -i "color=black:size=320x240:rate=15,format=gray,geq=lum='if(lt(Y,120),255*mod(floor(floor(T*10)/pow(2,floor(X/20))),2),128)'" \
+            -c:v libx264 -preset veryfast -tune zerolatency -g 15 -pix_fmt yuv420p -f rtsp -rtsp_transport tcp rtsp://shop:L2AB34@127.0.0.1:8554/clock > clock.log 2>&1 &
+          nohup python3 -c "
+          import http.server, time
+          S = open('clock_start').read().strip()
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  b = ('%d %s' % (time.time() * 1000, S)).encode(); self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+              def log_message(self, *a): pass
+          http.server.ThreadingHTTPServer(('0.0.0.0', 8091), H).serve_forever()
+          " > time.log 2>&1 &
           sleep 4
           ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name,width,height rtsp://shop:L2AB34@127.0.0.1:8554/cam
       - name: Run camera tests on an Android emulator
