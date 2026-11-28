@@ -46,6 +46,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
 
       # ubuntu runners ship with the Android SDK preinstalled (ANDROID_HOME); Gradle fetches
       # any missing platform/build-tools itself.
@@ -104,6 +105,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
       - name: Enable KVM (hardware-accelerated emulator)
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -186,7 +188,8 @@ jobs:
           script: |
             adb logcat -c || true
             (adb logcat -v time -s FLTest:I > /tmp/fltest.log 2>/dev/null &) ; true
-            cd mobile/android && chmod +x gradlew && ./gradlew connectedDebugAndroidTest -PflEmulator --no-daemon || (adb exec-out screencap -p > ../../emu-fail.png; adb logcat -d > ../../logcat.txt; grep -iE "FLTest|Capacitor|chromium|webview|lowmemorykiller|lmkd|crash|fatal|ANR|ExoPlayer|Rtsp|MediaCodec|CCodec" ../../logcat.txt | tail -n 400; exit 1)
+            cd mobile/android && chmod +x gradlew && for t in 1 2 3 4; do ./gradlew assembleDebug assembleDebugAndroidTest -PflEmulator --no-daemon -q && break; echo "download problem (Maven Central busy?) - trying again in 60 s"; sleep 60; done
+            cd mobile/android && ./gradlew connectedDebugAndroidTest -PflEmulator --no-daemon || (adb exec-out screencap -p > ../../emu-fail.png; adb logcat -d > ../../logcat.txt; grep -iE "FLTest|Capacitor|chromium|webview|lowmemorykiller|lmkd|crash|fatal|ANR|ExoPlayer|Rtsp|MediaCodec|CCodec" ../../logcat.txt | tail -n 400; exit 1)
             adb logcat -d -s FLTest:I | tail -n 40
       - uses: actions/upload-artifact@v4
         if: failure()
