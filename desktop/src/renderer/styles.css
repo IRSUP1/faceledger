@@ -870,3 +870,21 @@ tr.voided .pimg,.voided .pimg{opacity:.5}
 #zoomDlg img{display:block;width:min(96vw,640px);max-height:88vh;object-fit:contain;border-radius:12px;background:#000}
 #zoomDlg button{position:absolute;top:8px;right:8px;width:40px;height:40px;min-height:0;padding:0;border-radius:20px;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:18px}
 #zoomDlg{margin:auto;inset:0;position:fixed}
+
+/* product search as you type */
+.psug{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;margin:0 0 10px;max-height:330px;overflow-y:auto}
+.items .psug{margin:2px 0 8px}
+.psug-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;border-radius:0;border-bottom:1px solid var(--line);padding:6px 10px;min-height:52px;background:transparent;font-weight:400}
+.psug-row:last-child{border-bottom:0}
+.psug-row:active{background:var(--soft)}
+.psug-row .pimg.qs,.psug-row .pimg-none{width:40px;height:40px;flex:none;margin:0;border-radius:8px;background:var(--soft)}
+.psug-name{flex:1;min-width:0;display:flex;flex-direction:column}
+.psug-name b{font-weight:800}
+.psug-name small,.psug-price small{color:var(--muted);font-size:12px}
+.psug-price{flex:none;font-weight:700;white-space:nowrap}
+.psug-none{padding:10px;color:var(--muted);font-size:14px}
+.psug-new{color:var(--accent,#2f7cf6);font-weight:600}
+#zoomDlg{top:50%;left:50%;right:auto;bottom:auto;transform:translate(-50%,-50%);margin:0}
+html.phone .qsbar{flex-wrap:wrap}
+html.phone .qsbar #scan{flex:1 1 100%;min-height:46px}
+html.phone .qsbar .scanbtn,html.phone .qsbar #qsToggle{flex:1}

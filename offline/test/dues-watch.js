@@ -206,6 +206,55 @@ const FAKE = () => {
     await sleep(800);
     if ((await svc('listProducts', {})).find((x) => x.id === prod.id).pv) throw new Error('photo not removed');
     ok(`product photo: "${inputs.buttons.join('" / "').replace(/\s+/g, ' ')}" buttons; a gallery picture is saved at (${dim.join('×')}, ${Math.round(ph.photo.length / 1024)} KB), shown in the product list, the buying history and usually-buys; a tap shows it big; it can be removed`);
+    // 9. new sale: products appear as you type any part of the name, with their pictures; one tap adds
+    await svc('saveProduct', { id: prod.id, name: 'Miniket Rice', price: 7500, photo: ph.photo });
+    for (const [name, price] of [['chips', 2000], ['cips', 30000], ['alu', 1000], ['Potato chips big', 5000]]) await svc('saveProduct', { name, price });
+    await page.evaluate(async () => { window.__fl.S.catalog = await window.fl.call('svc.listProducts'); });
+    await page.click('#nav [data-tab=customers]');
+    await page.evaluate((id) => window.__fl.showCustomer(id), rahim);
+    await page.click('#detail-customers [data-act=sale]');
+    await page.waitForSelector('#scan');
+    const typed = async (sel, text) => { await page.fill(sel, ''); await page.type(sel, text, { delay: 30 }); await sleep(250); };
+    const names = (root) => page.$$eval(root + ' .psug-row:not(.psug-new) .psug-name > span', (els) => els.map((e) => e.textContent));
+    await typed('#scan', 'chi');
+    let got = await names('#scanSug');
+    if (got[0] !== 'chips' || !got.includes('Potato chips big') || got.includes('alu')) throw new Error('"chi" should list chips first, then Potato chips big: ' + JSON.stringify(got));
+    await typed('#scan', 'ips');
+    got = await names('#scanSug');
+    if (!['chips', 'cips', 'Potato chips big'].every((n) => got.includes(n))) throw new Error('"ips" (middle of the name) should list all three: ' + JSON.stringify(got));
+    await typed('#scan', 'chps');
+    got = await names('#scanSug');
+    if (!got.includes('chips')) throw new Error('"chps" (a letter missing) should still find chips: ' + JSON.stringify(got));
+    await typed('#scan', 'big pot');
+    got = await names('#scanSug');
+    if (got[0] !== 'Potato chips big') throw new Error('"big pot" (words in any order): ' + JSON.stringify(got));
+    await typed('#scan', 'ric');
+    await page.waitForSelector('#scanSug .psug-row img.pimg[src^="data:image/jpeg"]', { timeout: 8000 });
+    if (process.env.SHOT4) await page.screenshot({ path: process.env.SHOT4 });
+    await page.click('#scanSug .psug-row');
+    await sleep(300);
+    let bill = await page.$$eval('#rows .it', (rows) => rows.map((r) => [r.querySelector('.nm').value, r.querySelector('.qt').value, r.querySelector('.pr').value, r.dataset.pid]));
+    if (!(bill.length === 1 && bill[0][0] === 'Miniket Rice' && bill[0][2] === '75' && bill[0][3] === prod.id)) throw new Error('tap on a suggestion should add the product: ' + JSON.stringify(bill));
+    if (await page.evaluate(() => !document.getElementById('scanSug').classList.contains('hidden') || document.getElementById('scan').value)) throw new Error('the list should close and the box clear after a tap');
+    // Enter takes the first match
+    await typed('#scan', 'al'); await page.keyboard.press('Enter'); await sleep(300);
+    // typing in an item line works the same way
+    await page.click('#addRow');
+    await typed('#rows .it:last-child .nm', 'cip');
+    await page.waitForSelector('#rows .psug .psug-row');
+    await page.click('#rows .psug .psug-row');
+    await sleep(300);
+    bill = await page.$$eval('#rows .it', (rows) => rows.map((r) => [r.querySelector('.nm').value, r.querySelector('.pr').value]));
+    if (JSON.stringify(bill) !== JSON.stringify([['Miniket Rice', '75'], ['alu', '10'], ['cips', '300']])) throw new Error('bill after search: ' + JSON.stringify(bill));
+    // nothing matches: say so, and offer to add it as an item
+    await typed('#scan', 'zzzz');
+    const none = await page.textContent('#scanSug');
+    if (!/No product matches/.test(none) || !/Add .zzzz. as an item/.test(none)) throw new Error('no-match text: ' + none);
+    await page.fill('#scan', '');
+    await page.click('#dlgForm .dlg-foot button.primary'); await sleep(800);
+    const sold = (await svc('getCustomer', { id: rahim })).entries.find((e) => e.type === 'sale' && e.items.length === 3);
+    if (!sold || sold.total !== 7500 + 1000 + 30000) throw new Error('sale from searched products: ' + JSON.stringify(sold && sold.total));
+    ok('new sale: typing any part of a name lists matching products with pictures (start, middle, words in any order, one letter off); a tap or Enter adds; works in item lines too');
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('DUES WATCH TEST PASSED');
   } catch (e) {

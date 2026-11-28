@@ -1572,18 +1572,69 @@
   const METHODS = ['cash', 'bkash', 'nagad', 'card', 'other'];
   const methodSelect = (sel = 'cash') => `<select name="method">${METHODS.map((m) => `<option value="${m}" ${m === sel ? 'selected' : ''}>${t('m_' + m)}</option>`).join('')}</select>`;
 
+  // ---------- product search as you type (sale screen) ----------
+  const normTxt = (x) => String(x || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  /** One letter wrong, missing or extra ("chps", "chipss"): still the same word. */
+  function nearWord(a, b) {
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, miss = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      if (++miss > 1) return false;
+      if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+    }
+    return miss + (a.length - i) + (b.length - j) <= 1;
+  }
+  /**
+   * Products matching what was typed, best first: the name starts with it, a word in the name starts
+   * with it, the name contains it, every typed word is somewhere in the name / category / barcode,
+   * and last a near miss (one letter off). Any part of the name is enough - no need to type it all.
+   */
+  function searchProducts(q, max = 8) {
+    const s = normTxt(q);
+    if (!s) return [];
+    const toks = s.split(' ');
+    const out = [];
+    for (const p of S.catalog || []) {
+      if (p.active === 0) continue;
+      const name = normTxt(p.name), words = name.split(' '), cat = normTxt(p.category), code = String(p.barcode || '');
+      let score = 0;
+      if (name === s) score = 100;
+      else if (name.startsWith(s)) score = 90;
+      else if (words.some((w) => w.startsWith(s))) score = 80;
+      else if (name.includes(s)) score = 70;
+      else if (code && code.includes(s)) score = 65;
+      else if (toks.every((k) => name.includes(k) || cat.includes(k) || (code && code.includes(k)))) score = toks.every((k) => words.some((w) => w.startsWith(k))) ? 60 : 50;
+      else if (toks.every((k) => k.length >= 3 && words.some((w) => nearWord(k, w) || (k.length >= 4 && nearWord(k, w.slice(0, k.length)))))) score = 30;
+      if (score) out.push({ p, score, name });
+    }
+    out.sort((a, b) => b.score - a.score || a.name.length - b.name.length || a.name.localeCompare(b.name));
+    return out.slice(0, max).map((x) => x.p);
+  }
+  /** The typed part in bold, as search boxes do. */
+  function markMatch(name, q) {
+    const s = normTxt(q), low = String(name).toLowerCase();
+    for (const k of [s, ...s.split(' ')].filter(Boolean)) {
+      const i = low.indexOf(k);
+      if (i >= 0) return esc(name.slice(0, i)) + '<b>' + esc(name.slice(i, i + k.length)) + '</b>' + esc(name.slice(i + k.length));
+    }
+    return esc(name);
+  }
+  const sugRow = (p, q) => `<button type="button" class="psug-row" data-id="${esc(p.id)}">${p.pv ? prodImg(p, 'qs') : '<span class="pimg-none"></span>'}<span class="psug-name"><span>${markMatch(p.name, q)}</span>${p.category ? `<small>${esc(p.category)}</small>` : ''}</span><span class="psug-price">${p.price != null ? fmt(p.price, false) : ''}${p.unit ? `<small>/${esc(p.unit)}</small>` : ''}</span></button>`;
+
   function saleDialog(c, prefill, preset) {
     const catOf = (name) => (S.catalog || []).find((x) => x.name.toLowerCase() === String(name).trim().toLowerCase());
     const priceOf = (name) => { const p = S.products.find((x) => x.name.toLowerCase() === String(name).trim().toLowerCase()); return p ? p.price : null; };
     const roundTo = Math.min(50000, Math.max(0, Number((S.settings.counter || {}).roundTo) || 0));
     const roundNet = (net) => (roundTo > 0 ? Math.round(net / roundTo) * roundTo : net);
-    const row = (it = {}) => `<div class="it" data-pid="${esc(it.product_id || '')}"><input class="nm" list="productList" placeholder="${t('item')}" autocomplete="off" value="${esc(it.name || '')}">
+    const row = (it = {}) => `<div class="it" data-pid="${esc(it.product_id || '')}"><input class="nm" placeholder="${t('item')}" autocomplete="off" value="${esc(it.name || '')}">
       <div class="qtc"><input class="qt" inputmode="decimal" value="${esc(it.qty || 1)}"><span class="un">${esc(it.unit || '')}</span></div><input class="pr" inputmode="decimal" placeholder="0" value="${it.price != null ? esc(M.toInputString(it.price)) : ''}">
       <span class="lt">—</span><button type="button" class="x rm" title="✕">✕</button></div>`;
     openDialog({
       wide: true,
       html: `<h2>${t('sale_title', { name: esc(c.name) })}</h2>
         <div class="qsbar"><input id="scan" placeholder="${t(CAN_CAM_SCAN ? 'scan_or_search_phone' : 'scan_or_search')}" autocomplete="off" inputmode="search">${camScanBtn('scanCam')}<button type="button" id="qsToggle" class="ghost">${t('pick_product')}</button></div>
+        <div id="scanSug" class="psug hidden"></div>
         <div id="qsGrid" class="qsgrid hidden"></div>
 
         <div class="items"><div class="it ih"><span>${t('item')}</span><span>${t('qty')}</span><span>${t('unit_price')}</span><span class="lt">${t('total')}</span><span></span></div>
@@ -1657,14 +1708,68 @@
         // quick-sell grid
         const grid = $('#qsGrid'), scan = $('#scan');
         const drawGrid = (q = '') => {
-          const list = (S.catalog || []).filter((p) => p.active !== 0 && (!q || p.name.toLowerCase().includes(q) || (p.barcode || '').includes(q) || (p.category || '').toLowerCase().includes(q)));
+          const list = q ? searchProducts(q, 60) : (S.catalog || []).filter((p) => p.active !== 0);
           grid.innerHTML = list.length ? list.slice(0, 60).map((p) => `<button type="button" class="qsp${p.pv ? ' has-img' : ''}" data-id="${esc(p.id)}">${prodImg(p, 'qs')}${esc(p.name)}<small>${p.price != null ? fmt(p.price, false) : ''}${p.unit ? ' /' + esc(p.unit) : ''}</small></button>`).join('')
             : `<div class="muted" style="padding:8px">${t('no_products_yet')}</div>`;
           loadProdPhotos(grid);
           grid.querySelectorAll('.qsp').forEach((b) => (b.onclick = () => { const p = (S.catalog || []).find((x) => x.id === b.dataset.id); if (p) { addProduct(p); scan.value = ''; drawGrid(); scan.focus(); } }));
         };
-        $('#qsToggle').onclick = () => { grid.classList.toggle('hidden'); if (!grid.classList.contains('hidden')) drawGrid(scan.value.trim().toLowerCase()); };
-        scan.addEventListener('input', () => { if (!grid.classList.contains('hidden')) drawGrid(scan.value.trim().toLowerCase()); });
+        // matching products as you type, with pictures: under the search box, and under the item being typed
+        const sug = $('#scanSug');
+        const rowSug = document.createElement('div'); rowSug.className = 'psug hidden';
+        let sugFor = null; // the item row the lower list belongs to
+        const hideSug = (el) => { el.classList.add('hidden'); el.innerHTML = ''; };
+        const fillRow = (r, p) => {
+          r.dataset.pid = p.id; r.querySelector('.nm').value = p.name;
+          if (!M.toQty(r.querySelector('.qt').value)) r.querySelector('.qt').value = '1';
+          r.querySelector('.pr').value = p.price != null ? M.toInputString(p.price) : ''; setUnit(r); recalc();
+        };
+        const drawSug = (el, q, withNew) => {
+          const list = searchProducts(q);
+          if (!normTxt(q)) { hideSug(el); return list; }
+          el.innerHTML = list.map((p) => sugRow(p, q)).join('')
+            + (!list.length ? `<div class="psug-none">${t('sug_none')}</div>` : '')
+            + (withNew && !list.some((p) => normTxt(p.name) === normTxt(q)) ? `<button type="button" class="psug-row psug-new" data-new="1">＋ ${t('sug_add_as_item', { name: esc(q.trim()) })}</button>` : '');
+          el.classList.remove('hidden');
+          loadProdPhotos(el);
+          return list;
+        };
+        // (a tap must not take the keyboard away from the box before it counts)
+        for (const el of [sug, rowSug]) el.addEventListener('pointerdown', (e) => { if (e.target.closest('.psug-row')) e.preventDefault(); });
+        sug.addEventListener('click', (e) => {
+          const b = e.target.closest('.psug-row'); if (!b) return;
+          if (b.dataset.new) {
+            let r = $$('#rows .it', f).find((x) => !x.querySelector('.nm').value.trim());
+            if (!r) { $('#rows').insertAdjacentHTML('beforeend', row()); r = $('#rows').lastElementChild; wire(r); }
+            r.dataset.pid = ''; r.querySelector('.nm').value = scan.value.trim(); setUnit(r); recalc();
+            scan.value = ''; hideSug(sug); r.querySelector('.pr').focus();
+            return;
+          }
+          const p = (S.catalog || []).find((x) => x.id === b.dataset.id);
+          if (p) { addProduct(p); scan.value = ''; hideSug(sug); scan.focus(); }
+        });
+        rowSug.addEventListener('click', (e) => {
+          const b = e.target.closest('.psug-row'); if (!b || !sugFor) return;
+          const p = (S.catalog || []).find((x) => x.id === b.dataset.id);
+          if (p) { const r = sugFor; fillRow(r, p); hideSug(rowSug); r.querySelector('.qt').focus(); r.querySelector('.qt').select(); }
+        });
+        $('#rows').addEventListener('input', (e) => {
+          if (!e.target.classList.contains('nm')) return;
+          const r = e.target.closest('.it');
+          sugFor = r; r.after(rowSug);
+          if (drawSug(rowSug, e.target.value, false).length === 0) hideSug(rowSug);
+        });
+        $('#rows').addEventListener('focusout', (e) => { if (e.target.classList.contains('nm')) setTimeout(() => { if (document.activeElement !== e.target) hideSug(rowSug); }, 200); });
+        $('#rows').addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' || !e.target.classList.contains('nm')) return;
+          e.preventDefault();
+          const r = e.target.closest('.it'), top = searchProducts(e.target.value, 1)[0];
+          if (top && !rowSug.classList.contains('hidden')) fillRow(r, top);
+          hideSug(rowSug); r.querySelector('.qt').focus(); r.querySelector('.qt').select();
+        });
+        $('#qsToggle').onclick = () => { grid.classList.toggle('hidden'); if (!grid.classList.contains('hidden')) { hideSug(sug); drawGrid(scan.value.trim().toLowerCase()); } else drawSug(sug, scan.value, true); };
+        scan.addEventListener('input', () => { if (!grid.classList.contains('hidden')) drawGrid(scan.value.trim().toLowerCase()); else drawSug(sug, scan.value, true); });
+        scan.addEventListener('focus', () => { if (grid.classList.contains('hidden') && scan.value.trim()) drawSug(sug, scan.value, true); });
         // a code from a handheld scanner (types it + Enter) or from the phone camera
         const bare = (x) => String(x || '').replace(/^0+/, '');
         const lookupCode = async (v) => {
@@ -1711,7 +1816,12 @@
         scan.addEventListener('keydown', (e) => {
           if (e.key !== 'Enter') return;
           e.preventDefault();
-          const v = scan.value.trim(); if (v) lookupCode(v);
+          const v = scan.value.trim(); if (!v) return;
+          // a barcode or a full name: as before. Otherwise Enter takes the first product in the list.
+          const exact = (S.catalog || []).some((x) => (x.barcode && (x.barcode === v || (bare(v) && bare(x.barcode) === bare(v)))) || x.name.toLowerCase() === v.toLowerCase());
+          const top = exact || /^\d{6,}$/.test(v) ? null : searchProducts(v, 1)[0];
+          if (top) { addProduct(top); scan.value = ''; hideSug(sug); if (!grid.classList.contains('hidden')) drawGrid(); return; }
+          hideSug(sug); lookupCode(v);
         });
         const sc = $('#scanCam');
         if (sc) sc.onclick = async () => { const code = await camScan(); if (code) lookupCode(code); };
