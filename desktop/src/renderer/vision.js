@@ -8,6 +8,8 @@
 (function (root) {
   'use strict';
   const { FaceIndex, TemporalVoter, FaceTracker, enrollmentQuality, distance, meanDescriptor, shouldLearn } = root.FLMatcher;
+  // Faces saved on the phone get only phone-engine codes (no PC version for now). Turn on to also save classic codes for a PC.
+  const SAVE_PC_CODES = false;
   // Wi-Fi cameras arrive as JPEG frames. The phone's own camera is live video while the app is on screen
   // (smooth); only in the background (Android app, watching) does the native reader send it as frames.
   const framed = (cam) => cam.kind !== 'webcam' || !!(root.fl && root.fl.nativeWebcam && hidden() && bgWatch());
@@ -511,7 +513,10 @@
       this.backend = this.engine.backend;
       if (this.faces) this.setIndex(this.faces);
     }
-    /** The classic engine, alongside the phone engine: to move customers over, and so faces saved on this phone also work on a PC. */
+    /**
+     * The classic engine, alongside the phone engine: only to move customers saved before the phone
+     * engine over to it. It is loaded only while some customer still waits to be moved.
+     */
     classic() {
       if (this.kind !== 'sface') return Promise.resolve(this.engine);
       if (!this.classicP) {
@@ -554,7 +559,7 @@
       const sw = Math.min(iw - sx, b.width + pad * 2), sh = Math.min(ih - sy, b.height + pad * 2);
       const cv = document.createElement('canvas'); cv.width = S; cv.height = S;
       cv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, S, S);
-      const old = this.kind === 'sface' ? await this.classicCode(img, b, true).catch(() => null) : null;
+      const old = this.kind === 'sface' && SAVE_PC_CODES ? await this.classicCode(img, b, true).catch(() => null) : null;
       return { descriptor: Array.from(dets[0].descriptor), kind: this.kind || 'classic', old, photo: cv.toDataURL('image/jpeg', 0.82) };
     }
     /**
@@ -571,6 +576,7 @@
         this.oldIndex = FaceIndex.from(waiting.map((f) => ({ id: f.id, descriptors: f.descriptors })));
         this.stats.toMove = waiting.length;
         if (waiting.length) this.classic(); // loads in the background
+        else if (this.classicP) this.dropClassic();
       } else {
         this.index = FaceIndex.from(this.faces.filter((f) => has(f.descriptors)).map((f) => ({ id: f.id, descriptors: f.descriptors })));
         this.oldIndex = null;
@@ -586,6 +592,13 @@
       this.stats.moved = (this.stats.moved || 0) + 1;
       this.stats.toMove = Math.max(0, (this.stats.toMove || 1) - 1);
       this.o.onMove(mo.id, Array.from(f.descriptor));
+      if (!this.oldIndex.entries.length) this.dropClassic();
+    }
+    /** Everyone has moved to the phone engine: the classic engine is no longer needed (frees memory). */
+    dropClassic() {
+      const p = this.classicP;
+      this.classicP = null; this.classicReady = false; this.oldIndex = null;
+      if (p) p.then((w) => { try { if (w && w.w) w.w.terminate(); } catch (e) {} }).catch(() => {});
     }
     setCameras(cams, host) {
       this.lastCams = cams; this.host = host;
@@ -776,8 +789,8 @@
             if (q.ok) {
               t.unknownReported = true;
               const info = { cam: v.cam, descriptor: Array.from(f.descriptor), kind: this.kind || 'classic', photo: v.crop(f.box) };
-              // the classic code too, so this face also works on a PC (filled in a moment later)
-              if (this.kind === 'sface') this.classicCode(v.display, f.box, true).then((od) => { info.old = od; }).catch(() => {});
+              // (the classic code too, for a PC: off while the app is for Android phones only)
+              if (this.kind === 'sface' && SAVE_PC_CODES) this.classicCode(v.display, f.box, true).then((od) => { info.old = od; }).catch(() => {});
               this.o.onUnknown(info);
             }
           }
@@ -850,7 +863,7 @@
       e.samples.push(d); e.last = now;
       e.onHint([]);
       const sample = { descriptor: d, kind: this.kind || 'classic', photo: v.crop(f.box), count: e.samples.length };
-      if (this.kind === 'sface') this.classicCode(v.display, f.box, true).then((od) => { sample.old = od; }).catch(() => {});
+      if (this.kind === 'sface' && SAVE_PC_CODES) this.classicCode(v.display, f.box, true).then((od) => { sample.old = od; }).catch(() => {});
       e.onSample(sample);
     }
     get cameraCount() { return this.views.size; }

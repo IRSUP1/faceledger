@@ -165,7 +165,8 @@ const FAKE = (pics) => {
     const cr = await page.evaluate(() => ({ coded: window.__fl.vision.stats.coded, reused: window.__fl.vision.stats.reused }));
     if (!(cr.reused > cr.coded)) throw new Error('face codes should mostly be reused while the same people stay: ' + JSON.stringify(cr));
     ok(`face codes made only when needed: ${cr.coded} made, ${cr.reused} reused for people still in place`);
-    ok(`after moving, the phone engine recognises Karim by itself (classic checks since: ${after - before}); toMove = ${await page.evaluate(() => window.__fl.vision.stats.toMove)}`);
+    if (await page.evaluate(() => !!window.__fl.vision.classicP)) throw new Error('the classic engine should be unloaded once everyone has moved');
+    ok(`after moving, the phone engine recognises Karim by itself (classic checks since: ${after - before}); toMove = ${await page.evaluate(() => window.__fl.vision.stats.toMove)}; classic engine unloaded`);
     await page.screenshot({ path: path.join(OUT, 'pe-two.png') });
 
     // ---- far away: no second look needed ----
@@ -178,11 +179,11 @@ const FAKE = (pics) => {
     if (nf < 3 || nv < 3) throw new Error(`far faces: ${nf}/${tf}, ${nv}/${tv}`);
     ok(`far from the camera: recognised in ${nf}/${tf} (face ~40 px) and ${nv}/${tv} (very far, HD) moments, no second look (engine: ${JSON.stringify(ems)})`);
 
-    // ---- a new customer registered on the phone keeps both kinds of face code ----
+    // ---- a new customer registered on the phone gets phone-engine codes only (Android only for now) ----
     await page.evaluate(async (s) => { await window.fl.call('svc.removeFace', { id: s }); window.__fl.vision.setIndex(await window.fl.call('svc.faces')); }, ids.shirin);
     feed = FB;
     await page.waitForSelector('#unkBar:not(.hidden)', { timeout: 30000 });
-    await sleep(2500); // the classic code is added a moment later
+    await sleep(2500);
     await page.click('#unkReg');
     await page.waitForSelector('dialog[open] input[name=name]');
     await page.fill('dialog[open] input[name=name]', 'Shirin Akter');
@@ -191,8 +192,8 @@ const FAKE = (pics) => {
     await page.click('dialog[open] button.primary');
     await until(() => !document.querySelector('dialog[open]'), null, 15000, 'registered');
     const nw = await page.evaluate(async () => { const c = (await window.fl.call('svc.listCustomers')).find((x) => x.name === 'Shirin Akter'); return (await window.fl.call('svc.faces')).find((f) => f.id === c.id); });
-    if (!nw || !nw.sface.length || !nw.descriptors.length) throw new Error('new customer face codes: ' + JSON.stringify(nw && { s: nw.sface.length, c: nw.descriptors.length }));
-    ok(`new customer registered on the phone: ${nw.sface.length} phone-engine codes and ${nw.descriptors.length} classic codes (so a PC recognises them too)`);
+    if (!nw || !nw.sface.length || (nw.descriptors || []).length) throw new Error('new customer face codes: ' + JSON.stringify(nw && { s: nw.sface.length, c: (nw.descriptors || []).length }));
+    ok(`new customer registered on the phone: ${nw.sface.length} phone-engine codes and no classic codes (Android only: the old engine is not used for new faces)`);
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('PHONE ENGINE TEST PASSED');
   } catch (e) {
