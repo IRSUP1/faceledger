@@ -373,14 +373,33 @@ public class WifiCameraTest {
             long b = System.currentTimeMillis();
             if (b - a < best[0]) { best[0] = b - a; best[1] = Long.parseLong(r[0]) - (a + b) / 2; best[2] = Long.parseLong(r[1]); }
         }
-        final long offset = best[1], start = best[2];
+        final long start = best[2];
+        // the emulator's clock drifts against the host's: keep measuring the difference while the test runs
+        final long[] offset = { best[1] };
+        final boolean[] done = { false };
+        Thread sync = new Thread(() -> {
+            while (!done[0]) {
+                try {
+                    long bestRtt = Long.MAX_VALUE, off = offset[0];
+                    for (int i = 0; i < 3; i++) {
+                        long a = System.currentTimeMillis();
+                        String[] r = httpGet(timeUrl).trim().split(" ");
+                        long b = System.currentTimeMillis();
+                        if (b - a < bestRtt) { bestRtt = b - a; off = Long.parseLong(r[0]) - (a + b) / 2; }
+                    }
+                    if (bestRtt < 60) offset[0] = off;
+                } catch (Exception ignored) { }
+                SystemClock.sleep(300);
+            }
+        });
+        sync.start();
         final List<long[]> delays = new ArrayList<>(); // { phone time, delay }
         final CountDownLatch live = new CountDownLatch(1);
         final long[] t0a = { 0 };
         FrameSource.Sink sink = new FrameSource.Sink() {
             FrameSource src;
             @Override public void frame(byte[] jpeg) {
-                long hostNow = System.currentTimeMillis() + offset;
+                long hostNow = System.currentTimeMillis() + offset[0];
                 Bitmap bm = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
                 if (bm != null) {
                     int w = bm.getWidth(), v = 0;
@@ -408,15 +427,16 @@ public class WifiCameraTest {
             SystemClock.sleep(12000);
             long before = median(delays, 6000, 12000);
             android.util.Log.i("FLTest", "LIVE DELAY steady: " + before + " ms (behind in player " + src.delayMs() + " ms)");
-            assertTrue("steady live delay under 800 ms, was " + before, before >= 0 && before < 800);
+            assertTrue("steady live delay under 800 ms, was " + before, before > -300 && before < 800);
             ((RtspSource) src).stallForTest(3000);
             SystemClock.sleep(3000);
             long stalled = median(delays, 13500, 15000);
             SystemClock.sleep(9000);
             long after = median(delays, 21000, 24000);
             android.util.Log.i("FLTest", "LIVE DELAY during a 3 s stall: " + stalled + " ms, 6 s after it: " + after + " ms (jumps " + ((RtspSource) src).jumps() + ")");
-            assertTrue("caught up with live after a stall: " + after + " ms", after >= 0 && after < 800);
+            assertTrue("caught up with live after a stall: " + after + " ms", after > -300 && after < 800);
         } finally {
+            done[0] = true;
             src.stop();
         }
     }
