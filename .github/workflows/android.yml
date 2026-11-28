@@ -172,6 +172,8 @@ jobs:
           " > time.log 2>&1 &
           sleep 4
           ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name,width,height rtsp://shop:L2AB34@127.0.0.1:8554/cam
+          ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name,width,height rtsp://shop:L2AB34@127.0.0.1:8554/clock || (cat clock.log; exit 1)
+          curl -s http://127.0.0.1:8091/ || (cat time.log; exit 1)
       - name: Run camera tests on an Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:

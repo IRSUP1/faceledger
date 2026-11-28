@@ -375,7 +375,8 @@ public class WifiCameraTest {
         }
         final long offset = best[1], start = best[2];
         final List<long[]> delays = new ArrayList<>(); // { phone time, delay }
-        final long t0 = System.currentTimeMillis();
+        final CountDownLatch live = new CountDownLatch(1);
+        final long[] t0a = { 0 };
         FrameSource.Sink sink = new FrameSource.Sink() {
             FrameSource src;
             @Override public void frame(byte[] jpeg) {
@@ -390,16 +391,20 @@ public class WifiCameraTest {
                     long drawn = start + v * 100L;
                     // (the 16 blocks wrap every 109 minutes)
                     while (hostNow - drawn > 3276800L) drawn += 6553600L;
-                    synchronized (delays) { delays.add(new long[]{ System.currentTimeMillis() - t0, hostNow - drawn }); }
+                    synchronized (delays) { delays.add(new long[]{ System.currentTimeMillis() - t0a[0], hostNow - drawn }); }
                 }
                 FrameSource s = srcRef[0]; if (s != null) s.ack();
             }
-            @Override public void status(String status, String detail) { android.util.Log.i("FLTest", "clock camera " + status + " " + detail); }
+            @Override public void status(String status, String detail) { android.util.Log.i("FLTest", "clock camera " + status + " " + detail); if ("live".equals(status)) live.countDown(); }
         };
         FrameSource src = FrameSource.create(ctx, clockUrl, 10, 320, sink);
         srcRef[0] = src;
+        t0a[0] = System.currentTimeMillis();
         src.start();
         try {
+            assertTrue("clock camera live", live.await(40, TimeUnit.SECONDS));
+            t0a[0] = System.currentTimeMillis();
+            synchronized (delays) { delays.clear(); }
             SystemClock.sleep(12000);
             long before = median(delays, 6000, 12000);
             android.util.Log.i("FLTest", "LIVE DELAY steady: " + before + " ms (behind in player " + src.delayMs() + " ms)");
