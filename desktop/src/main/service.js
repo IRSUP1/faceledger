@@ -626,6 +626,12 @@ class Service {
     const roundTo = Math.min(50000, Math.max(0, Number((this.getSettings().counter || {}).roundTo) || 0));
     const total = roundTo > 0 ? Math.round(net / roundTo) * roundTo : net;
     const roundoff = total - net;
+    // more money than the bill (no change in the drawer): the bill is paid in full, and the rest is
+    // kept on the customer's account - it clears an old due first, and what is left is change the shop owes
+    const given = Number(paid) || 0;
+    const extra = Number.isFinite(given) && given > total ? Math.round(given - total) : 0;
+    if (extra > 0) this.session.require('payment.create');
+    paid = extra > 0 ? total : given;
     const entry = { id: uid(), customer_id: customerId, type: 'sale', items: clean, total, discount: disc, roundoff, paid: Number(paid) || 0, note: str(note, 300), method: str(method, 30), staff_id: staff.id, device_id: this.ctx.deviceId() };
     const e = validateEntry(entry);
     if (e) throw err(e, 'invalid');
@@ -637,11 +643,38 @@ class Service {
         this.stockMove(it.product_id, -toQtyMilli(it.qty), 'sale', entry.id); // goods leave stock
       }
       this.audit('sale.create', entry.id, { customerId, total, paid: entry.paid, discount: disc, roundoff });
+      if (extra > 0) {
+        const pay = { id: uid(), customer_id: customerId, type: 'payment', amount: extra, note: '#change', method: str(method, 30), staff_id: staff.id, device_id: this.ctx.deviceId() };
+        const pe = validateEntry(pay);
+        if (pe) throw err(pe, 'invalid');
+        this.save('entries', pay);
+        this.audit('payment.create', pay.id, { customerId, amount: extra, change: true });
+      }
     });
     this.changed('entries', 'products', 'stock_moves');
     this.markCame(customerId);
     if (entry.paid > 0) this.checkPromise(customerId);
-    return { id: entry.id, total, roundoff, due: total - entry.paid };
+    const balance = extra > 0 ? this.balanceOf(customerId) : 0;
+    return { id: entry.id, total, roundoff, due: total - entry.paid, extra, changeOwed: balance < 0 ? -balance : 0 };
+  }
+  balanceOf(customerId) {
+    return this.db.get(`SELECT COALESCE(SUM(CASE type WHEN 'sale' THEN total - paid WHEN 'payment' THEN -amount WHEN 'adjust' THEN amount WHEN 'return' THEN -(amount - COALESCE(refunded, 0)) ELSE 0 END), 0) d
+      FROM entries WHERE customer_id = ? AND deleted = 0 AND type != 'void' AND id NOT IN (SELECT ref_id FROM entries WHERE type = 'void' AND deleted = 0 AND ref_id IS NOT NULL)`, customerId).d;
+  }
+  /** The shop handed back change it owed (all of it, or part). */
+  giveChange({ customerId, amount }) {
+    const staff = this.session.require('payment.create');
+    this.customerOrThrow(customerId);
+    const owed = -this.balanceOf(customerId);
+    if (!(owed > 0)) throw err('The shop does not owe this customer any change', 'invalid');
+    const amt = amount == null || amount === '' ? owed : Math.round(Number(amount));
+    if (!(amt > 0) || amt > owed) throw err('Enter an amount up to what the shop owes', 'invalid');
+    const entry = { id: uid(), customer_id: customerId, type: 'adjust', amount: amt, note: '#change-back', staff_id: staff.id, device_id: this.ctx.deviceId() };
+    const e = validateEntry(entry);
+    if (e) throw err(e, 'invalid');
+    this.db.tx(() => { this.save('entries', entry); this.audit('change.given', entry.id, { customerId, amount: amt }); });
+    this.changed('entries');
+    return { id: entry.id, left: owed - amt };
   }
   createReturn({ customerId, amount, refunded, note }) {
     const staff = this.session.require('entry.void'); // returns correct money, so manager+
@@ -997,7 +1030,7 @@ class Service {
     const rows = this.db.all("SELECT * FROM entries WHERE deleted = 0 AND type != 'void' AND created_at >= ? AND created_at < ? ORDER BY created_at", from, to).map((e) => this.db.decode('entries', e));
     const staffNames = Object.fromEntries(this.db.all('SELECT id, name FROM staff').map((s) => [s.id, s.name]));
     const custNames = Object.fromEntries(this.db.all('SELECT id, name FROM customers').map((s) => [s.id, s.name]));
-    const t = { sales: 0, billed: 0, cashFromSales: 0, credit: 0, payments: 0, paymentCount: 0, adjustments: 0, returns: 0, refunds: 0, discounts: 0, roundoff: 0, cogs: 0, voidedCount: 0 };
+    const t = { sales: 0, billed: 0, cashFromSales: 0, credit: 0, payments: 0, paymentCount: 0, adjustments: 0, returns: 0, refunds: 0, changeBack: 0, discounts: 0, roundoff: 0, cogs: 0, voidedCount: 0 };
     const items = new Map(), byStaff = new Map(), byDay = new Map();
     const dayKey = (ts) => new Date(ts + 6 * 3600e3).toISOString().slice(0, 10); // Bangladesh date
     for (const e of rows) {
@@ -1018,7 +1051,7 @@ class Service {
         }
       } else if (e.type === 'payment') {
         t.payments += e.amount; t.paymentCount++; st.collected += e.amount; d.collected += e.amount;
-      } else if (e.type === 'adjust') t.adjustments += e.amount;
+      } else if (e.type === 'adjust') { t.adjustments += e.amount; if (e.note === '#change-back') t.changeBack += e.amount; }
       else if (e.type === 'return') { t.returns += e.amount || 0; t.refunds += e.refunded || 0; }
       byStaff.set(e.staff_id, st); byDay.set(d.day, d);
     }
@@ -1040,11 +1073,11 @@ class Service {
     const expByCat = new Map();
     for (const x of expenseRows) { const k = x.category || '—'; expByCat.set(k, (expByCat.get(k) || 0) + x.amount); }
     const cashIn = t.cashFromSales + t.payments;
-    const cashOut = t.refunds + expensesTotal;
+    const cashOut = t.refunds + t.changeBack + expensesTotal; // (change handed back later is cash out of the drawer)
     return {
       from, to,
       totals: { ...t, collected: cashIn, profit: t.billed - t.cogs, netDueChange: t.credit - t.payments + t.adjustments - (t.returns - t.refunds) },
-      cash: { in: cashIn, fromSales: t.cashFromSales, fromDues: t.payments, refunds: t.refunds, expenses: expensesTotal, out: cashOut, net: cashIn - cashOut },
+      cash: { in: cashIn, fromSales: t.cashFromSales, fromDues: t.payments, refunds: t.refunds, changeBack: t.changeBack, expenses: expensesTotal, out: cashOut, net: cashIn - cashOut },
       expenses: expenseRows.map((x) => ({ id: x.id, amount: x.amount, category: x.category, note: x.note, at: x.at, staff: staffNames[x.staff_id] || '' })),
       expensesByCategory: [...expByCat.entries()].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
       outstanding: customers.reduce((s, c) => s + Math.max(0, c.due), 0),

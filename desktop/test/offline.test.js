@@ -751,3 +751,32 @@ test('visits: passed by vs came in; promises; day summary; correcting a wrong na
     assert.equal(be.svc.getCustomer({ id: b }).visits, before + 1);
   } finally { Date.now = real; }
 });
+
+test('paid more than the bill: the rest clears an old due, then is change the shop owes; change given back', () => {
+  const db = freshDb();
+  const lic = createOfflineLicence({ db, nacl, publicKey: seller.publicKey, randomBytes: rb, trialDays: 365 });
+  const be = createBackend({ db, config: {}, appVersion: 't', platform: 'offline', emit: () => {}, log: { info() {}, warn() {}, error() {} }, newId: () => crypto.randomUUID(), offline: true, licenceProvider: lic });
+  be.svc.setupOwner({ name: 'Owner', pin: '1234' });
+  const a = be.svc.createCustomer({ name: 'Karim', openingDue: 10000, photo: '' }).id;
+  const due = () => be.svc.getCustomer({ id: a }).due;
+  // bill 80, old due 100, pays 500: bill paid, old due cleared, shop owes 320
+  const r = be.svc.createSale({ customerId: a, items: [{ name: 'Rice', qty: 1, price: 8000 }], paid: 50000, method: 'cash' });
+  assert.equal(r.extra, 42000); assert.equal(r.changeOwed, 32000); assert.equal(due(), -32000);
+  const ents = be.svc.getCustomer({ id: a }).entries;
+  assert.equal(ents.find((e) => e.type === 'sale').paid, 8000, 'the bill itself is paid exactly');
+  assert.ok(ents.some((e) => e.type === 'payment' && e.amount === 42000 && e.note === '#change'));
+  // part of the change handed back, then the rest
+  assert.throws(() => be.svc.giveChange({ customerId: a, amount: 40000 }), /up to/);
+  assert.equal(be.svc.giveChange({ customerId: a, amount: 12000 }).left, 20000);
+  assert.equal(due(), -20000);
+  // buys again for 50: the 200 owed covers it (150 still owed)
+  be.svc.createSale({ customerId: a, items: [{ name: 'Oil', qty: 1, price: 5000 }], paid: 0 });
+  assert.equal(due(), -15000);
+  assert.equal(be.svc.giveChange({ customerId: a }).left, 0);
+  assert.equal(due(), 0);
+  assert.throws(() => be.svc.giveChange({ customerId: a }), /does not owe/);
+  // the cash report: money in 500, change handed back 120 + 150 out
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const rep = be.svc.report({ from: d0.getTime(), to: d0.getTime() + 86400000 });
+  assert.equal(rep.cash.in, 50000); assert.equal(rep.cash.changeBack, 27000); assert.equal(rep.cash.net, 23000);
+});

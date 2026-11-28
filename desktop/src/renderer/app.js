@@ -22,7 +22,7 @@
   const tagChips = (tags) => (tags || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => `<span class="chip ${x === 'bad-debt' ? 'owes' : x === 'vip' ? 'vip' : 'tag'}">${x === 'vip' ? t('tag_vip') : x === 'bad-debt' ? t('tag_bad') : esc(x)}</span>`).join(' ');
   // masked money for lists (no per-row reveal); `reveal` lets the open customer card show the real figure
   const fmtDue = (p, reveal) => (amountsHidden() && !reveal ? '•••' : fmt(p));
-  const noteText = (n) => (n === 'Opening due' ? t('opening_due_note') : n === 'Adjustment' ? t('tx_adjust') : n);
+  const noteText = (n) => (n === 'Opening due' ? t('opening_due_note') : n === 'Adjustment' ? t('tx_adjust') : n === '#change' ? t('note_change_kept') : n === '#change-back' ? '' : n);
   const visitsText = (n) => (n === 1 ? t('visit_one') : t('visits', { n }));
   const initials = (n) => (n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const DAY = 86400000;
@@ -880,6 +880,7 @@
           c.seen_since = r.seenSince; c.passed_since = r.passedSince; c.last_paid = r.lastPaid; // keep the list current
           if (document.hidden || S.app.locked) alertArrival(c, hi || missed || isAvoiding(c.due, r.passedSince), r);
           else if (missed) toast(`⚠ ${c.name} — ${t('promise_missed_seen', { date: fmtDay(r.promise.at) })}`);
+          else if (c.due < 0 && !amountsHidden()) toast(`${c.name} — ${t('shop_owes')} ${fmt(-c.due)}`);
           chime(c.due > 0, hi || missed);
           greet(c);
           if (S.app.locked) return; // behind the lock: logged and alerted, nothing opened
@@ -928,10 +929,10 @@
   /** Phone app hidden or locked: tell the owner with a notification. */
   function alertArrival(c, urgent, r) {
     const bg = S.app.local.background || {};
-    if (!fl.notify || bg.notify === 'off' || (bg.notify !== 'all' && !(c.due > 0))) return;
+    if (!fl.notify || bg.notify === 'off' || (bg.notify !== 'all' && !(c.due !== 0))) return;
     let seen = c.due > 0 && r ? seenLine(r.seenSince, r.lastPaid, r.passedSince) : '';
     if (c.due > 0 && r && r.promise && r.promise.status === 'missed') seen = t('promise_missed_seen', { date: fmtDay(r.promise.at) }) + (seen ? ' · ' + seen : '');
-    const body = amountsHidden() ? t('notif_arrived') : c.due > 0 ? `${t('amount_due')} ${fmt(c.due)}${seen ? ' · ' + seen : ''}` : t('no_dues');
+    const body = amountsHidden() ? t('notif_arrived') : c.due > 0 ? `${t('amount_due')} ${fmt(c.due)}${seen ? ' · ' + seen : ''}` : c.due < 0 ? `${t('shop_owes')} ${fmt(-c.due)}` : t('no_dues');
     fl.notify({ title: c.name, body: (urgent ? '⚠ ' : '') + body, customerId: c.id, urgent: !!urgent });
   }
   function onUnknown(info) {
@@ -1099,7 +1100,7 @@
       if (e.type === 'sale') { det = e.items.map((i) => `<span class="hitem">${prodImg(prodOf(i), 'sm')}${esc(i.name)} ×${esc(fmtNum(i.qty))}</span>`).join(', ') + (e.discount > 0 ? ` · ${t('discount')} ${fmt(e.discount, false)}` : ''); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
       else if (e.type === 'payment') { det = t('tx_payment'); paid = fmt(e.amount, false); chg = -e.amount; }
       else if (e.type === 'return') { det = t('tx_return') + (e.refunded > 0 ? ` · ${t('refunded')} ${fmt(e.refunded, false)}` : ''); bill = fmt(e.amount, false); chg = -((e.amount || 0) - (e.refunded || 0)); }
-      else { det = t('tx_adjust'); chg = e.amount; }
+      else { det = e.note === '#change-back' ? t('tx_change_back') : t('tx_adjust'); chg = e.amount; }
       const notes = [e.method ? t('m_' + e.method) : '', noteText(e.note), e.staff].filter(Boolean).join(' · ');
       if (notes) det += `<br><small class="muted">${esc(notes)}</small>`;
       if (e.voided) det += ` <small class="chip warn">${t('voided')}</small>`;
@@ -1140,6 +1141,7 @@
       <div class="actions">
         ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}<kbd>S</kbd></button>` : ''}
         ${can('payment.create') ? `<button class="big" data-act="pay">${t('receive_payment')}<kbd>P</kbd></button>` : ''}
+        ${can('payment.create') && due < 0 ? `<button data-act="changeback" class="primary">${t('change_give_back')}</button>` : ''}
         ${can('payment.create') && due > 0 ? `<button data-act="promise">${t(d.promise ? 'promise_change' : 'promise_set')}</button>` : ''}
         ${can('sms.send') && due > 0 ? `<button data-act="sms" ${ro && !OFFLINE ? 'disabled' : ''}>${OFFLINE ? t('due_reminder') : t('sms_reminder')}<kbd>R</kbd></button>` : ''}
         ${can('customer.face') ? `<button data-act="face" ${ro ? 'disabled' : ''}>${t('add_face')}<kbd>F</kbd></button>` : ''}
@@ -1249,6 +1251,7 @@
       case 'promise': promiseDialog(c, d); break;
       case 'unpromise': if (confirm(t('promise_clear_confirm'))) call('svc.clearPromise', { id: c.id }).then(() => showCustomer(c.id, false, false)).catch(() => {}); break;
       case 'notme': notThisPersonDialog(c); break;
+      case 'changeback': changeBackDialog(c, -d.due); break;
       case 'face': addFaceDialog(c); break;
       case 'edit': editDialog(c); break;
       case 'adjust': adjustDialog(c); break;
@@ -1645,7 +1648,8 @@
         <div class="sumrow" id="roundRow" style="display:none"><span>${t('round_off')}</span><b id="sRound">${fmt(0)}</b></div>
         <div class="sumrow"><span><b>${t('total')}</b></span><b id="sTotal">${fmt(0)}</b></div>
         <label>${t('paid_now')}<div class="paidrow"><input name="paid" inputmode="decimal"><button type="button" id="pFull">${t('full')}</button><button type="button" id="pNone">${t('none')}</button></div></label>
-        <div class="sumrow"><span>${t('added_to_due')}</span><b id="sDue" class="plus">${fmt(0)}</b></div>
+        <div class="sumrow"><span id="sDueL">${t('added_to_due')}</span><b id="sDue" class="plus">${fmt(0)}</b></div>
+        <div id="sExtra" class="extra-note hidden"></div>
         <div id="creditWarn" style="color:var(--warn);font-size:13.5px"></div>
         <label>${t('note')}<input name="note" autocomplete="off"></label>
         <label class="check"><input type="checkbox" name="print" ${S.app.local.printer.autoPrint ? 'checked' : ''}> ${t('print_receipt')}</label>
@@ -1681,6 +1685,11 @@
           $('#sGross').textContent = fmt(gross);
           $('#sTotal').textContent = fmt(total);
           $('#sDue').textContent = fmt(Math.max(0, total - paid));
+          // more than the bill: clears an old due first; the rest is change to give later
+          const extra = total > 0 && paid > total && can('payment.create') ? paid - total : 0;
+          const old = Math.max(0, ((S.detail && S.detail.customer && S.detail.customer.id === c.id) ? S.detail.due : (S.byId.get(c.id) || {}).due) || 0), toOld = Math.min(extra, old), owe = extra - toOld;
+          $('#sExtra').classList.toggle('hidden', !extra);
+          if (extra) $('#sExtra').innerHTML = (toOld ? `<div>${t('extra_to_old_due', { amount: fmt(toOld) })}</div>` : '') + (owe > 0 ? `<div class="owe">${t('extra_change_later', { amount: fmt(owe) })}</div>` : '');
           const limit = c.credit_limit || 0;
           const curDue = (S.detail && S.detail.customer && S.detail.customer.id === c.id) ? S.detail.due : 0;
           const projected = curDue + Math.max(0, total - paid);
@@ -1849,9 +1858,9 @@
         if (Number.isNaN(discount) || discount < 0) fail(t('bad_number'));
         const total = roundNet(Math.max(0, gross - Math.min(gross, discount)));
         const paid = f.paid.value.trim() === '' ? 0 : M.toPaisa(f.paid.value);
-        if (Number.isNaN(paid) || paid < 0 || paid > total) fail(t('bad_number'));
+        if (Number.isNaN(paid) || paid < 0 || (paid > total && !can('payment.create'))) fail(t('bad_number'));
         const r = await call('svc.createSale', { customerId: c.id, items: its, paid, discount, note: f.note.value, method: f.method.value }, { quiet: true });
-        toast(r.due > 0 ? t('sale_saved_due', { due: fmt(r.due) }) : t('sale_saved'));
+        toast(r.changeOwed > 0 ? t('sale_saved_change', { amount: fmt(r.changeOwed) }) : r.due > 0 ? t('sale_saved_due', { due: fmt(r.due) }) : t('sale_saved'));
         if (f.print.checked) printEntry(r.id);
       },
     });
@@ -1966,6 +1975,24 @@
 
   const waLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : ''; };
   const smsLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `sms:+${n}?body=${encodeURIComponent(text)}` : ''; };
+  // ---------- change the shop owes (the customer paid more than the bill) ----------
+  function changeBackDialog(c, owed) {
+    openDialog({
+      html: `<h2>${t('change_title', { name: esc(c.name) })}</h2>
+        <div class="sumrow"><span>${t('shop_owes')}</span><b class="minus">${fmt(owed)}</b></div>
+        <label>${t('change_giving_now')}<input name="amount" inputmode="decimal" value="${esc(M.toInputString(owed))}"></label>
+        <p class="muted">${t('change_help')}</p><div class="err"></div>
+        <div class="dlg-foot"><button type="button" data-close>${t('cancel')}</button><button class="primary">${t('change_given')}</button></div>`,
+      async onSubmit(f) {
+        const amt = M.toPaisa(f.amount.value);
+        if (!(amt > 0) || amt > owed) throw new Error(t('change_bad_amount', { amount: fmt(owed) }));
+        const r = await call('svc.giveChange', { customerId: c.id, amount: amt });
+        toast(r.left > 0 ? t('change_left', { amount: fmt(r.left) }) : t('change_done'));
+        showCustomer(c.id, false, false); reloadCustomers();
+      },
+    });
+  }
+
   // ---------- promise to pay ----------
   function promiseDialog(c, d) {
     const p = d.promise;
@@ -2203,6 +2230,7 @@
           <tr><td>${t('rep_from_dues')}</td><td class="num">${fmt(rep.cash.fromDues, false)}</td></tr>
           <tr><td><b>${t('rep_cash_in')}</b></td><td class="num"><b>${fmt(rep.cash.in, false)}</b></td></tr>
           <tr><td>${t('rep_refunds')}</td><td class="num minus">− ${fmt(rep.cash.refunds, false)}</td></tr>
+          ${rep.cash.changeBack > 0 ? `<tr><td>${t('tx_change_back')}</td><td class="num minus">− ${fmt(rep.cash.changeBack, false)}</td></tr>` : ''}
           <tr><td>${t('rep_expenses')}</td><td class="num minus">− ${fmt(rep.cash.expenses, false)}</td></tr>
           <tr><td><b>${t('rep_cash_net')}</b></td><td class="num"><b>${fmt(rep.cash.net, false)}</b></td></tr>
           ${T.discounts ? `<tr><td class="muted">${t('rep_discounts')}</td><td class="num muted">${fmt(T.discounts, false)}</td></tr>` : ''}

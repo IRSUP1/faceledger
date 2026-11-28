@@ -63,7 +63,7 @@ test('two shop PCs work offline and converge through the server', async (t) => {
   assert.equal(c.topItems[0].name, 'Rice 5kg');
 
   // tampered sale totals are refused
-  assert.throws(() => A.svc.createSale({ customerId: cid, items: [{ name: 'X', qty: 1, price: 100 }], paid: 500 }), /paid/);
+  assert.throws(() => A.svc.createSale({ customerId: cid, items: [{ name: 'X', qty: 1, price: 100 }], paid: -5 }), /paid/); // (more than the bill is allowed now: the rest is kept as change owed)
 
   // void a payment (manager+), with reason
   const pay = c.entries.find((e) => e.type === 'payment');

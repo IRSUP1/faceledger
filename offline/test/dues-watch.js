@@ -255,6 +255,38 @@ const FAKE = () => {
     const sold = (await svc('getCustomer', { id: rahim })).entries.find((e) => e.type === 'sale' && e.items.length === 3);
     if (!sold || sold.total !== 7500 + 1000 + 30000) throw new Error('sale from searched products: ' + JSON.stringify(sold && sold.total));
     ok('new sale: typing any part of a name lists matching products with pictures (start, middle, words in any order, one letter off); a tap or Enter adds; works in item lines too');
+    // 10. pays more than the bill, no change in the drawer: kept as change the shop owes; handed back later
+    const before = (await svc('getCustomer', { id: rahim })).due;
+    await page.click('#detail-customers [data-act=sale]');
+    await page.waitForSelector('#scan');
+    await typed('#scan', 'alu'); await page.keyboard.press('Enter'); await sleep(200);
+    const pay = Math.round(Math.max(0, before) / 100) + 10 + 300; // the bill (10), the old due, and 300 more
+    await page.fill('dialog[open] input[name=paid]', String(pay)); await sleep(250);
+    const extraTxt = await page.textContent('#sExtra');
+    if (!/Change to give later: ৳\s?300/.test(extraTxt)) throw new Error('sale screen should show the change to give later: ' + extraTxt);
+    if (process.env.SHOT5) await page.screenshot({ path: process.env.SHOT5 });
+    await page.click('#dlgForm .dlg-foot button.primary'); await sleep(900);
+    if ((await svc('getCustomer', { id: rahim })).due !== -30000) throw new Error('shop should owe 300: ' + (await svc('getCustomer', { id: rahim })).due);
+    await page.waitForSelector('#detail-customers [data-act=changeback]');
+    const box = await page.textContent('#detail-customers .due-box');
+    if (!/Shop owes/.test(box) || !/300/.test(box)) throw new Error('card should show what the shop owes: ' + box);
+    await page.click('#detail-customers [data-act=changeback]');
+    await page.waitForSelector('dialog[open] input[name=amount]');
+    await page.click('#dlgForm .dlg-foot button.primary'); await sleep(900);
+    const after = await svc('getCustomer', { id: rahim });
+    if (after.due !== 0 || !after.entries.some((e) => e.type === 'adjust' && e.note === '#change-back' && e.amount === 30000)) throw new Error('change given back: ' + after.due);
+    if (await page.$('#detail-customers [data-act=changeback]')) throw new Error('the change button should go once nothing is owed');
+    const histTxt = await page.textContent('#detail-customers table.hist');
+    if (!/Change given back/.test(histTxt) || !/Extra money kept/.test(histTxt)) throw new Error('history should name both steps: ' + histTxt.slice(0, 300));
+    ok('paid more than the bill: the sale screen shows "Change to give later", the card shows what the shop owes, and "Change given back" clears it');
+    // 11. motion: screens and dialogs animate briefly, and never when the phone asks for less motion
+    const anim = await page.evaluate(() => { const d = getComputedStyle(document.querySelector('.view:not(.hidden)')); return [d.animationName, parseFloat(d.animationDuration)]; });
+    if (anim[0] === 'none' || !(anim[1] > 0 && anim[1] <= 0.25)) throw new Error('screen transition: ' + JSON.stringify(anim));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const still = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.view:not(.hidden)')).animationDuration));
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    if (still > 0.001) throw new Error('reduced motion not respected: ' + still);
+    ok(`transitions: screens ${anim[1] * 1000} ms (${anim[0]}); none when the phone is set to reduce motion`);
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('DUES WATCH TEST PASSED');
   } catch (e) {

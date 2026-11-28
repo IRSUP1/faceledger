@@ -888,3 +888,50 @@ tr.voided .pimg,.voided .pimg{opacity:.5}
 html.phone .qsbar{flex-wrap:wrap}
 html.phone .qsbar #scan{flex:1 1 100%;min-height:46px}
 html.phone .qsbar .scanbtn,html.phone .qsbar #qsToggle{flex:1}
+
+.extra-note{margin:4px 0 8px;padding:8px 10px;border-radius:10px;background:var(--soft);font-size:14px}
+.extra-note .owe{font-weight:700;color:var(--accent,#2f7cf6)}
+
+/* =====================================================================================
+   MOTION: short and quiet (120-200 ms), the same easing everywhere. Nothing waits for an
+   animation: everything is usable at once. Off when the phone is set to reduce motion.
+   (Camera tiles are never moved or scaled: the live picture is placed over them.)
+   ===================================================================================== */
+:root{--ease:cubic-bezier(.2,.8,.2,1);--t-fast:.12s;--t-med:.18s}
+@keyframes fade-in{from{opacity:0}}
+@keyframes rise-in{from{opacity:0;transform:translateY(8px)}}
+@keyframes drop-in{from{opacity:0;transform:translateY(-6px)}}
+@keyframes pop-in{from{opacity:0;transform:scale(.96)}}
+@keyframes sheet-in{from{opacity:.5;transform:translateY(28px)}}
+@keyframes zoom-in{from{opacity:0;transform:translate(-50%,-50%) scale(.9)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+@keyframes tout{to{opacity:0;transform:translateY(6px)}}
+/* screens: the one you switch to fades in (the counter only fades: its camera tiles must not move) */
+.view:not(.hidden){animation:rise-in var(--t-med) var(--ease)}
+#v-counter:not(.hidden){animation:fade-in var(--t-med) ease-out}
+/* bottom / side navigation */
+#nav [data-tab]{transition:background-color var(--t-med) var(--ease),color var(--t-med) var(--ease)}
+/* dialogs: pop on a big screen, slide up as a sheet on a phone; the dark background fades in */
+dialog[open]{animation:pop-in var(--t-med) var(--ease)}
+dialog[open]::backdrop{animation:fade-in var(--t-med) ease-out}
+html.phone dialog[open]{animation:sheet-in .2s var(--ease)}
+html.phone dialog.scan-dlg[open]{animation:fade-in var(--t-fast) ease-out}
+#zoomDlg[open],html.phone #zoomDlg[open]{animation:zoom-in var(--t-med) var(--ease)}
+/* messages: slide in, fade out before they go */
+.toast{animation:tin .2s var(--ease),tout .25s ease-in 2.5s forwards}
+.toast.bad{animation:tin .2s var(--ease),tout .25s ease-in 4.7s forwards}
+/* things that appear in place */
+.psug:not(.hidden),.qsgrid:not(.hidden){animation:drop-in .14s var(--ease)}
+.unknown-bar:not(.hidden){animation:drop-in var(--t-med) var(--ease)}
+.promise-line,.extra-note:not(.hidden),.acc-box{animation:fade-in var(--t-med) ease-out}
+.pphoto-box img,.pimg[src]{animation:fade-in var(--t-med) ease-out}
+html.phone .split.has-cur #detail-customers{animation:rise-in var(--t-med) var(--ease)}
+/* touch feedback: buttons and rows answer the finger at once */
+button,.btnlink,.chip,.psug-row,.pick-row{transition:background-color var(--t-fast) ease-out,border-color var(--t-fast) ease-out,color var(--t-fast) ease-out,opacity var(--t-fast) ease-out,transform var(--t-fast) var(--ease)}
+button:active:not(:disabled):not(.psug-row),.btnlink:active{transform:scale(.97)}
+.seg button{transition:background-color var(--t-med) var(--ease),color var(--t-med) var(--ease),box-shadow var(--t-med) var(--ease)}
+.due-box{transition:background-color .25s ease-out,color .25s ease-out}
+input,select,textarea{transition:border-color var(--t-fast) ease-out,box-shadow var(--t-fast) ease-out}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}
+  .toast{animation:none}
+}
