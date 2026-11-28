@@ -159,7 +159,7 @@ jobs:
             -f rtsp -rtsp_transport tcp rtsp://shop:L2AB34@127.0.0.1:8554/face > face.log 2>&1 &
           # a camera whose picture is a clock (tenths of a second as 16 black / white blocks), and the host's time, to measure the live delay
           date +%s%3N > clock_start
-          nohup ffmpeg -loglevel error -re -f lavfi -i "color=black:size=320x240:rate=15,format=gray,geq=lum='if(lt(Y,120),255*mod(floor(floor(T*10)/pow(2,floor(X/20))),2),128)'" \
+          nohup ffmpeg -loglevel error -re -f lavfi -i "testsrc2=size=640x480:rate=15[a];color=black:size=640x80:rate=15,format=gray,geq=lum='255*mod(floor(floor(T*10)/pow(2,floor(X/40))),2)',format=yuv420p[b];[a][b]overlay=0:0,format=yuv420p[out0]" \
             -c:v libx264 -preset veryfast -tune zerolatency -g 15 -pix_fmt yuv420p -f rtsp -rtsp_transport tcp rtsp://shop:L2AB34@127.0.0.1:8554/clock > clock.log 2>&1 &
           nohup python3 -c "
           import http.server, time
@@ -186,7 +186,7 @@ jobs:
           script: |
             adb logcat -c || true
             (adb logcat -v time -s FLTest:I > /tmp/fltest.log 2>/dev/null &) ; true
-            cd mobile/android && chmod +x gradlew && ./gradlew connectedDebugAndroidTest -PflEmulator --no-daemon || (adb exec-out screencap -p > ../../emu-fail.png; adb logcat -d > ../../logcat.txt; grep -iE "FLTest|Capacitor|chromium|webview|lowmemorykiller|lmkd|crash|fatal|ANR" ../../logcat.txt | tail -n 400; exit 1)
+            cd mobile/android && chmod +x gradlew && ./gradlew connectedDebugAndroidTest -PflEmulator --no-daemon || (adb exec-out screencap -p > ../../emu-fail.png; adb logcat -d > ../../logcat.txt; grep -iE "FLTest|Capacitor|chromium|webview|lowmemorykiller|lmkd|crash|fatal|ANR|ExoPlayer|Rtsp|MediaCodec|CCodec" ../../logcat.txt | tail -n 400; exit 1)
             adb logcat -d -s FLTest:I | tail -n 40
       - uses: actions/upload-artifact@v4
         if: failure()

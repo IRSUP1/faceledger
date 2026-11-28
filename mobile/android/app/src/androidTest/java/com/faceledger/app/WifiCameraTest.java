@@ -355,8 +355,8 @@ public class WifiCameraTest {
     }
 
     /**
-     * The live picture is almost instant. The host sends a camera whose picture is a clock (16 black /
-     * white blocks = tenths of a second since it started); a tiny server on the host says what time
+     * The live picture is almost instant. The host sends a camera whose picture is a clock (a bar of 16 black /
+     * white blocks over a test picture = tenths of a second since it started); a tiny server on the host says what time
      * it is there. Delay = host time when the phone has the picture - time drawn in it. Then the Wi-Fi
      * "stalls" for 3 s: the picture must catch up with live again within a few seconds.
      */
@@ -385,7 +385,7 @@ public class WifiCameraTest {
                 if (bm != null) {
                     int w = bm.getWidth(), v = 0;
                     for (int k = 0; k < 16; k++) {
-                        int px = bm.getPixel((int) ((k * 20 + 10) * (w / 320f)), (int) (60 * (w / 320f)));
+                        int px = bm.getPixel((int) ((k * 40 + 20) * (w / 640f)), (int) (40 * (w / 640f)));
                         if ((px & 0xff) > 128) v |= 1 << k;
                     }
                     long drawn = start + v * 100L;
