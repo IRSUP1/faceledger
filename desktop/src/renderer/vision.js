@@ -211,11 +211,15 @@
     async detect(source, spec) {
       const w = source.videoWidth || source.naturalWidth || source.width, h = source.videoHeight || source.naturalHeight || source.height;
       if (!w || !h) return [];
-      const sc = Math.min(1, 1280 / w);
+      // 960 px is plenty (faces are found at 640); the JPEG is made by the browser off the page's
+      // thread (toBlob), so the live picture does not stutter
+      const sc = Math.min(1, 960 / w);
       if (!this.c) this.c = document.createElement('canvas');
       this.c.width = Math.round(w * sc); this.c.height = Math.round(h * sc);
       this.c.getContext('2d').drawImage(source, 0, 0, this.c.width, this.c.height);
-      const jpeg = this.c.toDataURL('image/jpeg', 0.88).split(',')[1];
+      const blob = await new Promise((res) => this.c.toBlob(res, 'image/jpeg', 0.88));
+      if (!blob) return [];
+      const jpeg = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
       return this.conv(await nat('faces', { jpeg, width: (spec && spec.nativeWidth) || 640, score: (spec && spec.nativeScore) || 0.6 }), 1 / sc);
     }
   }

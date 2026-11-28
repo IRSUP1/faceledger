@@ -713,6 +713,10 @@
     const cams = (S.app.local.cameras || []).filter((c) => c.enabled && !(S.scanPause && c.kind === 'webcam'));
     vision.setCameras(cams, host);
     $('#camsEmpty').classList.toggle('hidden', cams.length > 0);
+    // a camera switched off or removed while it was recording: its recording ends (and the app no
+    // longer keeps running for it)
+    const recIds = new Set(recCams().map((c) => c.id));
+    for (const id of [...S.rec.keys()]) if (!recIds.has(id)) { S.rec.delete(id); fl.call('rec.stop', { id }).catch(() => {}); }
     for (const [id, r] of S.rec) vision.setRecording && vision.setRecording(id, r.since || 0);
     renderRecBar();
     syncRecState();
@@ -763,6 +767,8 @@
     const c = (S.app && S.app.local.cameras || []).find((x) => x.id === id);
     const name = c ? c.name : '';
     const was = S.rec.get(id);
+    // a camera switched off (or removed) meanwhile: no recording for it
+    if ((d.on || d.reason === 'rec_waiting') && !recCams().some((x) => x.id === id)) { S.rec.delete(id); fl.call('rec.stop', { id }).catch(() => {}); renderRecBar(); return; }
     if (d.on) {
       const since = was && was.on && was.since ? was.since : (d.since || (was && was.since) || Date.now());
       S.rec.set(id, { on: true, since });

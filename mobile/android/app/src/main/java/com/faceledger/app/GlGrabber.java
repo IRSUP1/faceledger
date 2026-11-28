@@ -112,11 +112,18 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
         par = pixelRatio > 0 ? pixelRatio : 1f;
     }
 
+    private int displayGen;
+
     /** The on-screen view for this camera (null: none). Size in pixels. */
     void setDisplay(Surface s, int w, int hgt) {
         if (h == null) return;
-        h.post(() -> {
-            if (released || dpy == EGL14.EGL_NO_DISPLAY) return;
+        h.post(() -> { displayGen++; attachDisplay(s, w, hgt, displayGen, 0); });
+    }
+
+    // After a camera restart the previous reader may hold the view for a moment: try again shortly.
+    private void attachDisplay(Surface s, int w, int hgt, int gen, int attempt) {
+        {
+            if (released || dpy == EGL14.EGL_NO_DISPLAY || gen != displayGen) return;
             if (win != EGL14.EGL_NO_SURFACE) {
                 EGL14.eglMakeCurrent(dpy, pbuf, pbuf, ctx);
                 EGL14.eglDestroySurface(dpy, win);
@@ -132,7 +139,9 @@ final class GlGrabber implements SurfaceTexture.OnFrameAvailableListener {
                 Log.w(TAG, "on-screen video failed", e);
                 win = EGL14.EGL_NO_SURFACE;
             }
-        });
+            if (win == EGL14.EGL_NO_SURFACE && attempt < 10 && s.isValid())
+                h.postDelayed(() -> attachDisplay(s, w, hgt, gen, attempt + 1), 250);
+        }
     }
 
     void setDisplaySize(int w, int hgt) { if (h != null) h.post(() -> { winW = w; winH = hgt; }); }

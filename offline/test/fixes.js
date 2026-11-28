@@ -131,6 +131,17 @@ const FAKE = (pics) => {
     await sleep(500);
     const keep1 = (await calls('keepRunning')).pop();
     if (keep1.on) throw new Error('after recording stopped, the app should no longer be kept running (background watching is off)');
+    // the camera is switched off in settings while it records: the recording ends and nothing keeps running
+    await page.click('#recBar .rec-btn');
+    await page.evaluate(() => setTimeout(() => (window.__native.listeners['FLCamera:recording'] || []).forEach((cb) => cb({ id: 'door', on: true, width: 1920, height: 1080, fps: 25, since: Date.now() })), 200));
+    await page.waitForSelector('#recBar .rec-btn.on');
+    const recOffs = (await calls('record')).filter((o) => !o.on).length;
+    await setCam({ enabled: false }); await sleep(1500);
+    const keep2 = (await calls('keepRunning')).pop();
+    const st2 = { keep: keep2.on, recStops: (await calls('record')).filter((o) => !o.on).length - recOffs, flag: await page.evaluate(() => window.__flRecording) };
+    if (st2.keep || st2.recStops < 1 || st2.flag) throw new Error('camera switched off while recording: ' + JSON.stringify(st2));
+    await setCam({ enabled: true }); await sleep(1500);
+    ok('camera switched off while recording: the recording ends and the app no longer keeps running for it');
 
     // 3. the page reloads while the phone is still recording: the button shows it
     const since = Date.now() - 65000;
