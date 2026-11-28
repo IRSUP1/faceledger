@@ -175,7 +175,29 @@ const FAKE = () => {
     const prod = (await svc('listProducts', {})).find((x) => x.name === 'Miniket Rice');
     const ph = (await svc('productPhotos', { ids: [prod.id] }))[prod.id];
     const dim = await page.evaluate((src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok([i.width, i.height]); i.src = src; }), ph.photo);
-    if (!prod.pv || dim[0] !== 320 || dim[1] !== 240 || ph.photo.length > 80000) throw new Error('saved product photo: ' + JSON.stringify({ pv: prod.pv, dim, len: ph.photo.length }));
+    if (!prod.pv || dim[0] !== 640 || dim[1] !== 480 || ph.photo.length > 200000) throw new Error('saved product photo: ' + JSON.stringify({ pv: prod.pv, dim, len: ph.photo.length }));
+    // tap the picture in the product list: shown big; tap again: closed
+    await page.click('.prodtbl img.pimg');
+    await page.waitForSelector('#zoomDlg[open] img');
+    const zw = await page.evaluate(() => document.querySelector('#zoomDlg img').getBoundingClientRect().width);
+    if (zw < 300) throw new Error('enlarged picture only ' + zw + ' px wide');
+    if (process.env.SHOT2) await page.screenshot({ path: process.env.SHOT2 });
+    await page.click('#zoomDlg'); await sleep(300);
+    if (await page.evaluate(() => document.getElementById('zoomDlg').open)) throw new Error('enlarged picture did not close');
+    // sold to Karim: the picture shows in his buying history and "usually buys"; a tap there enlarges it too
+    await svc('createSale', { customerId: karim, items: [{ name: 'Miniket Rice', qty: 2, price: 7500, product_id: prod.id }], paid: 0 });
+    await page.evaluate(async () => { window.__fl.S.catalog = await window.fl.call('svc.listProducts'); });
+    await page.click('#nav [data-tab=customers]');
+    await page.evaluate((id) => window.__fl.showCustomer(id), karim);
+    await page.waitForSelector('#detail-customers table.hist img.pimg[src^="data:image/jpeg"]', { timeout: 10000 });
+    await page.waitForSelector('#detail-customers .chips img.pimg[src^="data:image/jpeg"]', { timeout: 10000 });
+    if (process.env.SHOT3) await page.screenshot({ path: process.env.SHOT3, fullPage: true });
+    await page.click('#detail-customers .chips img.pimg');
+    await page.waitForSelector('#zoomDlg[open] img');
+    if (await page.evaluate(() => !!document.querySelector('#dlg[open]'))) throw new Error('tapping the picture in usually-buys opened the sale dialog');
+    await page.click('#zoomDlg'); await sleep(300);
+    await page.click('#nav [data-tab=settings]'); await page.click('[data-st=products]');
+    await page.waitForSelector(`[data-edit="${prod.id}"]`);
     // edit: the photo is shown; remove it
     await page.click(`[data-edit="${prod.id}"]`);
     await page.waitForSelector('#ppBox img');
@@ -183,7 +205,7 @@ const FAKE = () => {
     await page.click('#dlgForm .dlg-foot button.primary');
     await sleep(800);
     if ((await svc('listProducts', {})).find((x) => x.id === prod.id).pv) throw new Error('photo not removed');
-    ok(`product photo: "${inputs.buttons.join('" / "').replace(/\s+/g, ' ')}" buttons; a gallery picture is saved small (${dim.join('×')}, ${Math.round(ph.photo.length / 1024)} KB), shown in the product list, and can be removed`);
+    ok(`product photo: "${inputs.buttons.join('" / "').replace(/\s+/g, ' ')}" buttons; a gallery picture is saved at (${dim.join('×')}, ${Math.round(ph.photo.length / 1024)} KB), shown in the product list, the buying history and usually-buys; a tap shows it big; it can be removed`);
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('DUES WATCH TEST PASSED');
   } catch (e) {

@@ -858,3 +858,15 @@ a.btnlink.done::after { content: ' ✓'; }
 .qsp.has-img{flex-direction:row;flex-wrap:wrap;align-items:center}
 .qsp .pimg.qs{width:40px;height:40px;margin-right:8px}
 .qsp.has-img small{margin-left:auto}
+
+.pimg{cursor:zoom-in}
+.pimg.qs{cursor:pointer}
+.pimg.sm{width:28px;height:28px;border-radius:6px;margin-right:6px}
+.hitem{display:inline-flex;align-items:center;white-space:nowrap}
+tr.voided .pimg,.voided .pimg{opacity:.5}
+.pphoto-box img{cursor:zoom-in}
+#zoomDlg{border:0;padding:0;background:transparent;max-width:96vw;max-height:92vh;overflow:visible}
+#zoomDlg::backdrop{background:rgba(0,0,0,.85)}
+#zoomDlg img{display:block;width:min(96vw,640px);max-height:88vh;object-fit:contain;border-radius:12px;background:#000}
+#zoomDlg button{position:absolute;top:8px;right:8px;width:40px;height:40px;min-height:0;padding:0;border-radius:20px;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:18px}
+#zoomDlg{margin:auto;inset:0;position:fixed}

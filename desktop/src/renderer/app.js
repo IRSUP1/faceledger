@@ -1051,7 +1051,7 @@
   }
 
   function renderDetail() {
-    for (const el of [$('#detail-counter'), $('#detail-customers')]) if (el) el.innerHTML = detailHtml();
+    for (const el of [$('#detail-counter'), $('#detail-customers')]) if (el) { el.innerHTML = detailHtml(); loadProdPhotos(el); }
     const cur = !!(S.current && S.detail);
     const g1 = $('#v-counter .counter-grid'); if (g1) g1.classList.toggle('has-cur', cur);
     const g2 = $('#v-customers .split'); if (g2) g2.classList.toggle('has-cur', cur && (!PHONE || !!S.custOpen));
@@ -1096,7 +1096,7 @@
     const due = d.due;
     const rows = d.entries.filter((e) => e.type !== 'void').map((e) => {
       let det, bill = '', paid = '', chg = 0;
-      if (e.type === 'sale') { det = e.items.map((i) => `${esc(i.name)} ×${esc(fmtNum(i.qty))}`).join(', ') + (e.discount > 0 ? ` · ${t('discount')} ${fmt(e.discount, false)}` : ''); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
+      if (e.type === 'sale') { det = e.items.map((i) => `<span class="hitem">${prodImg(prodOf(i), 'sm')}${esc(i.name)} ×${esc(fmtNum(i.qty))}</span>`).join(', ') + (e.discount > 0 ? ` · ${t('discount')} ${fmt(e.discount, false)}` : ''); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
       else if (e.type === 'payment') { det = t('tx_payment'); paid = fmt(e.amount, false); chg = -e.amount; }
       else if (e.type === 'return') { det = t('tx_return') + (e.refunded > 0 ? ` · ${t('refunded')} ${fmt(e.refunded, false)}` : ''); bill = fmt(e.amount, false); chg = -((e.amount || 0) - (e.refunded || 0)); }
       else { det = t('tx_adjust'); chg = e.amount; }
@@ -1148,7 +1148,7 @@
       </div>
       <div class="seg" role="tablist"><button data-act="view" data-view="account" class="${S.custView !== 'report' ? 'on' : ''}">${t('cv_account')}</button><button data-act="view" data-view="report" class="${S.custView === 'report' ? 'on' : ''}">${t('cv_report')}</button></div>
       ${S.custView === 'report' ? customerReportHtml(d) : `
-      <div class="sec"><h4>${t('usually_buys')}</h4>${d.topItems.length ? `<div class="chips">${d.topItems.map((i) => `<button data-act="again" data-name="${esc(i.name)}" data-price="${i.price}">${esc(i.name)} · ${esc(fmtNum(i.qty))}</button>`).join('')}</div>` : `<small class="muted">${t('no_purchases')}</small>`}</div>
+      <div class="sec"><h4>${t('usually_buys')}</h4>${d.topItems.length ? `<div class="chips">${d.topItems.map((i) => `<button data-act="again" data-name="${esc(i.name)}" data-price="${i.price}">${prodImg(prodOf(i), 'sm')}${esc(i.name)} · ${esc(fmtNum(i.qty))}</button>`).join('')}</div>` : `<small class="muted">${t('no_purchases')}</small>`}</div>
       <div class="sec"><h4>${t('history')}</h4>${rows ? `<table class="hist"><thead><tr><th>${t('col_date')}</th><th>${t('col_details')}</th><th class="num">${t('col_bill')}</th><th class="num">${t('col_paid')}</th><th class="num">${t('col_change')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<small class="muted">${t('no_tx')}</small>`}</div>
       ${d.sms.length ? `<div class="sec"><h4>${t('sms_history')}</h4><div class="sms-list">${d.sms.map((s) => `<div>${fmtDate(s.created_at)} — <b>${t('sms_status_' + s.status)}</b>${s.error ? ' · ' + esc(s.error) : ''}</div>`).join('')}</div></div>` : ''}`}
     </div>`;
@@ -1213,7 +1213,7 @@
         <div class="row-btns crvbtns">${visits.length > 12 ? `<button data-act="allvisits">${S.allVisits ? t('cr_fewer_visits') : t('cr_show_all_visits', { n: num(visits.length) })}</button>` : ''}${canDelVisits ? `<button class="danger ghost" data-act="delvisits">${t('del_visit_history')}</button>` : ''}</div>`
         : `<small class="muted">${t('cr_no_visits')}</small>`}</div>
       <div class="sec"><h4>${t('cr_items_h')}</h4>${items.length ? `<div class="scroll"><table class="ledger critems"><thead><tr><th>${t('item')}</th><th class="num">${t('qty')}</th><th class="num">${t('cr_times')}</th><th class="num">${t('amount')}</th><th class="num">${t('cr_last')}</th></tr></thead>
-        <tbody>${items.map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${esc(fmtNum(i.qty))}</td><td class="num">${num(i.times)}</td><td class="num">${amountsHidden() && !S.revealDetail ? '•••' : fmt(i.amount, false)}</td><td class="num" style="white-space:nowrap">${fmtDate(i.last, { day: 'numeric', month: 'short' })}</td></tr>`).join('')}</tbody></table></div>`
+        <tbody>${items.map((i) => `<tr><td>${prodImg(prodOf(i), 'sm')}${esc(i.name)}</td><td class="num">${esc(fmtNum(i.qty))}</td><td class="num">${num(i.times)}</td><td class="num">${amountsHidden() && !S.revealDetail ? '•••' : fmt(i.amount, false)}</td><td class="num" style="white-space:nowrap">${fmtDate(i.last, { day: 'numeric', month: 'short' })}</td></tr>`).join('')}</tbody></table></div>`
         : `<small class="muted">${t('no_purchases')}</small>`}</div>`;
   }
 
@@ -2273,6 +2273,19 @@
   // ---------- product pictures ----------
   S.prodPhotos = new Map(); // id -> { photo, v }
   const prodImg = (p, cls) => (p && p.pv ? `<img class="pimg ${cls || ''}" data-pphoto="${esc(p.id)}" data-pv="${p.pv}" alt="" ${S.prodPhotos.get(p.id) && S.prodPhotos.get(p.id).v === p.pv ? `src="${S.prodPhotos.get(p.id).photo}"` : ''}>` : '');
+  /** The product a sold item belongs to (by its product, else by its name), for its picture. */
+  const prodOf = (i) => { const l = S.catalog || []; return (i.product_id && l.find((p) => p.id === i.product_id)) || l.find((p) => p.name.toLowerCase() === String(i.name || '').trim().toLowerCase()) || null; };
+  // a tap on a product picture shows it big (not in the product picker, where a tap adds the product)
+  document.addEventListener('click', (e) => {
+    const im = e.target.closest && e.target.closest('img.pimg:not(.qs), .pphoto-box img');
+    if (!im || !im.getAttribute('src')) return;
+    e.preventDefault(); e.stopPropagation();
+    let z = $('#zoomDlg');
+    if (!z) { z = document.createElement('dialog'); z.id = 'zoomDlg'; z.innerHTML = '<img alt=""><button type="button" aria-label="close">✕</button>'; document.body.appendChild(z); z.addEventListener('click', () => z.close()); }
+    z.querySelector('img').src = im.src;
+    z.querySelector('button').setAttribute('aria-label', t('close'));
+    if (!z.open) z.showModal();
+  }, true);
   /** Fill in the product pictures under root (fetched once, then kept). */
   async function loadProdPhotos(root) {
     const imgs = $$('img[data-pphoto]', root || document).filter((i) => !i.getAttribute('src'));
@@ -2286,16 +2299,16 @@
       }
     } catch (e) {}
   }
-  /** A picked or taken picture, made small (320 px, JPEG) so it is quick to save and show. */
+  /** A picked or taken picture, made smaller (640 px, JPEG): quick to save, still clear when shown big. */
   async function smallPicture(file) {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
-    const sc = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
+    const sc = Math.min(1, 640 / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * sc)); c.height = Math.max(1, Math.round(bmp.height * sc));
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
     if (bmp.close) bmp.close();
     let out = '';
-    for (const q of [0.8, 0.65, 0.5, 0.35]) { out = c.toDataURL('image/jpeg', q); if (out.length <= 78000) break; }
-    if (out.length > 78000) throw new Error(t('photo_too_big'));
+    for (const q of [0.8, 0.65, 0.5, 0.35]) { out = c.toDataURL('image/jpeg', q); if (out.length <= 190000) break; }
+    if (out.length > 190000) throw new Error(t('photo_too_big'));
     return out;
   }
   function productDialog(p) {

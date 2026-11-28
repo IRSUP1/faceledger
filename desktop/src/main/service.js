@@ -780,7 +780,7 @@ class Service {
       active: active !== undefined ? (active ? 1 : 0) : (ex && ex.active != null ? ex.active : 1),
       reorder: reorder !== undefined ? Math.max(0, toQtyMilli(reorder)) : (ex ? ex.reorder : 0), // stored in milli-units
       expiry: expiry !== undefined ? (expiry ? Number(expiry) : 0) : (ex ? ex.expiry : 0),
-      photo: photo !== undefined ? (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(photo || '')) && String(photo).length <= 80000 ? String(photo) : null) : (ex ? ex.photo || null : null),
+      photo: photo !== undefined ? (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(photo || '')) && String(photo).length <= 200000 ? String(photo) : null) : (ex ? ex.photo || null : null),
     };
     this.save('products', row);
     this.audit('product.save', pid, { name: row.name });

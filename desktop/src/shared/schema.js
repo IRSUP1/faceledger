@@ -85,7 +85,7 @@
         active: { type: 'int' }, // 1 = shown in quick-sell, 0 = archived
         reorder: { type: 'int' }, // low-stock threshold in milli-units (qty × 1000); 0 = no alert
         expiry: { type: 'int' }, // nearest expiry date (ms), optional
-        photo: { type: 'text', max: 80000 }, // small JPEG data URL (taken with the camera or picked from the gallery)
+        photo: { type: 'text', max: 200000 }, // JPEG data URL, 640 px (taken with the camera or picked from the gallery)
       },
     },
     suppliers: {
