@@ -932,6 +932,5 @@ button:active:not(:disabled):not(.psug-row),.btnlink:active{transform:scale(.97)
 .due-box{transition:background-color .25s ease-out,color .25s ease-out}
 input,select,textarea{transition:border-color var(--t-fast) ease-out,box-shadow var(--t-fast) ease-out}
 @media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}
-  .toast{animation:none}
+  *,*::before,*::after{animation:none!important;transition:none!important}
 }
