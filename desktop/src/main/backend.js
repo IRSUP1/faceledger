@@ -193,7 +193,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
       if (r.purged) { log.info(`[privacy] erased face data for ${r.purged} customer(s) not seen for ${r.months} months`); pushState(); }
     } catch (e) { log.warn('[privacy] purge failed: ' + e.message); }
   }
-  const svcCalls = ['listStaff', 'saveStaff', 'listCustomers', 'photos', 'getCustomer', 'faces', 'createCustomer', 'updateCustomer', 'addFace', 'removeFace',
+  const svcCalls = ['listStaff', 'saveStaff', 'listCustomers', 'photos', 'productPhotos', 'getCustomer', 'faces', 'createCustomer', 'updateCustomer', 'addFace', 'removeFace',
     'deleteCustomer', 'recordVisit', 'learnFace', 'moveFace', 'setPromise', 'clearPromise', 'logReminder', 'daySummary', 'correctRecognition', 'logRecording', 'deleteVisits', 'visitCount', 'createSale', 'createReturn', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
     'listProducts', 'findByBarcode', 'saveProduct', 'archiveProduct', 'deleteProduct',
     'stockLevels', 'adjustStock', 'stockReport', 'listSuppliers', 'getSupplier', 'saveSupplier', 'deleteSupplier', 'createPurchase', 'paySupplier', 'voidPurchase',

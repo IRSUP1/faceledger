@@ -1658,8 +1658,9 @@
         const grid = $('#qsGrid'), scan = $('#scan');
         const drawGrid = (q = '') => {
           const list = (S.catalog || []).filter((p) => p.active !== 0 && (!q || p.name.toLowerCase().includes(q) || (p.barcode || '').includes(q) || (p.category || '').toLowerCase().includes(q)));
-          grid.innerHTML = list.length ? list.slice(0, 60).map((p) => `<button type="button" class="qsp" data-id="${esc(p.id)}">${esc(p.name)}<small>${p.price != null ? fmt(p.price, false) : ''}${p.unit ? ' /' + esc(p.unit) : ''}</small></button>`).join('')
+          grid.innerHTML = list.length ? list.slice(0, 60).map((p) => `<button type="button" class="qsp${p.pv ? ' has-img' : ''}" data-id="${esc(p.id)}">${prodImg(p, 'qs')}${esc(p.name)}<small>${p.price != null ? fmt(p.price, false) : ''}${p.unit ? ' /' + esc(p.unit) : ''}</small></button>`).join('')
             : `<div class="muted" style="padding:8px">${t('no_products_yet')}</div>`;
+          loadProdPhotos(grid);
           grid.querySelectorAll('.qsp').forEach((b) => (b.onclick = () => { const p = (S.catalog || []).find((x) => x.id === b.dataset.id); if (p) { addProduct(p); scan.value = ''; drawGrid(); scan.focus(); } }));
         };
         $('#qsToggle').onclick = () => { grid.classList.toggle('hidden'); if (!grid.classList.contains('hidden')) drawGrid(scan.value.trim().toLowerCase()); };
@@ -2259,21 +2260,53 @@
       <p class="muted">${t('products_hint')}</p>
       ${!list.length ? `<div class="empty">${t('no_products_yet')}</div>` : [...groups.entries()].map(([cat, ps]) => `<section class="panel"><div class="panel-h"><h3>${esc(cat)}</h3></div>
         <div class="scroll"><table class="prodtbl"><thead><tr><th>${t('product')}</th><th class="num">${t('stock')}</th><th class="num">${t('cost')}</th><th class="num">${t('price')}</th><th class="num">${t('margin')}</th><th></th></tr></thead><tbody>
-        ${ps.map((p) => { const stk = (S.stock && S.stock[p.id]) || 0; const low = p.reorder > 0 && stk * 1000 <= p.reorder; return `<tr class="${p.active === 0 ? 'archived' : ''}" data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b>${p.unit ? ` <small class="muted">/${esc(p.unit)}</small>` : ''}${p.barcode ? `<br><small class="muted mono">${esc(p.barcode)}</small>` : ''}${p.active === 0 ? ` <span class="chip tag">${t('archived')}</span>` : ''}</td>
+        ${ps.map((p) => { const stk = (S.stock && S.stock[p.id]) || 0; const low = p.reorder > 0 && stk * 1000 <= p.reorder; return `<tr class="${p.active === 0 ? 'archived' : ''}" data-id="${esc(p.id)}"><td>${prodImg(p)}<b>${esc(p.name)}</b>${p.unit ? ` <small class="muted">/${esc(p.unit)}</small>` : ''}${p.barcode ? `<br><small class="muted mono">${esc(p.barcode)}</small>` : ''}${p.active === 0 ? ` <span class="chip tag">${t('archived')}</span>` : ''}</td>
           <td class="num ${low ? 'low' : ''}">${fmtNum(stk)}${low ? ` <span class="chip owes">${t('low')}</span>` : ''}</td>
           <td class="num">${p.cost ? fmt(p.cost, false) : '—'}</td><td class="num">${p.price ? fmt(p.price, false) : '—'}</td><td class="num">${margin(p) != null ? margin(p) + '%' : '—'}</td>
           <td class="rowact"><button data-edit="${esc(p.id)}" class="ghost sm">${t('edit')}</button></td></tr>`; }).join('')}
         </tbody></table></div></section>`).join('')}`;
     $('#addProd').onclick = () => productDialog(null);
+    loadProdPhotos(body);
     body.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => productDialog(list.find((p) => p.id === b.dataset.edit))));
   }
 
+  // ---------- product pictures ----------
+  S.prodPhotos = new Map(); // id -> { photo, v }
+  const prodImg = (p, cls) => (p && p.pv ? `<img class="pimg ${cls || ''}" data-pphoto="${esc(p.id)}" data-pv="${p.pv}" alt="" ${S.prodPhotos.get(p.id) && S.prodPhotos.get(p.id).v === p.pv ? `src="${S.prodPhotos.get(p.id).photo}"` : ''}>` : '');
+  /** Fill in the product pictures under root (fetched once, then kept). */
+  async function loadProdPhotos(root) {
+    const imgs = $$('img[data-pphoto]', root || document).filter((i) => !i.getAttribute('src'));
+    const ids = [...new Set(imgs.map((i) => i.dataset.pphoto))];
+    if (!ids.length) return;
+    try {
+      for (let i = 0; i < ids.length; i += 60) {
+        const res = await fl.call('svc.productPhotos', { ids: ids.slice(i, i + 60) });
+        for (const [id, v] of Object.entries(res)) S.prodPhotos.set(id, v);
+        for (const im of imgs) { const v = S.prodPhotos.get(im.dataset.pphoto); if (v && !im.getAttribute('src')) im.src = v.photo; }
+      }
+    } catch (e) {}
+  }
+  /** A picked or taken picture, made small (320 px, JPEG) so it is quick to save and show. */
+  async function smallPicture(file) {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
+    const sc = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * sc)); c.height = Math.max(1, Math.round(bmp.height * sc));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    if (bmp.close) bmp.close();
+    let out = '';
+    for (const q of [0.8, 0.65, 0.5, 0.35]) { out = c.toDataURL('image/jpeg', q); if (out.length <= 78000) break; }
+    if (out.length > 78000) throw new Error(t('photo_too_big'));
+    return out;
+  }
   function productDialog(p) {
     const units = ['pcs', 'kg', 'g', 'litre', 'ml', 'dozen', 'box', 'packet', 'foot', 'metre'];
     const curStock = p ? (S.stock && S.stock[p.id]) || 0 : 0;
     const reorderQty = p && p.reorder ? p.reorder / 1000 : '';
     openDialog({
       html: `<h2>${p ? t('edit_product') : t('add_product')}</h2>
+        <div class="pphoto"><div class="pphoto-box" id="ppBox"><span class="pphoto-none">${t('photo_none')}</span></div>
+          <div class="pphoto-btns"><button type="button" id="ppCam">📷 ${t('photo_take')}</button><button type="button" id="ppGal">🖼 ${t('photo_gallery')}</button><button type="button" class="ghost hidden" id="ppDel">${t('photo_remove')}</button></div>
+          <input type="file" id="ppCamIn" accept="image/*" capture="environment" hidden><input type="file" id="ppGalIn" accept="image/*" hidden></div>
         <label>${t('product_name')}<input name="name" value="${p ? esc(p.name) : ''}" autocomplete="off"></label>
         <div class="grid2"><label>${t('cost')}<input name="cost" inputmode="decimal" placeholder="0" value="${p && p.cost ? esc(M.toInputString(p.cost)) : ''}"></label>
         <label>${t('price')}<input name="price" inputmode="decimal" placeholder="0" value="${p && p.price ? esc(M.toInputString(p.price)) : ''}"></label></div>
@@ -2287,6 +2320,20 @@
         <div class="err"></div>
         <div class="dlg-foot">${p ? `<button type="button" class="danger ghost" id="delProd">${t('delete')}</button>` : '<span></span>'}<div><button type="button" class="ghost" data-close>${t('cancel')}</button><button class="primary">${t('save')}</button></div></div>`,
       onOpen(f) {
+        // picture: undefined = unchanged, '' = removed, data URL = new
+        f._photo = undefined;
+        const show = (src) => { $('#ppBox').innerHTML = src ? `<img src="${src}" alt="">` : `<span class="pphoto-none">${t('photo_none')}</span>`; $('#ppDel').classList.toggle('hidden', !src); };
+        if (p && p.pv) fl.call('svc.productPhotos', { ids: [p.id] }).then((r) => { if (r[p.id] && f._photo === undefined) show(r[p.id].photo); }).catch(() => {});
+        const picked = async (inp) => {
+          const file = inp.files && inp.files[0]; inp.value = '';
+          if (!file) return;
+          try { f._photo = await smallPicture(file); show(f._photo); } catch (e) { toast(e.message || t('photo_failed'), 'bad'); }
+        };
+        $('#ppCam').onclick = () => $('#ppCamIn').click();
+        $('#ppGal').onclick = () => $('#ppGalIn').click();
+        $('#ppCamIn').onchange = (e) => picked(e.target);
+        $('#ppGalIn').onchange = (e) => picked(e.target);
+        $('#ppDel').onclick = () => { f._photo = ''; show(''); };
         const bc = $('#barcodeCam');
         if (bc) bc.onclick = async (e) => { e.preventDefault(); const code = await camScan(); if (code) { f.barcode.value = code; f.barcode.dispatchEvent(new Event('input', { bubbles: true })); } };
         if (p) $('#delProd').onclick = async () => { if (!confirm(t('delete_product_confirm', { name: p.name }))) return; await call('svc.deleteProduct', { id: p.id }); closeDialog(); toast(t('deleted')); };
@@ -2300,6 +2347,7 @@
           reorder: f.reorder.value.trim() ? M.toQty(f.reorder.value) : 0,
           expiry: f.expiry.value ? new Date(f.expiry.value + 'T00:00:00').getTime() : 0 };
         if (p) payload.active = f.active.checked;
+        if (f._photo !== undefined) { payload.photo = f._photo; S.prodPhotos.delete(payload.id || ''); }
         const r = await call('svc.saveProduct', payload, { quiet: true });
         // apply any change to the on-hand count as a stock correction
         const want = f.stock.value.trim() ? M.toQty(f.stock.value) : 0;

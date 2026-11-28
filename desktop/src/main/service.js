@@ -735,7 +735,18 @@ class Service {
   listProducts({ includeArchived } = {}) {
     this.session.require('customer.view');
     const where = includeArchived ? '' : ' AND (active IS NULL OR active = 1)';
-    return this.db.all(`SELECT id, name, price, cost, unit, barcode, category, active, reorder, expiry FROM products WHERE deleted = 0${where} ORDER BY category, name`);
+    return this.db.all(`SELECT id, name, price, cost, unit, barcode, category, active, reorder, expiry,
+      CASE WHEN photo IS NOT NULL AND photo != '' THEN updated_at ELSE 0 END AS pv FROM products WHERE deleted = 0${where} ORDER BY category, name`);
+  }
+  /** Product pictures, fetched apart from the list (they are big). */
+  productPhotos({ ids }) {
+    this.session.require('customer.view');
+    const out = {};
+    for (const id of (ids || []).slice(0, 300)) {
+      const r = this.db.get('SELECT photo, updated_at FROM products WHERE id = ? AND deleted = 0', String(id));
+      if (r && r.photo) out[id] = { photo: r.photo, v: r.updated_at };
+    }
+    return out;
   }
   findByBarcode({ code }) {
     this.session.require('customer.view');
@@ -748,7 +759,7 @@ class Service {
     if (!bare) return null;
     return this.db.get("SELECT id, name, price, cost, unit, barcode, category, active FROM products WHERE ltrim(barcode, '0') = ? AND barcode <> '' AND deleted = 0 LIMIT 1", bare) || null;
   }
-  saveProduct({ id, name, price, cost, unit, barcode, category, active, reorder, expiry }) {
+  saveProduct({ id, name, price, cost, unit, barcode, category, active, reorder, expiry, photo }) {
     this.session.require('product.manage');
     name = str(name, 120);
     if (!name) throw err('Name is required', 'invalid');
@@ -769,6 +780,7 @@ class Service {
       active: active !== undefined ? (active ? 1 : 0) : (ex && ex.active != null ? ex.active : 1),
       reorder: reorder !== undefined ? Math.max(0, toQtyMilli(reorder)) : (ex ? ex.reorder : 0), // stored in milli-units
       expiry: expiry !== undefined ? (expiry ? Number(expiry) : 0) : (ex ? ex.expiry : 0),
+      photo: photo !== undefined ? (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(photo || '')) && String(photo).length <= 80000 ? String(photo) : null) : (ex ? ex.photo || null : null),
     };
     this.save('products', row);
     this.audit('product.save', pid, { name: row.name });

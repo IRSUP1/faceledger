@@ -61,6 +61,12 @@
         </provider>
     </application>
 
+    <!-- product photos: the page asks Android for the camera app ("Take photo") or the picture picker ("From gallery") -->
+    <queries>
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+        <intent><action android:name="android.intent.action.GET_CONTENT" /><data android:mimeType="image/*" /></intent>
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

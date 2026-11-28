@@ -157,6 +157,33 @@ const FAKE = () => {
     const miss = await page.evaluate(() => { const I = window.I18N, keys = ['passed_n', 'promise_set', 'not_this_person', 'today_summary', 'acc_line', 'cam_role', 'rec_pass_sec', 'notif_summary']; I.setLang('bn'); const r = keys.filter((k) => !I.t(k) || I.t(k) === k || /[a-z]{4}/.test(I.t(k).replace(/\{[a-z]+\}|WhatsApp|SMS/g, ''))); I.setLang('en'); return r; });
     if (miss.length) throw new Error('missing Bangla: ' + miss.join(', '));
     ok('Bangla texts present');
+    // 8. product photo: take a photo or pick from the gallery
+    await page.click('#nav [data-tab=settings]'); await page.click('[data-st=products]');
+    await page.waitForSelector('#addProd'); await page.click('#addProd');
+    await page.waitForSelector('#ppGalIn', { state: 'attached' });
+    const inputs = await page.evaluate(() => ({ cam: document.getElementById('ppCamIn').getAttribute('capture'), camAccept: document.getElementById('ppCamIn').accept, gal: document.getElementById('ppGalIn').hasAttribute('capture'), buttons: [document.getElementById('ppCam').textContent, document.getElementById('ppGal').textContent] }));
+    if (inputs.cam !== 'environment' || inputs.gal || inputs.camAccept !== 'image/*') throw new Error('photo inputs: ' + JSON.stringify(inputs));
+    // a 1200x900 picture, as from the gallery
+    const big = await page.evaluate(async () => { const c = document.createElement('canvas'); c.width = 1200; c.height = 900; const x = c.getContext('2d'); x.fillStyle = '#c33'; x.fillRect(0, 0, 1200, 900); x.fillStyle = '#fff'; x.font = '200px sans-serif'; x.fillText('RICE', 300, 500); return c.toDataURL('image/jpeg', 0.9).split(',')[1]; });
+    await page.setInputFiles('#ppGalIn', { name: 'rice.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(big, 'base64') });
+    await page.waitForSelector('#ppBox img');
+    await page.fill('dialog[open] input[name=name]', 'Miniket Rice');
+    await page.fill('dialog[open] input[name=price]', '75');
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    await page.click('#dlgForm .dlg-foot button.primary');
+    await page.waitForSelector('.prodtbl img.pimg[src^="data:image/jpeg"]', { timeout: 10000 });
+    const prod = (await svc('listProducts', {})).find((x) => x.name === 'Miniket Rice');
+    const ph = (await svc('productPhotos', { ids: [prod.id] }))[prod.id];
+    const dim = await page.evaluate((src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok([i.width, i.height]); i.src = src; }), ph.photo);
+    if (!prod.pv || dim[0] !== 320 || dim[1] !== 240 || ph.photo.length > 80000) throw new Error('saved product photo: ' + JSON.stringify({ pv: prod.pv, dim, len: ph.photo.length }));
+    // edit: the photo is shown; remove it
+    await page.click(`[data-edit="${prod.id}"]`);
+    await page.waitForSelector('#ppBox img');
+    await page.click('#ppDel');
+    await page.click('#dlgForm .dlg-foot button.primary');
+    await sleep(800);
+    if ((await svc('listProducts', {})).find((x) => x.id === prod.id).pv) throw new Error('photo not removed');
+    ok(`product photo: "${inputs.buttons.join('" / "').replace(/\s+/g, ' ')}" buttons; a gallery picture is saved small (${dim.join('×')}, ${Math.round(ph.photo.length / 1024)} KB), shown in the product list, and can be removed`);
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('DUES WATCH TEST PASSED');
   } catch (e) {
