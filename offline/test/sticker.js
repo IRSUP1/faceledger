@@ -114,9 +114,7 @@ const FAKE = (jpeg) => {
 
     // 4. the same from the "No camera set up" box on the counter
     await page.evaluate(async () => { await window.fl.call('local.set', { cameras: [] }); });
-    await page.reload();
-    await page.waitForSelector('.staff-tiles, #camGrid', { timeout: 60000 });
-    if (await page.$('.pinpad')) { for (const d of '1234') await page.click(`.pinpad [data-k="${d}"]`); await page.click('.pinpad [data-k=ok]'); }
+    await page.click('#nav [data-tab=counter]');
     await page.waitForSelector('#qrPhotoCam', { timeout: 30000 });
     await page.screenshot({ path: path.join(OUT, 'st-empty.png') });
     await pick('#qrPhotoCam', await photo('{SN:8H0A1B2PAZ12345,DT:IPC-A26LP-D,SC:L2AB34CD,NC:009}'));
