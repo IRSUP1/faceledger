@@ -64,5 +64,6 @@
   "89": "Clearer Reports and Customer screens: bigger text and numbers, plain headings, period chosen from one row of pills, friendlier empty sections, larger buttons for print / edit / cancel, and Receive payment stands out in green. Tap a customer's photo to see it big.",
   "90": "Sales and credit first: Reports opens with two large tiles (sales, total credit outstanding) and the list of who owes with one-tap Receive payment and Reminder; the Counter shows today's sales and credit in one line; the Customers list shows each due amount large.",
   "91": "Background watching is more reliable: the app now checks every minute that it is still watching and restarts itself if Android closed it or it stopped responding.",
-  "92": "Background watching is more reliable: the app now checks every minute that it is still watching and restarts itself if Android closed it or it stopped responding."
+  "92": "Dark mode: the Scan button and other labels that did not show are now readable; faint grey text in light mode is darker. Background watching checks itself every minute.",
+  "93": "Dark mode: the Scan button and other labels that did not show are now readable; faint grey text in light mode is darker. Background watching checks itself every minute."
 }

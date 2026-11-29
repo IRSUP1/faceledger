@@ -223,11 +223,30 @@ const FAKE = () => {
     // 9. new sale: products appear as you type any part of the name, with their pictures; one tap adds
     await svc('saveProduct', { id: prod.id, name: 'Miniket Rice', price: 7500, photo: ph.photo });
     for (const [name, price] of [['chips', 2000], ['cips', 30000], ['alu', 1000], ['Potato chips big', 5000]]) await svc('saveProduct', { name, price });
+    // stock never limits a sale: a product at 0 (and one already below 0) can still be sold, through the sale box
+    {
+      const zp = await svc('saveProduct', { name: 'Zero stock soap', price: 4000 });
+      await svc('adjustStock', { productId: zp.id, qty: 0, note: 'count' });
+      const kz = (await svc('listCustomers')).find((c) => c.name === 'Karim') || (await svc('listCustomers'))[0];
+      await svc('createSale', { customerId: kz.id, items: [{ product_id: zp.id, name: 'Zero stock soap', qty: 3, price: 4000 }], paid: 12000 });
+      await svc('createSale', { customerId: kz.id, items: [{ product_id: zp.id, name: 'Zero stock soap', qty: 2, price: 4000 }], paid: 8000 });
+      const lv = (await svc('stockLevels'))[zp.id];
+      if (lv !== -5) throw new Error('selling at zero stock: level is ' + lv + ', expected -5');
+      ok('a product with 0 stock (and below 0) can still be sold; the count goes negative');
+    }
     await page.evaluate(async () => { window.__fl.S.catalog = await window.fl.call('svc.listProducts'); });
     await page.click('#nav [data-tab=customers]');
     await page.evaluate((id) => window.__fl.showCustomer(id), rahim);
     await page.click('#detail-customers [data-act=sale]');
     await page.waitForSelector('#scan');
+    // dark mode: the Scan button keeps its accent background, so its dark label shows
+    if (await page.$('#scanCam')) {
+      await page.evaluate(() => { document.documentElement.dataset.themeWas = document.documentElement.dataset.theme || ''; document.documentElement.dataset.theme = 'dark'; });
+      const sc = await page.evaluate(() => { const cs = getComputedStyle(document.getElementById('scanCam')); return [cs.backgroundColor, cs.color]; });
+      await page.evaluate(() => { document.documentElement.dataset.theme = document.documentElement.dataset.themeWas; });
+      if (sc[0] === sc[1] || !/rgb\((\d+), (\d+), (\d+)\)/.test(sc[0]) || (() => { const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(sc[0]); return +m[1] + +m[2] + +m[3] < 250; })()) throw new Error('dark mode Scan button is unreadable: ' + sc.join(' on '));
+      ok('dark mode: the Scan button label is readable');
+    }
     const typed = async (sel, text) => { await page.fill(sel, ''); await page.type(sel, text, { delay: 30 }); await sleep(250); };
     const names = (root) => page.$$eval(root + ' .psug-row:not(.psug-new) .psug-name > span', (els) => els.map((e) => e.textContent));
     await typed('#scan', 'chi');

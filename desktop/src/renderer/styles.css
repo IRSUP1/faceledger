@@ -1039,3 +1039,21 @@ html.phone .stat.hero b{font-size:27px}
 html.phone .today-strip{margin-bottom:0}
 /* Customers list: what each person owes, large, at the right */
 #custList .row .chip.owes,.row .chip.owes{font-size:16px;padding:5px 12px;font-variant-numeric:tabular-nums}
+
+/* ---------- dark mode: text that did not show ----------
+   The dark rule for plain buttons outranked class-styled accent buttons (dark text was left on a dark
+   button), and white text on the lighter dark-mode accent was too faint. */
+[data-theme="dark"] .scanbtn,[data-theme="dark"] .qsnew .qs-save,[data-theme="dark"] .scanbtn:hover,[data-theme="dark"] .scanbtn:focus,[data-theme="dark"] .scanbtn:active{background:var(--accent);border-color:var(--accent);color:#06121f}
+[data-theme="dark"] .rep-tools button.on,[data-theme="dark"] .gs-num,[data-theme="dark"] a.btnlink.primary,[data-theme="dark"] #addCust,[data-theme="dark"] button.primary kbd{color:#06121f}
+[data-theme="dark"] a.btnlink{background:var(--panel);color:var(--ink);border-color:var(--line)}
+[data-theme="dark"] a.btnlink.primary{background:var(--accent);border-color:var(--accent)}
+[data-theme="dark"] button:hover,[data-theme="dark"] a.btnlink:hover{background:var(--soft);border-color:var(--line)}
+[data-theme="dark"] button.primary:hover,[data-theme="dark"] a.btnlink.primary:hover,[data-theme="dark"] .rep-tools button.on:hover{background:var(--accent);border-color:var(--accent)}
+[data-theme="dark"] .chip.owes{color:var(--due)}
+[data-theme="dark"] .chip.clear{color:var(--ok)}
+html[data-theme="dark"] #addCust,html.phone[data-theme="dark"] #addCust{color:#06121f}
+/* light mode: faint greys made readable */
+th{color:var(--muted)}
+.av{color:#4a555e}
+[data-theme="dark"] .av{color:var(--ink)}
+.x{color:var(--muted)}
