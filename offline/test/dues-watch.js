@@ -444,6 +444,15 @@ const FAKE = () => {
     if (!(repPics.owe >= 1 && repPics.staff >= 1 && repPics.top >= 1)) throw new Error('report pictures: ' + JSON.stringify(repPics));
     if (process.env.SHOT6) await page.screenshot({ path: process.env.SHOT6, fullPage: true });
     ok('pictures in Reports: top items (product), customers who owe (customer), by staff (staff); staff photo set from the gallery in Settings');
+    // a tap on a customer's photo shows it big (and does not open the customer instead)
+    await page.click('#v-reports .rep-grid img.av');
+    await page.waitForSelector('#zoomDlg[open] img');
+    const czw = await page.evaluate(() => document.querySelector('#zoomDlg img').getBoundingClientRect().width);
+    if (czw < 150) throw new Error('enlarged customer photo is only ' + czw + ' px wide');
+    if (!(await page.evaluate(() => document.querySelector('#nav [data-tab=reports]').classList.contains('active') || document.getElementById('v-reports').offsetParent !== null))) throw new Error('the tap left the Reports screen');
+    await page.click('#zoomDlg'); await sleep(300);
+    if (await page.evaluate(() => document.getElementById('zoomDlg').open)) throw new Error('enlarged customer photo did not close');
+    ok('a tap on a customer photo shows it big; a tap closes it');
 
     // 15. update check: at every start and hourly; "Later" leaves a line with an Update button instead of asking again
     await fakeGithub(99);

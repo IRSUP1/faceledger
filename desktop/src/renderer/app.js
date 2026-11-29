@@ -2623,9 +2623,10 @@
   const prodImg = (p, cls) => (p && p.pv ? `<img class="pimg ${cls || ''}" data-pphoto="${esc(p.id)}" data-pv="${p.pv}" alt="" ${S.prodPhotos.get(p.id) && S.prodPhotos.get(p.id).v === p.pv ? `src="${S.prodPhotos.get(p.id).photo}"` : ''}>` : '');
   /** The product a sold item belongs to (by its product, else by its name), for its picture. */
   const prodOf = (i) => { const l = S.catalog || []; return (i.product_id && l.find((p) => p.id === i.product_id)) || l.find((p) => p.name.toLowerCase() === String(i.name || '').trim().toLowerCase()) || null; };
-  // a tap on a product picture shows it big (not in the product picker, where a tap adds the product)
+  // a tap on a product, staff or customer picture shows it big (not in the pickers, where a tap chooses the row)
   document.addEventListener('click', (e) => {
-    const im = e.target.closest && e.target.closest('img.pimg:not(.qs), .pphoto-box img');
+    let im = e.target.closest && e.target.closest('img.pimg:not(.qs), .pphoto-box img, img.av');
+    if (im && im.classList.contains('av') && im.closest('.pick-row')) im = null;
     if (!im || !im.getAttribute('src')) return;
     e.preventDefault(); e.stopPropagation();
     let z = $('#zoomDlg');
