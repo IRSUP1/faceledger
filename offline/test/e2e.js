@@ -157,6 +157,8 @@ async function main() {
   ok('data still there after closing and reopening the file');
 
   step('shop: backup file');
+  // this-device settings must travel in the backup too: a Wi-Fi camera (address, user, password) and the theme
+  await page.evaluate(async () => { await window.fl.call('local.set', { theme: 'dark', cameras: [{ id: 'bk1', name: 'Counter cam', kind: 'stream', url: 'rtsp://admin:s3cret@192.168.1.60:554/stream1', ip: '192.168.1.60', user: 'admin', pass: 's3cret', enabled: false }] }); });
   await page.click('#nav [data-tab=settings]');
   await page.click('[data-st=backup]');
   const bk = await Promise.all([page.waitForEvent('download'), page.click('#bExp')]).then(([d]) => d);
@@ -230,6 +232,11 @@ async function main() {
   const n2 = await p2.evaluate(async () => (await window.fl.call('svc.listCustomers')).map((c) => c.name + ':' + c.due).sort().join(','));
   if (n2 !== 'Jamal Uddin:0,Shirin Akter:38000') throw new Error('restored data ' + n2);
   ok('owner PIN, customer and dues came across with the backup');
+  const loc2 = await p2.evaluate(async () => (await window.fl.call('app.state')).local);
+  const cam2 = (loc2.cameras || []).find((c) => c.id === 'bk1');
+  if (!cam2 || cam2.ip !== '192.168.1.60' || cam2.user !== 'admin' || cam2.pass !== 's3cret' || !/192\.168\.1\.60/.test(cam2.url)) throw new Error('camera settings not restored: ' + JSON.stringify(loc2.cameras));
+  if (loc2.theme !== 'dark' || (await p2.evaluate(() => document.documentElement.dataset.theme)) !== 'dark') throw new Error('theme not restored: ' + loc2.theme);
+  ok('camera address/user/password and the theme came across with the backup');
 
   step('seller register');
   await kg.click('#nav [data-t=shops]');

@@ -275,8 +275,8 @@ public class FLDevicePlugin extends Plugin {
         }
     }
 
-    /** Write {name} = base64 into the folder (replacing today's file), check it, keep the newest {keep}
-     *  files whose names match {pattern}. Resolves {size}. */
+    /** Write {name} = base64 into the folder (replacing the previous copy safely), check it, keep the newest
+     *  {keep} files whose names match {pattern} (the dated files of older builds; 0 = remove them). Resolves {size}. */
     @PluginMethod
     public void backupWrite(PluginCall call) {
         final String uri = call.getString("uri"), name = call.getString("name"), b64 = call.getString("base64");
@@ -288,16 +288,42 @@ public class FLDevicePlugin extends Plugin {
                 DocumentFile dir = folder(uri);
                 if (dir == null) { call.reject("folder_lost"); return; }
                 byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-                DocumentFile f = dir.findFile(name);
-                if (f == null) f = dir.createFile("application/octet-stream", name);
-                if (f == null) { call.reject("Could not create the backup file in this folder."); return; }
-                try (OutputStream os = getContext().getContentResolver().openOutputStream(f.getUri(), "wt")) {
-                    if (os == null) throw new java.io.IOException("cannot write");
-                    os.write(bytes);
+                // Write the new copy beside the old one first, check it, and only then swap it in — so a
+                // crash or a full disk half-way never damages the one good backup.
+                final String tmpName = name + ".new";
+                DocumentFile f = null;
+                DocumentFile tmp = dir.findFile(tmpName);
+                if (tmp != null) tmp.delete();
+                tmp = dir.createFile("application/octet-stream", tmpName);
+                boolean swapped = false;
+                if (tmp != null) {
+                    try {
+                        try (OutputStream os = getContext().getContentResolver().openOutputStream(tmp.getUri(), "wt")) {
+                            if (os == null) throw new java.io.IOException("cannot write");
+                            os.write(bytes);
+                        }
+                        if (DocumentFile.fromSingleUri(getContext(), tmp.getUri()).length() == bytes.length) {
+                            DocumentFile old = dir.findFile(name);
+                            if (old != null) old.delete();
+                            if (tmp.renameTo(name) && dir.findFile(name) != null) { f = dir.findFile(name); swapped = true; }
+                        }
+                    } catch (Exception ignore) { /* fall through to the direct write */ }
+                }
+                if (!swapped) {
+                    // this folder cannot rename (some cloud folders): write the file directly
+                    DocumentFile left = dir.findFile(tmpName);
+                    if (left != null) left.delete();
+                    f = dir.findFile(name);
+                    if (f == null) f = dir.createFile("application/octet-stream", name);
+                    if (f == null) { call.reject("Could not create the backup file in this folder."); return; }
+                    try (OutputStream os = getContext().getContentResolver().openOutputStream(f.getUri(), "wt")) {
+                        if (os == null) throw new java.io.IOException("cannot write");
+                        os.write(bytes);
+                    }
                 }
                 long len = DocumentFile.fromSingleUri(getContext(), f.getUri()).length();
                 if (len != bytes.length) { call.reject("The backup file did not verify (" + len + " of " + bytes.length + " bytes)."); return; }
-                // keep the newest automatic backups only
+                // dated backups from older builds: keep the newest {keep} only
                 List<String> autos = new ArrayList<>();
                 for (DocumentFile x : dir.listFiles()) if (x.isFile() && x.getName() != null && x.getName().matches(pattern)) autos.add(x.getName());
                 Collections.sort(autos, Collections.reverseOrder());

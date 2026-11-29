@@ -168,13 +168,15 @@ const ready = (async () => {
   await save();
   setInterval(() => backend.pushState(), 10 * 60e3); // licence countdown, backup reminder
   setTimeout(() => autoBackup.run({ reason: 'start' }), 5000);
-  setInterval(() => autoBackup.run({ reason: 'timer' }), 30 * 60e3);
+  setInterval(() => autoBackup.run({ reason: 'timer' }), 60 * 60e3); // hourly
 })();
 
 // ---------- automatic backup to a folder the owner chose ----------
-// Writes FaceLedger-auto-YYYY-MM-DD.db (today's file is updated during the day) and keeps the newest 30.
+// Writes ONE file, FaceLedger-backup.db, replaced about every hour (and when the app is put away) whenever
+// something changed. The dated FaceLedger-auto-YYYY-MM-DD.db files older builds wrote are removed after a good write.
 const autoBackup = {
-  KEEP: 30,
+  FILE: 'FaceLedger-backup.db',
+  OLD: /^FaceLedger-auto-\d{4}-\d{2}-\d{2}\.db$/,
   async meta() { return (await idbGet(store, 'autoBackupMeta').catch(() => null)) || {}; },
   async setMeta(patch) { const m = { ...(await this.meta()), ...patch }; await idbPut(store, 'autoBackupMeta', m); return m; },
   async dir() { return idbGet(store, 'backupDir').catch(() => null); },
@@ -224,17 +226,16 @@ const autoBackup = {
         return this.status();
       }
       const m = await this.meta();
-      const today = new Date(Date.now() + 6 * 3600e3).toISOString().slice(0, 10);
-      const name = `FaceLedger-auto-${today}.db`;
+      const name = this.FILE;
       if (!force && m.file === name && changesSinceAuto === 0) return this.status();
       await flushAll();
       const bytes = driver.export();
       changesSinceAuto = 0;
       if (dir.native) {
-        // Android: written natively into the chosen folder, checked, and only the newest KEEP kept
+        // Android: written natively beside the old file, checked, then swapped in; old dated files removed
         let bin = '';
         for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-        await nativeApp().nativePromise('FLDevice', 'backupWrite', { uri: dir.uri, name, base64: btoa(bin), keep: this.KEEP });
+        await nativeApp().nativePromise('FLDevice', 'backupWrite', { uri: dir.uri, name, base64: btoa(bin), keep: 0 });
         await this.setMeta({ last: Date.now(), file: name, size: bytes.length, error: '' });
         emit('auto-backup', await this.status());
         return this.status();
@@ -245,11 +246,10 @@ const autoBackup = {
       await w.close();
       const check = new Uint8Array(await (await fh.getFile()).arrayBuffer());
       if (check.length !== bytes.length || !isSqlite(check)) throw new Error('backup file did not verify');
-      // keep the newest KEEP automatic backups
+      // one backup file only: remove the dated ones older builds wrote
       const autos = [];
-      for await (const [n, h] of dir.entries()) if (h.kind === 'file' && /^FaceLedger-auto-\d{4}-\d{2}-\d{2}\.db$/.test(n)) autos.push(n);
-      autos.sort().reverse();
-      for (const old of autos.slice(this.KEEP)) await dir.removeEntry(old).catch(() => {});
+      for await (const [n, h] of dir.entries()) if (h.kind === 'file' && this.OLD.test(n)) autos.push(n);
+      for (const old of autos) await dir.removeEntry(old).catch(() => {});
       await this.setMeta({ last: Date.now(), file: name, size: bytes.length, error: '' });
       emit('auto-backup', await this.status());
     } catch (e) {
@@ -450,8 +450,11 @@ function platformHandlers() {
         if (test.get("SELECT COUNT(*) n FROM sqlite_master WHERE name IN ('customers','entries','kv')").n !== 3) throw new Error('x');
       } catch (e) { throw err('This file is not a FaceLedger backup.'); }
       // the licence belongs to THIS device, not to the backup file
-      const keep = ['offline.installId', 'offline.keys', 'offline.firstRun', 'clock.maxSeen', 'local.settings'].map((k) => [k, localDb.kvGet(k)]);
+      // — everything else comes back from the file, including this-device settings (cameras with their
+      // address/user/password, theme, printer, recognition). Only a backup with no settings keeps this device's.
+      const keep = ['offline.installId', 'offline.keys', 'offline.firstRun', 'clock.maxSeen'].map((k) => [k, localDb.kvGet(k)]);
       for (const [k, v] of keep) if (v != null) test.kvSet(k, v);
+      if (test.kvGet('local.settings') == null && localDb.kvGet('local.settings') != null) test.kvSet('local.settings', localDb.kvGet('local.settings'));
       test.kvDel('backup.lastExport');
       const merged = test.db.export();
       seq++; slot = slot === 'A' ? 'B' : 'A';

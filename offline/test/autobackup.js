@@ -72,7 +72,7 @@ async function main() {
   grab('a2-permission');
   click(792, 191); await sleep(2500);          // Allow
   grab('a3-allowed');
-  const files = fs.readdirSync(FOLDER).filter((f) => /^FaceLedger-auto-\d{4}-\d{2}-\d{2}\.db$/.test(f));
+  const files = fs.readdirSync(FOLDER).filter((f) => /^FaceLedger-backup\.db$/.test(f));
   if (files.length !== 1) throw new Error('backup files: ' + fs.readdirSync(FOLDER).join(','));
   const db = new DatabaseSync(path.join(FOLDER, files[0]), { readOnly: true });
   const c = db.prepare("SELECT name FROM customers WHERE deleted = 0").all().map((r) => r.name);

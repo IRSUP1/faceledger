@@ -169,7 +169,7 @@ const FAKE_CAPACITOR = () => {
     await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'backupWrite'), null, { timeout: 15000, polling: 250 });
     const bw = (await calls('backupWrite'))[0];
     const head = Buffer.from(bw.o.base64.slice(0, 24), 'base64').toString('latin1');
-    if (!/^FaceLedger-auto-\d{4}-\d{2}-\d{2}\.db$/.test(bw.o.name) || !head.startsWith('SQLite format 3')) throw new Error('bad backup: ' + bw.o.name + ' ' + head);
+    if (!/^FaceLedger-backup\.db$/.test(bw.o.name) || !head.startsWith('SQLite format 3')) throw new Error('bad backup: ' + bw.o.name + ' ' + head);
     await page.waitForSelector('text=Backup saved to', { timeout: 10000 });
     await page.waitForSelector('#dlg .bg-row.ok', { timeout: 10000 });   // one step left: the sheet shows the done one
     await page.screenshot({ path: path.join(OUT, 'bg-setup-sheet-done.png') });
