@@ -352,8 +352,8 @@
     renderSyncPill(); renderBanners(); renderLock();
     if (OFFLINE) fl.call('backup.status').then((b) => { S.backup = b; renderBanners(); }).catch(() => {});
     if (NATIVE) fl.call('device.status').then((st) => { S.bgStatus = st; renderBanners(); }).catch(() => {});
-    if (NATIVE) setTimeout(() => maybeCheckUpdate(false), 4000);
-    if (OFFLINE) setTimeout(() => maybeSendStats(), 8000);
+    if (NATIVE && !window.__native) setTimeout(() => maybeCheckUpdate(false), 4000);
+    if (OFFLINE && !window.__native) setTimeout(() => maybeSendStats(), 8000);
     if (vision && S.camKey !== camKey()) applyCameras();
     setupIdleLock();
   }
@@ -2050,8 +2050,7 @@
     let onEvt = null;
     openDialog({
       html: `<h2>${t('update_title')}</h2>
-        <div class="muted" style="margin:-4px 0 8px">${t('update_from_to', { from: cur, to: rel.build })}${rel.size ? ' · ' + fmtSize(rel.size) : ''}</div>
-        ${rel.notes ? `<div class="update-notes">${esc(rel.notes)}</div>` : ''}
+        <div class="muted" style="margin:-4px 0 8px">${t('update_ready_line')}${rel.size ? ' · ' + fmtSize(rel.size) : ''}</div>
         <div id="upProg" class="hidden"><div class="upbar"><div id="upFill"></div></div><div id="upMsg" class="muted"></div></div>
         <div class="err"></div>
         <div class="dlg-foot"><button type="button" data-close>${t('later')}</button><button type="button" class="primary" id="upGo">${t('update_now')}</button></div>`,
@@ -2461,7 +2460,7 @@
         <div>${t('key_valid_until')}</div><div><b>${L.validUntil ? fmtDate(L.validUntil, { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</b> ${L.daysLeft != null && L.state === 'active' ? '(' + t('lic_days', { n: L.daysLeft }) + ')' : ''}</div>
         ${L.tierName ? `<div>${t('about_plan')}</div><div><b>${t('plan_' + L.tierName)}</b>${L.trial ? ' · ' + t('trial') : ''}</div>` : ''}
         ${a.seller ? `<div>${t('seller_contact')}</div><div>${esc(a.seller.name || '')} ${esc(a.seller.phone || '')}</div>` : ''}
-        <div>${t('about_version', { v: '' })}</div><div>${esc(a.version)} · ${esc(vision && vision.backend || '')}</div></div>
+        <div>${t('about_version', { v: '' })}</div><div>${esc(a.version)}</div></div>
         <br><div class="actions"><button class="primary" id="abKey">${t('renew_key')}</button>${NATIVE ? `<button id="abUpd">${t('check_updates')}</button>` : ''}</div><p class="muted"><small>${t('licence_moved')}</small></p>
         <div class="grid2"><label>${t('lang')}<select id="langSel"><option value="bn">বাংলা</option><option value="en">English</option></select></label>
         <label>${t('theme')}<select id="themeSel"><option value="light">${t('theme_light')}</option><option value="dark">${t('theme_dark')}</option><option value="auto">${t('theme_auto')}</option></select></label></div>`;
@@ -2481,7 +2480,7 @@
       <div>${t('sync_now')}</div><div>${$('#syncPill') ? esc($('#syncPill').textContent) : ''} ${s.error ? `<br><small class="err">${esc(s.error)}</small>` : ''}</div>
       <div>${t('pending')}</div><div>${fmtNum(s.pending || 0)}</div>
       ${a.smsUsage ? `<div>SMS</div><div>${t('sms_usage', { used: a.smsUsage.used, quota: a.smsUsage.quota })}</div>` : ''}
-      <div>${t('about_version', { v: '' })}</div><div>${esc(a.version)} · ${esc(vision && vision.backend || '')}</div>
+      <div>${t('about_version', { v: '' })}</div><div>${esc(a.version)}</div>
       </div><br><div class="actions"><button class="primary" id="syncNow">${t('sync_now')}</button>${WEB ? '<button id="installApp" class="hidden">' + t('install_app') + '</button>' : `<button id="openLogs">${t('open_logs')}</button>`}</div>
       <br><div class="grid2"><label>${t('lang')}<select id="langSel"><option value="bn">বাংলা</option><option value="en">English</option></select></label>
       <label>${t('theme')}<select id="themeSel"><option value="light">${t('theme_light')}</option><option value="dark">${t('theme_dark')}</option><option value="auto">${t('theme_auto')}</option></select></label></div>`;
@@ -3177,8 +3176,6 @@
     body.innerHTML = `<h2>${t('set_recognition')}</h2><form class="form" id="recForm">
       <label>${t('rec_threshold')}: <span id="thv"></span><input type="range" name="threshold" min="0.35" max="0.65" step="0.01" value="${r.threshold}">
         <div style="display:flex;justify-content:space-between"><small>${t('rec_strict')}</small><small>${t('rec_loose')}</small></div><small class="muted" style="font-weight:400">${t('rec_threshold_hint')}</small></label>
-      ${NATIVE ? `<label>${t('rec_engine')}<select name="engine"><option value="auto" ${r.engine !== 'classic' ? 'selected' : ''}>${t('rec_engine_phone')}</option><option value="classic" ${r.engine === 'classic' ? 'selected' : ''}>${t('rec_engine_classic')}</option></select>
-        <small class="muted" style="font-weight:400">${esc(t('rec_engine_now', { name: vision && vision.backend ? vision.backend : '…' }))}${vision && vision.kind === 'sface' && vision.stats.toMove ? ' ' + esc(t('rec_moving', { n: vision.stats.toMove })) : ''}</small></label>` : ''}
       <label>${t('rec_mode')}<select name="mode"><option value="fast">${t('rec_fast')}</option><option value="accurate">${t('rec_accurate')}</option></select></label>
       <label>${t('rec_visit_gap')}<input name="gap" type="number" min="1" max="1440" value="${r.visitGapMin}"></label>
       <label>${t('rec_pass_sec')}<input name="passSec" type="number" min="2" max="600" value="${r.passSec || 10}"><small class="muted" style="font-weight:400">${t('rec_pass_hint')}</small></label>

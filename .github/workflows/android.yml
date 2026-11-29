@@ -1,5 +1,10 @@
 name: Build Android APK
 
+# one build at a time: concurrent runs raced on releases and left drafts untagged
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
 # Builds the FaceLedger Android app: a Capacitor wrapper around the OFFLINE edition
 # (single self-contained .htm with the 30-day key model). GitHub's runners have the
 # Android SDK and open network, which the dev sandbox does not.
@@ -291,11 +296,15 @@ jobs:
             fi
             echo "Install: open this page on the phone, tap $NAME, then open it. It installs over older versions and keeps your data."
           } > notes.md
-          # make the tested draft public (GitHub's API sometimes answers 5xx for a while: retry)
+          # make the tested draft public. Drafts cannot be looked up by tag name (and a raced build can
+          # leave the draft untagged), so find it by its APK asset and publish it by release id.
           for try in 1 2 3 4 5 6; do
-            gh release edit "build-$N" --draft=false --latest --title "FaceLedger $B · v$V · $WHEN" --notes-file notes.md && break
-            [ "$try" = 6 ] && exit 1
-            echo "GitHub did not accept the change (try $try), retrying in $((try * 20)) s"; sleep $((try * 20))
+            RID=$(gh api "repos/$GH_REPO/releases?per_page=60" --jq "[.[] | select(.draft) | select(any(.assets[]?; .name == \"$NAME\"))][0].id // empty")
+            if [ -n "$RID" ] && gh api -X PATCH "repos/$GH_REPO/releases/$RID" \
+                 -f draft=false -f make_latest=true -f tag_name="build-$N" \
+                 -f name="FaceLedger $B · v$V · $WHEN" -f body="$(cat notes.md)" >/dev/null; then break; fi
+            [ "$try" = 6 ] && { echo "could not find/publish the draft holding $NAME"; exit 1; }
+            echo "publish not ready (try $try), retrying in $((try * 20)) s"; sleep $((try * 20))
           done
       - name: Keep only the latest 5 releases
         env:

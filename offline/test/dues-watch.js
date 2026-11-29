@@ -301,6 +301,19 @@ const FAKE = () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     if (still > 0.001) throw new Error('reduced motion not respected: ' + still);
     ok(`transitions: screens ${anim[1] * 1000} ms (${anim[0]}); none when the phone is set to reduce motion`);
+
+    // 11b. no internal/sensitive details shown in the app (engine, github/drive links)
+    await page.click('#nav [data-tab=settings]');
+    await page.evaluate(() => { const b = document.querySelector('[data-st=about]'); if (b) b.click(); });
+    await page.waitForSelector('.kv');
+    const aboutTxt = await page.textContent('#sbody');
+    if (/YuNet|SFace|phone engine|classic engine|github|google|drive/i.test(aboutTxt)) throw new Error('About leaks internals: ' + aboutTxt);
+    await page.evaluate(() => { const b = document.querySelector('[data-st=recognition]'); if (b) b.click(); });
+    await page.waitForSelector('select[name=mode]');
+    if (await page.$('select[name=engine]')) throw new Error('engine selector should be hidden');
+    const recTxt = await page.textContent('#sbody');
+    if (/YuNet|SFace|phone engine|classic engine/i.test(recTxt)) throw new Error('Recognition settings leak the engine: ' + recTxt);
+    ok('no internal details shown in the app: no face-engine name, no engine selector, no github/drive links, no seller release notes');
     // 12. in-app update: check GitHub, download with a progress bar, hand to the installer
     const APK = 'https://objects.example/app.apk';
     const relJson = (build) => JSON.stringify({ tag_name: 'build-' + build, name: 'b0' + build, body: 'What is new in this build.', assets: [{ name: 'FaceLedger-b0' + build + '-v1.2.0.apk', browser_download_url: APK, size: 40000000 }] });
@@ -323,8 +336,11 @@ const FAKE = () => {
     await page.waitForSelector('#dlg[open] #upGo', { timeout: 8000 });
     const head = await page.textContent('#dlg h2');
     const fromto = await page.textContent('#dlg .muted');
-    if (!/Update available/.test(head) || !/b60 . b65/.test(fromto)) throw new Error('update dialog: ' + head + ' / ' + fromto);
-    if (!/What is new/.test(await page.textContent('#dlg .update-notes'))) throw new Error('release notes not shown');
+    if (!/Update available/.test(head) || !/ready to install/i.test(fromto)) throw new Error('update dialog: ' + head + ' / ' + fromto);
+    // the dev release notes and build numbers must NOT be shown to shops
+    const dlgText = await page.textContent('#dlg');
+    if (/What is new|b60|b65|github|Key Generator|Apps Script/i.test(dlgText)) throw new Error('update dialog leaked internal detail: ' + dlgText.slice(0, 200));
+    if (await page.$('#dlg .update-notes')) throw new Error('release notes should not be shown');
     await page.click('#upGo');
     await page.waitForFunction(() => /Tap Update/.test((document.querySelector('#upMsg') || {}).textContent || ''), null, { timeout: 5000 });
     if (await page.evaluate(() => document.getElementById('upFill').style.width) !== '100%') throw new Error('progress bar did not fill');
@@ -347,7 +363,7 @@ const FAKE = () => {
     await page.click('#upGo');
     await page.waitForFunction(() => window.__native.calls.filter((c) => c.method === 'installUpdate').length >= 2, null, { timeout: 4000 });
     await page.keyboard.press('Escape'); await sleep(200);
-    ok('in-app update: checks GitHub, shows b60 -> b65 with notes, downloads with a progress bar, hands the APK to Android; asks to allow installs first when needed; says "latest" when up to date');
+    ok('in-app update: checks GitHub, generic "update available" (no build numbers or seller notes), downloads with a progress bar, hands the APK to Android; asks to allow installs first when needed; says "latest" when up to date');
 
     // 13. anonymous, de-identified usage stats: counts only, never customer names/phones; opt-out works
     await page.evaluate(() => {
