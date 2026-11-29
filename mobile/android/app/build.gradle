@@ -3,6 +3,9 @@ apply plugin: 'com.android.application'
 def flBuild = Integer.parseInt(System.getenv("FL_BUILD") ?: "1")
 def flVersion = new groovy.json.JsonSlurper().parse(rootProject.file("../../offline/package.json")).version
 
+// The private release key is used only when BOTH the password and the keystore file are present.
+def flReleaseKey = System.getenv('FL_RELEASE_STOREPASS') && file(System.getenv('FL_RELEASE_KEYSTORE') ?: 'faceledger-release.keystore').exists()
+
 android {
     namespace "com.faceledger.app"
     compileSdk rootProject.ext.compileSdkVersion
@@ -37,7 +40,7 @@ android {
         // Private release key, supplied by CI from GitHub secrets (never committed). The shipped
         // (release) APK is signed with this; debug builds and the emulator tests keep the debug key.
         release {
-            if (System.getenv('FL_RELEASE_STOREPASS')) {
+            if (flReleaseKey) {
                 storeFile file(System.getenv('FL_RELEASE_KEYSTORE') ?: 'faceledger-release.keystore')
                 storePassword System.getenv('FL_RELEASE_STOREPASS')
                 keyAlias System.getenv('FL_RELEASE_KEYALIAS') ?: 'faceledger'
@@ -51,7 +54,7 @@ android {
         }
         release {
             // the private release key when CI provides it, otherwise the debug key so local builds still work
-            signingConfig System.getenv('FL_RELEASE_STOREPASS') ? signingConfigs.release : signingConfigs.debug
+            signingConfig flReleaseKey ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

@@ -26,7 +26,7 @@ on:
     inputs:
       trial_days:
         description: 'Free trial length (days)'
-        default: '30'
+        default: '14'
 
 permissions:
   contents: write   # lets the build publish the APK as a downloadable release
