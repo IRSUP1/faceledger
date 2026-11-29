@@ -949,3 +949,60 @@ input,select,textarea{transition:border-color var(--t-fast) ease-out,box-shadow 
 .av.sm{width:30px;height:30px;flex:none;border-radius:50%;object-fit:cover;font-size:13px}
 .av.sm.initial{display:inline-flex;align-items:center;justify-content:center;background:var(--soft);font-weight:700}
 .pimg.round{border-radius:50%;margin-right:0;flex:none}
+
+/* ---------- readability pass ----------
+   Plain-case headings (capital letters do not exist in Bangla, and small spaced capitals are hard to read
+   for older eyes), larger text and numbers, clear grouping, 44 px touch targets. */
+.panel-h h3,.sec h4{text-transform:none;letter-spacing:0;font-size:15.5px;font-weight:700;color:var(--ink)}
+th,.prodtbl th,.items .ih{text-transform:none;letter-spacing:0;font-size:13px;font-weight:600}
+html[lang=bn] body{line-height:1.6}
+html[lang=bn] button,html[lang=bn] .stat span,html[lang=bn] th{line-height:1.45}
+
+/* Reports: the period is one row of pills (swipe sideways), the actions a quieter row below */
+.rep-tools{display:block;margin-bottom:12px}
+.rep-periods{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -2px 10px;padding:2px}
+.rep-periods::-webkit-scrollbar{display:none}
+.rep-periods button{flex:none;border-radius:999px;padding:8px 16px;font-weight:600}
+.rep-custom{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.rep-actions{display:flex;gap:8px;flex-wrap:wrap}
+.rep-actions button{color:var(--muted);font-weight:600}
+.rep-none{padding:18px 14px;color:var(--muted);text-align:center;font-size:14.5px}
+.stat b{font-size:24px;line-height:1.2;margin-bottom:4px}
+.stat span{font-size:14px;line-height:1.35;display:block}
+.rep-grid td{padding-top:10px;padding-bottom:10px;font-size:15px}
+.rep-grid td.num{font-variant-numeric:tabular-nums;font-weight:600}
+.rep-grid .who{display:flex;align-items:center;gap:10px}
+html.phone .rep-periods button{min-height:42px}
+html.phone .rep-actions button{flex:1 1 auto;min-height:42px}
+html.phone .stat{padding:14px}
+html.phone .stat b{font-size:23px}
+html.phone .rep-grid{gap:12px}
+html.phone .rep-grid .panel-h{padding-top:12px;padding-bottom:12px}
+
+/* Customer: two main actions stand out (sell = blue, receive money = green); the rest are an even grid */
+.cust .actions [data-act=pay]{border-color:var(--ok);color:var(--ok);font-weight:700}
+html.phone .cust-head h2{font-size:22px;line-height:1.25}
+html.phone .cust-head .muted{font-size:14.5px}
+html.phone .cust .actions>button,html.phone .cust .actions .menu>button{min-height:48px;font-size:15px}
+html.phone .cust .actions .big{min-height:58px;font-size:17px;font-weight:700}
+html.phone .cust .actions>:last-child:nth-child(odd){grid-column:1/-1}
+html.phone .seg button{min-height:44px;font-size:15px}
+html.phone .chips button{font-size:15px}
+/* history: readable rows, real buttons for print / edit / cancel */
+html.phone table.hist tr{padding:14px 2px;gap:5px 14px}
+html.phone table.hist td{font-size:15.5px}
+html.phone table.hist td:nth-child(1){font-size:13.5px}
+html.phone table.hist td:nth-child(5){font-size:18px;font-variant-numeric:tabular-nums}
+html.phone table.hist td[data-label]::before{font-size:13px}
+html.phone table.hist td:nth-child(6){gap:8px}
+html.phone table.hist .x{width:44px;height:44px;min-height:44px;border:1px solid var(--line);background:var(--soft);color:var(--ink);font-size:18px}
+/* a cancelled entry is dimmed; only its amounts are struck through, so the row stays readable */
+tr.void td{text-decoration:none;opacity:.6}
+tr.void td.num,html.phone table.hist tr.void td:nth-child(5){text-decoration:line-through}
+tr.void td:last-child{opacity:1}
+/* the sales bar under each top item (the customer-chart bar rule above had shrunk it to a stub) */
+.rep-grid td .bar{width:auto;max-width:none;height:6px;border-radius:3px;margin-top:6px}
+html.phone .rep-grid .panel-h:has(input){flex-wrap:wrap;gap:8px}
+html.phone .rep-grid .panel-h:has(input) h3{flex:1 0 100%}
+html.phone .rep-grid .panel-h:has(input) input{flex:1 1 120px;width:auto!important;min-height:42px}
+html.phone .rep-grid .panel-h:has(input) button{min-height:42px}
