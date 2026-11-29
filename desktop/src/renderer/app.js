@@ -2306,10 +2306,10 @@
       const rs = S.app && S.app.local && S.app.local.recognition;
       if (!rs || rs.summaryAt === 'off' || !fl.notify) return;
       const [h, m] = String(rs.summaryAt || '21:00').split(':').map(Number);
-      const at = new Date(); at.setHours(h || 0, m || 0, 0, 0);
+      const at = new Date(Date.now()); at.setHours(h || 0, m || 0, 0, 0);
       const key = dayKey(Date.now());
       if (Date.now() < at.getTime() || Date.now() - at.getTime() > 3 * 3600000 || localStorage.getItem('fl.summaryDay') === key) return;
-      const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+      const d0 = new Date(Date.now()); d0.setHours(0, 0, 0, 0);
       const sum = await fl.call('svc.daySummary', { from: d0.getTime(), to: d0.getTime() + 86400000 });
       localStorage.setItem('fl.summaryDay', key);
       if (!sum.passed.length && !sum.missed.length) return;

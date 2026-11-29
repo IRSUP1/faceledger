@@ -21,7 +21,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const FAKE = () => {
   window.__native = { calls: [] };
   // the test moves the clock forward (the service runs in the page)
-  const realNow = Date.now.bind(Date); window.__shift = 0; Date.now = () => realNow() + window.__shift;
+  const realNow = Date.now.bind(Date); window.__shift = new Date().getHours() >= 21 ? -4 * 3600000 : 0; /* late evening: start earlier, so the pretend clock never crosses midnight while the real one has not */ Date.now = () => realNow() + window.__shift;
   window.__listeners = {};
   window.__update = { canInstall: true, build: 60 }; // the test tweaks these
   // the app now really reaches GitHub (CSP allows it): stop the boot auto-check opening a dialog mid-test
