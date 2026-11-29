@@ -18,6 +18,7 @@ const DEFAULT_LOCAL = {
   lang: 'bn',
   cameras: [], // {id, name, kind:'webcam'|'stream', deviceId, facing, url, preset, ip, user, pass, sub, bridgeId, enabled, fps}
   recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 250, visitGapMin: 2, passSec: 10, summaryAt: '21:00', sound: true, minFace: 45, learn: true },
+  statsOff: false, // anonymous usage stats to the developer (opt-out); only active if the build has an endpoint
   idleLockMin: 0,
   printer: { deviceName: '', silent: false, paper: '80mm', autoPrint: false },
   bridgeHost: { enabled: false }, // desktop only: share this PC's CCTV cameras with phones/tablets
@@ -198,7 +199,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     'listProducts', 'findByBarcode', 'saveProduct', 'archiveProduct', 'deleteProduct',
     'stockLevels', 'adjustStock', 'stockReport', 'listSuppliers', 'getSupplier', 'saveSupplier', 'deleteSupplier', 'createPurchase', 'paySupplier', 'voidPurchase',
     'customerStatement', 'exportData', 'analytics',
-    'addExpense', 'deleteExpense', 'listExpenses', 'smsPreview', 'sendSms', 'smsBulkTargets', 'report', 'auditLog'];
+    'addExpense', 'deleteExpense', 'listExpenses', 'smsPreview', 'sendSms', 'smsBulkTargets', 'report', 'auditLog', 'usageStats'];
   for (const m of svcCalls) handlers['svc.' + m] = (a) => svc[m](a || {});
 
   /** Run a handler and wrap the result the way the UI expects. */

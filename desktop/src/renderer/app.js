@@ -353,6 +353,7 @@
     if (OFFLINE) fl.call('backup.status').then((b) => { S.backup = b; renderBanners(); }).catch(() => {});
     if (NATIVE) fl.call('device.status').then((st) => { S.bgStatus = st; renderBanners(); }).catch(() => {});
     if (NATIVE) setTimeout(() => maybeCheckUpdate(false), 4000);
+    if (OFFLINE) setTimeout(() => maybeSendStats(), 8000);
     if (vision && S.camKey !== camKey()) applyCameras();
     setupIdleLock();
   }
@@ -1976,6 +1977,50 @@
 
   const waLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : ''; };
   const smsLink = (phone, text) => { const n = FLPhone.normalizeBD(phone); return n ? `sms:+${n}?body=${encodeURIComponent(text)}` : ''; };
+  // ---------- anonymous, de-identified usage stats (opt-out) ----------
+  // Counts and trends only — never a customer name, phone, face, or per-customer row. Nothing is sent
+  // unless this build carries an endpoint (window.FL_STATS). What the developer sees improves the app.
+  const statsCfg = () => (window.FL_STATS && window.FL_STATS.url ? window.FL_STATS : null);
+  function pushError(msg) {
+    try {
+      const scrub = String(msg || '').replace(/\+?\d[\d\s().-]{5,}\d/g, '####').replace(/\s+/g, ' ').slice(0, 200);
+      const a = JSON.parse(localStorage.getItem('fl.errlog') || '[]');
+      a.push({ at: Date.now(), m: scrub });
+      localStorage.setItem('fl.errlog', JSON.stringify(a.slice(-20)));
+    } catch (e) {}
+  }
+  window.addEventListener('error', (e) => pushError(e && e.message));
+  window.addEventListener('unhandledrejection', (e) => pushError(e && e.reason && (e.reason.message || e.reason)));
+  // one-time, plain-language notice before anything is ever sent
+  function statsNotice() {
+    if (!statsCfg() || localStorage.getItem('fl.statsNoticed') || S.app.local.statsOff) return;
+    localStorage.setItem('fl.statsNoticed', '1');
+    openDialog({
+      html: `<h2>${t('stats_notice_title')}</h2><p>${t('stats_notice_body')}</p>
+        <div class="dlg-foot"><button type="button" id="statsOff">${t('stats_turn_off')}</button><button type="button" class="primary" data-close>${t('ok')}</button></div>`,
+      onOpen(f) { $('#statsOff', f).onclick = async () => { await saveLocal({ statsOff: true }); closeDialog(); toast(t('stats_off_done')); }; },
+    });
+  }
+  async function maybeSendStats() {
+    const cfg = statsCfg();
+    if (!cfg || !OFFLINE) return;
+    if (!localStorage.getItem('fl.statsNoticed')) { statsNotice(); return; } // tell them first, send from next time
+    if (S.app.local.statsOff) return;
+    const now = Date.now();
+    if (now - (+(localStorage.getItem('fl.statsSent') || 0)) < 20 * 3600000) return;
+    let s; try { s = await fl.call('svc.usageStats'); } catch (e) { return; }
+    let errs = []; try { errs = JSON.parse(localStorage.getItem('fl.errlog') || '[]'); } catch (e) {}
+    const payload = { t: 'faceledger-stats', v: 1, token: cfg.token || '', sentAt: now,
+      version: window.FL_VERSION || '', build: myBuild(), platform: 'android',
+      sdk: (S.bgStatus && S.bgStatus.sdk) || 0, lang: (S.app.local || {}).lang || '',
+      cameras: ((S.app.local || {}).cameras || []).length, recognition: accuracy(30), errors: errs, ...s };
+    try {
+      await fetch(cfg.url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) });
+      localStorage.setItem('fl.statsSent', String(now));
+      localStorage.setItem('fl.errlog', '[]');
+    } catch (e) {}
+  }
+
   // ---------- in-app update (Android): check GitHub, download and install the newer APK ----------
   const UPDATE_REPO = 'IRSUP1/faceledger';
   const myBuild = () => { const m = /b(\d+)/i.exec(String(window.FL_VERSION || '')); return m ? parseInt(m[1], 10) : 0; };
@@ -3174,6 +3219,10 @@
         <label class="check"><input type="checkbox" id="hideAmt" ${amountsHidden() ? 'checked' : ''}> ${t('hide_amounts')}</label>
         <small class="muted" style="margin-top:-6px">${t('hide_amounts_hint')}</small>
       </div>
+      ${statsCfg() ? `<div class="form" style="margin-top:14px">
+        <label class="check"><input type="checkbox" id="statsOn" ${S.app.local.statsOff ? '' : 'checked'}> ${t('stats_toggle')}</label>
+        <small class="muted" style="margin-top:-6px">${t('stats_toggle_hint')}</small>
+      </div>` : ''}
       ${can('customer.delete') ? `<h3 style="margin-top:22px">${t('visit_history_h')}</h3>
       <div class="form"><p class="muted" style="margin:0" id="visitCountTx">${t('visit_history_hint')}</p>
         <div><button type="button" class="danger ghost" id="delAllVisits">${t('del_all_visits')}</button></div></div>` : ''}
@@ -3198,6 +3247,7 @@
       };
     }
     $('#hideAmt').onchange = async (e) => { await saveLocal({ hideAmounts: e.target.checked }); };
+    if ($('#statsOn')) $('#statsOn').onchange = async (e) => { await saveLocal({ statsOff: !e.target.checked }); if (e.target.checked) { localStorage.setItem('fl.statsNoticed', '1'); } };
     const ret = $('#ret');
     if (ret && canManage) ret.onchange = async () => { S.settings = await call('svc.saveSettings', { key: 'privacy', value: { faceRetentionMonths: ret.value } }); toast(t('saved')); };
     const pn = $('#purgeNow');
@@ -3355,5 +3405,5 @@
   // ---------- start ----------
   window.addEventListener('error', (e) => console.error('[ui]', e.error || e.message));
   refreshState().catch((e) => { document.body.innerHTML = '<pre>' + esc(e.stack || e.message) + '</pre>'; });
-  window.__fl = { S, get vision() { return vision; }, showCustomer: (id) => showCustomer(id, false, false), recognized: (id, cam) => onRecognized(id, cam, true) }; // for diagnostics/tests
+  window.__fl = { S, get vision() { return vision; }, showCustomer: (id) => showCustomer(id, false, false), recognized: (id, cam) => onRecognized(id, cam, true), maybeSendStats, statsNotice }; // for diagnostics/tests
 })();

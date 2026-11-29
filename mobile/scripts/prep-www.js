@@ -48,8 +48,16 @@ if (process.env.FL_SELLER_PUBKEY) {
 const html = fs.readFileSync(TEMPLATE, 'utf8');
 const seller = JSON.stringify({ publicKey: publicKey.toString('base64'), name, phone, trialDays });
 const slot = Array.from(publicKey, (b, i) => (b ^ MASK[i]).toString(16).padStart(2, '0')).join('') + Math.min(255, trialDays).toString(16).padStart(2, '0');
-const out = html.replace('window.FL_SELLER = null; /*__FL_SELLER__*/', () => `window.FL_SELLER = ${seller}; /*__FL_SELLER__*/`).replace(SLOT, () => slot);
+let out = html.replace('window.FL_SELLER = null; /*__FL_SELLER__*/', () => `window.FL_SELLER = ${seller}; /*__FL_SELLER__*/`).replace(SLOT, () => slot);
 if (out === html || out.includes(SLOT)) throw new Error('personalise: markers not found in template');
+
+// anonymous, de-identified usage stats sent to the developer's Google Apps Script endpoint.
+// No endpoint -> the app never sends anything. The URL + token are not secret-grade (they sit in the
+// app), so the token only keeps random posts out; the endpoint must only ever accept de-identified data.
+const statsUrl = process.env.FL_STATS_URL || '';
+if (statsUrl && !/^https:\/\/script\.google(usercontent)?\.com\//.test(statsUrl)) throw new Error('FL_STATS_URL must be a https://script.google.com/... Apps Script web-app URL');
+const stats = statsUrl ? JSON.stringify({ url: statsUrl, token: process.env.FL_STATS_TOKEN || '' }) : 'null';
+out = out.replace('window.FL_STATS = null; /*__FL_STATS__*/', () => `window.FL_STATS = ${stats}; /*__FL_STATS__*/`);
 
 // show the build number in the app (Settings > About), e.g. "1.2.0 · b018", to match the APK file name
 let page = out;
@@ -61,4 +69,4 @@ if (process.env.FL_BUILD) {
 fs.rmSync(WWW, { recursive: true, force: true });
 fs.mkdirSync(WWW, { recursive: true });
 fs.writeFileSync(path.join(WWW, 'index.html'), page);
-console.log(`www/index.html ready — ${mode}; trial ${trialDays} days; contact "${name} ${phone}".`);
+console.log(`www/index.html ready — ${mode}; trial ${trialDays} days; contact "${name} ${phone}"; stats ${statsUrl ? 'ON' : 'off'}.`);

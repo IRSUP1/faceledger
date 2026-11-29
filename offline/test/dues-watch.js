@@ -341,6 +341,44 @@ const FAKE = () => {
     await page.keyboard.press('Escape'); await sleep(200);
     ok('in-app update: checks GitHub, shows b60 -> b65 with notes, downloads with a progress bar, hands the APK to Android; asks to allow installs first when needed; says "latest" when up to date');
 
+    // 13. anonymous, de-identified usage stats: counts only, never customer names/phones; opt-out works
+    await page.evaluate(() => {
+      window.__stats = [];
+      window.FL_STATS = { url: 'https://script.google.com/macros/s/TEST/exec', token: 'tok' };
+      if (!window.__sfetch) { window.__sfetch = window.fetch; window.fetch = (u, o) => { if (String(u).includes('script.google.com')) { try { window.__stats.push(JSON.parse(o.body)); } catch (e) {} return Promise.resolve(new Response('', { status: 200 })); } return window.__sfetch(u, o); }; }
+      localStorage.removeItem('fl.statsSent'); localStorage.removeItem('fl.statsNoticed'); localStorage.setItem('fl.errlog', '[]');
+      window.__fl.S.app.local.statsOff = false;
+    });
+    // first call: shows the one-time notice, sends nothing
+    await page.evaluate(() => window.__fl.maybeSendStats());
+    await page.waitForSelector('#dlg[open]');
+    if (!/improve FaceLedger/i.test(await page.textContent('#dlg'))) throw new Error('stats notice not shown');
+    if (await page.evaluate(() => window.__stats.length)) throw new Error('stats sent before the notice was acknowledged');
+    await page.click('#dlg .dlg-foot .primary'); await sleep(200);
+    // second call: sends the de-identified payload
+    await page.evaluate(() => window.__fl.maybeSendStats());
+    await page.waitForFunction(() => window.__stats.length === 1, null, { timeout: 4000 });
+    const body = await page.evaluate(() => window.__stats[0]);
+    const raw = JSON.stringify(body);
+    // Karim / Rahim were created earlier with phones 01711223344 / 01811223344
+    for (const leak of ['Karim', 'Rahim', '01711223344', '01811223344', 'Miniket Rice']) if (raw.includes(leak)) throw new Error('stats payload leaked PII: ' + leak);
+    if (!(body.token === 'tok' && typeof body.customers === 'number' && body.sales30 && typeof body.dueTotal === 'number' && body.aging && Array.isArray(body.categories))) throw new Error('stats payload shape: ' + raw.slice(0, 300));
+    if (body.installId == null) throw new Error('stats missing installId');
+    // sending again within the day does nothing
+    await page.evaluate(() => window.__fl.maybeSendStats());
+    await sleep(300);
+    if (await page.evaluate(() => window.__stats.length) !== 1) throw new Error('stats sent twice in one day');
+    // opt-out stops it
+    await page.evaluate(() => { localStorage.removeItem('fl.statsSent'); window.__fl.S.app.local.statsOff = true; });
+    await page.evaluate(() => window.__fl.maybeSendStats());
+    await sleep(300);
+    if (await page.evaluate(() => window.__stats.length) !== 1) throw new Error('opt-out did not stop stats');
+    // the Privacy screen shows the toggle, reflecting opt-out
+    await page.click('#nav [data-tab=settings]'); await page.click('[data-st=privacy]');
+    await page.waitForSelector('#statsOn');
+    if (await page.evaluate(() => document.getElementById('statsOn').checked)) throw new Error('toggle should be off after opt-out');
+    ok(`anonymous stats: one-time notice first; then a de-identified payload (${Object.keys(body).length} fields, counts only, no names/phones); once a day; opt-out and the Privacy toggle both stop it`);
+
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('DUES WATCH TEST PASSED');
   } catch (e) {

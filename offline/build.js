@@ -80,7 +80,7 @@ async function main() {
     '<dialog id="dlg"><form id="dlgForm" method="dialog"></form></dialog>',
     '<datalist id="productList"></datalist>',
     // the seller's Key Generator replaces the next line with the seller's public key, name and phone
-    `<script>window.FL_VERSION = ${JSON.stringify(pkg.version)};\nwindow.FL_SELLER = null; /*__FL_SELLER__*/</script>`,
+    `<script>window.FL_VERSION = ${JSON.stringify(pkg.version)};\nwindow.FL_SELLER = null; /*__FL_SELLER__*/\nwindow.FL_STATS = null; /*__FL_STATS__*/</script>`,
     script(`window.FL_SQL_WASM = "${b64(path.join(NM, 'sql.js', 'dist', 'sql-wasm.wasm'))}";`),
     script(`window.FL_EMBEDDED_MODELS = ${JSON.stringify(models)};`),
     // CPU face engine for the Android app: unlike the GPU engine it keeps working with the app in the

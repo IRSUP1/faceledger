@@ -1022,6 +1022,38 @@ class Service {
   }
 
   // ---------- reports ----------
+  /**
+   * De-identified usage counts for the developer's anonymous stats. Counts and shop-catalogue labels
+   * only — never a customer name, phone, face, or any per-customer row. The installId identifies the
+   * shop's device (so the developer can see per-shop trends), not any customer.
+   */
+  usageStats() {
+    const now = Date.now(), D30 = now - 30 * 86400000;
+    const kv = (k, d) => (this.db.kvGet ? this.db.kvGet(k, d) : d);
+    const custs = this.listCustomers();
+    let withDue = 0, dueTotal = 0; const aging = { d0: 0, d30: 0, d60: 0, d90: 0 };
+    const lastPay = Object.fromEntries(this.db.all("SELECT customer_id, MAX(created_at) p FROM entries WHERE deleted = 0 AND type = 'payment' GROUP BY customer_id").map((r) => [r.customer_id, r.p]));
+    for (const c of custs) {
+      if (c.due > 0) { withDue++; dueTotal += c.due; const d = (now - (lastPay[c.id] || c.created_at || now)) / 86400000; aging[d <= 30 ? 'd0' : d <= 60 ? 'd30' : d <= 90 ? 'd60' : 'd90']++; }
+    }
+    const sales30 = this.db.get("SELECT COUNT(*) n, COALESCE(SUM(total),0) billed, COALESCE(SUM(paid),0) paid FROM entries WHERE deleted = 0 AND type = 'sale' AND created_at >= ?", D30);
+    const pay30 = this.db.get("SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FROM entries WHERE deleted = 0 AND type = 'payment' AND created_at >= ?", D30);
+    return {
+      installId: kv('offline.installId', null),
+      firstRun: kv('offline.firstRun', 0) || null,
+      customers: custs.length,
+      withDue, dueTotal, aging,
+      activeCustomers30: this.db.get('SELECT COUNT(DISTINCT customer_id) n FROM visits WHERE deleted = 0 AND at >= ?', D30).n,
+      newCustomers30: this.db.get('SELECT COUNT(*) n FROM customers WHERE deleted = 0 AND created_at >= ?', D30).n,
+      sales30: { n: sales30.n, billed: sales30.billed, collected: sales30.paid },
+      payments30: { n: pay30.n, amount: pay30.s },
+      visits30: this.db.get('SELECT COUNT(*) n FROM visits WHERE deleted = 0 AND at >= ?', D30).n,
+      products: this.db.get('SELECT COUNT(*) n FROM products WHERE deleted = 0').n,
+      categories: this.db.all("SELECT COALESCE(NULLIF(TRIM(category), ''), '-') c, COUNT(*) n FROM products WHERE deleted = 0 GROUP BY c ORDER BY n DESC LIMIT 6").map((r) => ({ c: r.c, n: r.n })),
+      staff: this.db.get('SELECT COUNT(*) n FROM staff WHERE deleted = 0').n,
+    };
+  }
+
   report({ from, to }) {
     this.session.require('reports.view');
     from = Number(from); to = Number(to);

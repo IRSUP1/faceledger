@@ -31,6 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       FL_SELLER_PUBKEY: ${{ secrets.FL_SELLER_PUBKEY }}
+      FL_STATS_URL: ${{ secrets.FL_STATS_URL }}
+      FL_STATS_TOKEN: ${{ secrets.FL_STATS_TOKEN }}
       FL_SELLER_NAME: ${{ vars.FL_SELLER_NAME }}
       FL_SELLER_PHONE: ${{ vars.FL_SELLER_PHONE }}
       FL_TRIAL_DAYS: ${{ github.event.inputs.trial_days || '30' }}
