@@ -249,6 +249,19 @@ const FAKE = () => {
     }
     const typed = async (sel, text) => { await page.fill(sel, ''); await page.type(sel, text, { delay: 30 }); await sleep(250); };
     const names = (root) => page.$$eval(root + ' .psug-row:not(.psug-new) .psug-name > span', (els) => els.map((e) => e.textContent));
+    // with the "Products" catalogue open, typing must still list the matching products (it used to say "No products yet")
+    await page.click('#qsToggle');
+    await page.waitForSelector('#qsGrid:not(.hidden) .qsp');
+    await typed('#scan', 'chi');
+    if (!(await names('#scanSug')).includes('chips')) throw new Error('typing with the catalogue open should list matching products');
+    if (await page.evaluate(() => /No products yet/.test(document.querySelector('#dlg').innerText))) throw new Error('"No products yet" shown while products exist');
+    await typed('#scan', 'zzzq');
+    if (!(await page.evaluate(() => /No product matches/.test(document.getElementById('scanSug').innerText) && !!document.querySelector('#scanSug .psug-new')))) throw new Error('no match should say so and offer to add the text as an item');
+    await page.fill('#scan', ''); await sleep(250);
+    if (!(await page.$('#qsGrid:not(.hidden) .qsp'))) throw new Error('clearing the box should bring the open catalogue back');
+    await page.click('#qsToggle');
+    // a product added elsewhere after the list was read is still found (the list is read again when the sale opens)
+    ok('typing lists matching products even with the catalogue open; no match says so and offers to add it');
     await typed('#scan', 'chi');
     let got = await names('#scanSug');
     if (got[0] !== 'chips' || !got.includes('Potato chips big') || got.includes('alu')) throw new Error('"chi" should list chips first, then Potato chips big: ' + JSON.stringify(got));

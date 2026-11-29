@@ -1805,7 +1805,7 @@
         const drawGrid = (q = '') => {
           const list = q ? searchProducts(q, 60) : (S.catalog || []).filter((p) => p.active !== 0);
           grid.innerHTML = list.length ? list.slice(0, 60).map((p) => `<button type="button" class="qsp${p.pv ? ' has-img' : ''}" data-id="${esc(p.id)}">${prodImg(p, 'qs')}${esc(p.name)}<small>${p.price != null ? fmt(p.price, false) : ''}${p.unit ? ' /' + esc(p.unit) : ''}</small></button>`).join('')
-            : `<div class="muted" style="padding:8px">${t('no_products_yet')}</div>`;
+            : `<div class="muted" style="padding:8px">${t(q ? 'sug_none' : 'no_products_yet')}</div>`;
           loadProdPhotos(grid);
           grid.querySelectorAll('.qsp').forEach((b) => (b.onclick = () => { const p = (S.catalog || []).find((x) => x.id === b.dataset.id); if (p) { addProduct(p); scan.value = ''; drawGrid(); scan.focus(); } }));
         };
@@ -1862,8 +1862,21 @@
           if (top && !rowSug.classList.contains('hidden')) fillRow(r, top);
           hideSug(rowSug); r.querySelector('.qt').focus(); r.querySelector('.qt').select();
         });
-        $('#qsToggle').onclick = () => { grid.classList.toggle('hidden'); if (!grid.classList.contains('hidden')) { hideSug(sug); drawGrid(scan.value.trim().toLowerCase()); } else drawSug(sug, scan.value, true); };
-        scan.addEventListener('input', () => { if (!grid.classList.contains('hidden')) drawGrid(scan.value.trim().toLowerCase()); else drawSug(sug, scan.value, true); });
+        // "Products" shows the whole catalogue to tap from. Typing always shows the matching products with
+        // their pictures under the box (whether or not the catalogue is open); clearing the box brings the
+        // catalogue back if it was open.
+        let gridOpen = false;
+        $('#qsToggle').onclick = () => {
+          gridOpen = grid.classList.contains('hidden');
+          grid.classList.toggle('hidden', !gridOpen);
+          if (gridOpen) { scan.value = ''; hideSug(sug); drawGrid(); } else drawSug(sug, scan.value, true);
+        };
+        scan.addEventListener('input', () => {
+          if (scan.value.trim()) { grid.classList.add('hidden'); drawSug(sug, scan.value, true); }
+          else { hideSug(sug); if (gridOpen) { grid.classList.remove('hidden'); drawGrid(); } }
+        });
+        // the product list may have changed since it was last read (another phone, a restore): read it again
+        fl.call('svc.listProducts').then((list) => { S.catalog = list; if (scan.isConnected && scan.value.trim() && grid.classList.contains('hidden')) drawSug(sug, scan.value, true); }).catch(() => {});
         scan.addEventListener('focus', () => { if (grid.classList.contains('hidden') && scan.value.trim()) drawSug(sug, scan.value, true); });
         // a code from a handheld scanner (types it + Enter) or from the phone camera
         const bare = (x) => String(x || '').replace(/^0+/, '');

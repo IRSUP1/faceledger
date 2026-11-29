@@ -65,5 +65,6 @@
   "90": "Sales and credit first: Reports opens with two large tiles (sales, total credit outstanding) and the list of who owes with one-tap Receive payment and Reminder; the Counter shows today's sales and credit in one line; the Customers list shows each due amount large.",
   "91": "Background watching is more reliable: the app now checks every minute that it is still watching and restarts itself if Android closed it or it stopped responding.",
   "92": "Dark mode: the Scan button and other labels that did not show are now readable; faint grey text in light mode is darker. Background watching checks itself every minute.",
-  "93": "Dark mode: the Scan button and other labels that did not show are now readable; faint grey text in light mode is darker. Background watching checks itself every minute."
+  "93": "New sale: typing in the search box always lists the matching products with pictures, even when the Products list is open. Dark-mode labels that did not show are fixed.",
+  "94": "New sale: typing in the search box always lists the matching products with pictures, even when the Products list is open. Dark-mode labels that did not show are fixed."
 }
