@@ -86,6 +86,43 @@ const FAKE = (jpeg) => {
     await until(page, async () => ((await window.fl.call('local.get')).cameras || []).some((c) => c.url === 'rtsp://admin:L2AB34CD@192.168.0.47:554/cam/realmonitor?channel=1&subtype=0'), null, 10000, 'camera saved');
     ok('right sticker -> found on 192.168.0.47 among 2 cameras, picture shown, saved');
 
+    // 3. the sticker from a PHOTO in the gallery (settings): a big photo with the sticker small and off-centre
+    const photo = async (text) => Buffer.from(await page.evaluate((text) => {
+      const c = document.createElement('canvas'); c.width = 3000; c.height = 2200;
+      const g = c.getContext('2d');
+      g.fillStyle = '#b9b3a8'; g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = '#5d6b7a'; g.fillRect(200, 1500, 900, 500);
+      if (text) {
+        const Z = window.ZXing, m = new Z.QRCodeWriter().encode(text, Z.BarcodeFormat.QR_CODE, 0, 0, new Map());
+        const n = m.getWidth(), px = 9, x0 = 1900, y0 = 300;
+        g.fillStyle = '#fff'; g.fillRect(x0 - 40, y0 - 40, n * px + 80, n * px + 80);
+        g.fillStyle = '#111';
+        for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m.get(x, y)) g.fillRect(x0 + x * px, y0 + y * px, px, px);
+      }
+      return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+    }, text), 'base64');
+    const pick = async (sel, buf) => { const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click(sel)]); await fc.setFiles({ name: 'sticker.jpg', mimeType: 'image/jpeg', buffer: buf }); };
+    await page.click('#addStream');
+    await page.waitForFunction(() => document.querySelectorAll('.cqrp').length === 2);
+    await pick('.cam-cfg:last-of-type .cqrp', await photo(''));
+    await page.waitForSelector('text=No QR code could be read', { timeout: 20000 });
+    ok('a photo with no QR code -> clear message');
+    await pick('.cam-cfg:last-of-type .cqrp', await photo('{SN:8H0A1B2PAZ12345,DT:IPC-A26LP-D,SC:L2AB34CD,NC:009}'));
+    await page.waitForFunction(() => { const all = document.querySelectorAll('.cip'); return all.length === 2 && all[1].value === '192.168.0.47'; }, null, { timeout: 30000 });
+    await page.screenshot({ path: path.join(OUT, 'st-photo.png') });
+    ok('settings: "Scan sticker from a photo" reads a small sticker in a big gallery photo and connects the camera');
+
+    // 4. the same from the "No camera set up" box on the counter
+    await page.evaluate(async () => { await window.fl.call('local.set', { cameras: [] }); });
+    await page.reload();
+    await page.waitForSelector('.staff-tiles, #camGrid', { timeout: 60000 });
+    if (await page.$('.pinpad')) { for (const d of '1234') await page.click(`.pinpad [data-k="${d}"]`); await page.click('.pinpad [data-k=ok]'); }
+    await page.waitForSelector('#qrPhotoCam', { timeout: 30000 });
+    await page.screenshot({ path: path.join(OUT, 'st-empty.png') });
+    await pick('#qrPhotoCam', await photo('{SN:8H0A1B2PAZ12345,DT:IPC-A26LP-D,SC:L2AB34CD,NC:009}'));
+    await until(page, async () => { const c = (await window.fl.call('local.get')).cameras || []; return c.length === 1 && c[0].enabled && c[0].ip === '192.168.0.47' && c[0].pass === 'L2AB34CD'; }, null, 30000, 'camera added from the photo');
+    ok('counter: "Scan sticker from a photo" in the No-camera box adds and connects the Wi-Fi camera');
+
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('\nSTICKER TEST PASSED');
   } catch (e) {

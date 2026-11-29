@@ -58,5 +58,6 @@
   "78": "Pictures in Reports: product photo in Top items, customer photo in Customers-who-owe and Slow payers, and staff photo in By staff. Staff can now have a photo (take one or pick from the gallery in Settings > Staff). Updates are now checked every time the app is opened and every hour.",
   "84": "Automatic backup now keeps ONE file (FaceLedger-backup.db) in your backup folder, refreshed every hour. Restoring a backup now brings back everything, including camera addresses/usernames/passwords and the theme.",
   "85": "Automatic backup keeps ONE file, refreshed every hour. Restoring a backup brings back everything, including cameras and the theme. Update check made more reliable.",
-  "86": "Automatic backup keeps ONE file, refreshed every hour. Restoring a backup brings back everything, including cameras and the theme. Update check made more reliable."
+  "86": "Wi-Fi cameras can now be set up from a photo of the camera's QR sticker: choose the photo from the gallery in Settings > Cameras or from the \"No camera set up\" box.",
+  "87": "Wi-Fi cameras can now be set up from a photo of the camera's QR sticker: choose the photo from the gallery in Settings > Cameras or from the \"No camera set up\" box."
 }

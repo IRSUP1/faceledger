@@ -430,6 +430,58 @@
     } finally { setTimeout(() => { window.__flScanning = false; }, 1500); }
   }
 
+  // Read a QR code / barcode out of a picture from the gallery. Resolves the text, '' when the picture
+  // has no readable code, or null when nothing was picked.
+  function scanFromPhoto() {
+    return new Promise((resolve) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'image/*';
+      inp.addEventListener('cancel', () => resolve(null));
+      inp.onchange = async () => {
+        const file = inp.files && inp.files[0]; if (!file) return resolve(null);
+        const url = URL.createObjectURL(file);
+        try { toast(t('reading_photo')); resolve(await decodeCodeInImage(await loadImage(url))); }
+        catch (e) { resolve(''); }
+        finally { URL.revokeObjectURL(url); }
+      };
+      window.__flScanPhotoInput = inp; // (tests hand a picture to this input)
+      inp.click();
+    });
+  }
+  async function decodeCodeInImage(img) {
+    const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    if (!W || !H) return '';
+    if ('BarcodeDetector' in window) {
+      try {
+        const r = await new window.BarcodeDetector().detect(img);
+        if (r && r[0] && r[0].rawValue) return String(r[0].rawValue).trim();
+      } catch (e) { /* fall through to our own reader */ }
+    }
+    const Z = window.ZXing; if (!Z) return '';
+    const F = Z.BarcodeFormat, hints = new Map();
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [F.QR_CODE, F.DATA_MATRIX, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.CODE_93, F.ITF, F.CODABAR]);
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    const reader = new Z.MultiFormatReader(); reader.setHints(hints);
+    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+    // a sticker can be a small part of a big photo: try the whole picture at a few sizes, then its middle
+    // and its four quarters enlarged
+    const areas = [[0, 0, 1, 1], [0.2, 0.2, 0.6, 0.6], [0, 0, 0.6, 0.6], [0.4, 0, 0.6, 0.6], [0, 0.4, 0.6, 0.6], [0.4, 0.4, 0.6, 0.6]];
+    for (const [ax, ay, aw, ah] of areas) {
+      const sw = W * aw, sh = H * ah;
+      for (const size of (aw === 1 ? [1600, 1000, 640] : [1400, 800])) {
+        const k = Math.min(aw === 1 ? 1 : 3, size / Math.max(sw, sh));
+        canvas.width = Math.max(1, Math.round(sw * k)); canvas.height = Math.max(1, Math.round(sh * k));
+        ctx.drawImage(img, W * ax, H * ay, sw, sh, 0, 0, canvas.width, canvas.height);
+        try {
+          const res = reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas))));
+          if (res && res.getText()) return String(res.getText()).trim();
+        } catch (e) { /* not found at this size */ }
+        reader.reset();
+      }
+    }
+    return '';
+  }
+
   async function pageScan() {
     const hasDetector = 'BarcodeDetector' in window, Z = window.ZXing;
     if (!hasDetector && !Z) { toast(t('scan_unavailable'), 'bad'); return null; }
@@ -1006,7 +1058,7 @@
         <div class="cams-wrap">
           <div class="cam-grid" id="camGrid" data-n="1"></div>
           <div class="rec-bar hidden" id="recBar"></div>
-          <div class="cams-empty" id="camsEmpty"><b>${t('cam_off')}</b><span>${t(PHONE ? 'cam_off_hint_phone' : 'cam_off_hint')}</span>${can('cameras.manage') ? `<div class="row-btns">${PHONE ? `<button class="primary" id="usePhoneCam">${t('cam_use_phone')}</button>` : ''}<button id="goCams">${t(PHONE ? 'cam_add_wifi_short' : 'set_cameras')}</button></div>` : ''}</div>
+          <div class="cams-empty" id="camsEmpty"><b>${t('cam_off')}</b><span>${t(PHONE ? 'cam_off_hint_phone' : 'cam_off_hint')}</span>${can('cameras.manage') ? `<div class="row-btns">${PHONE ? `<button class="primary" id="usePhoneCam">${t('cam_use_phone')}</button>` : ''}<button id="goCams">${t(PHONE ? 'cam_add_wifi_short' : 'set_cameras')}</button>${NATIVE ? `<button id="qrPhotoCam" title="${t('cam_qr_photo')}">🖼 ${t('cam_qr_photo_short')}</button>` : ''}</div>` : ''}</div>
           <div class="vision-msg hidden" id="visionMsg"></div>
           <div class="unknown-bar hidden" id="unkBar"><img id="unkImg" alt=""><div class="t">${t('new_face')}</div>
             <button class="primary" id="unkReg">${t('register')}</button><button class="ghost" id="unkDis">${t('dismiss')}</button></div>
@@ -1019,6 +1071,18 @@
       <aside class="panel detail" id="detail-counter"></aside>
     </div>`;
     const gc = $('#goCams'); if (gc) gc.onclick = () => { S.settingsTab = 'cameras'; S.settingsOpen = true; setTab('settings'); };
+    // Wi-Fi camera straight from a photo of its sticker: read it, find the camera, save it
+    const qp = $('#qrPhotoCam');
+    if (qp) qp.onclick = async () => {
+      const cams = (S.app.local.cameras || []).slice();
+      const cam = { id: crypto.randomUUID(), name: t('cam_wifi_name') + ' ' + (cams.length + 1), kind: 'stream', preset: 'imou', ip: '', user: 'admin', pass: '', res: 'auto', sub: cams.filter((x) => x.kind === 'stream' && x.sub === false).length >= MAX_HD, hdAuto: true, url: '', fps: 4, enabled: true, bridgeId: '' };
+      const done = await stickerConnect(cam, true);
+      if (!done && !cam.pass) return; // nothing was read
+      cams.push({ ...cam, enabled: !!done });
+      await saveLocal({ cameras: cams.slice(0, 8) }); applyCameras();
+      if (done) renderDetail();
+      else { S.settingsTab = 'cameras'; S.settingsOpen = true; setTab('settings'); } // read, not connected: finish it by hand
+    };
     const pc = $('#usePhoneCam');
     if (pc) pc.onclick = async () => {
       const cams = (S.app.local.cameras || []).slice();
@@ -3001,8 +3065,12 @@
 
   // Scan the sticker, then find the camera on this Wi-Fi by trying its code on each camera found.
   // Returns the test picture when connected, else null (what was learnt is still filled in).
-  async function stickerConnect(cam) {
-    const code = await camScan();
+  async function stickerConnect(cam, fromPhoto) {
+    let code;
+    if (fromPhoto) {
+      code = await scanFromPhoto();
+      if (code === '') toast(t('cam_qr_photo_none'), 'bad');
+    } else code = await camScan();
     if (!code) return null;
     const info = parseCameraSticker(code);
     if (!info) { toast(t('cam_qr_unknown'), 'bad'); return null; }
@@ -3090,6 +3158,7 @@
                ${pr.custom ? `<label>${t('cam_url')}<input class="curl" value="${esc(c.url || '')}" placeholder="rtsp://" autocomplete="off"></label><small class="muted">${t('cam_url_hint')}</small>`
                  : `<label>${t('cam_ip')}<div class="paidrow"><input class="cip" value="${esc(c.ip || '')}" placeholder="192.168.1.20" inputmode="decimal" autocomplete="off">${canScan ? `<button type="button" class="cscan">${t('cam_find')}</button>` : ''}</div></label>
                  ${canScan && CAN_CAM_SCAN ? `<button type="button" class="cqr">${ICON.scan}<span>${t('cam_qr')}</span></button>` : ''}
+                 ${canScan ? `<button type="button" class="cqr cqrp"><span>🖼 ${t('cam_qr_photo')}</span></button>` : ''}
                  ${pr.noAuth ? '' : `<div class="grid2"><label>${t('cam_user')}<input class="cuser" value="${esc(c.user != null ? c.user : pr.user)}" autocomplete="off"></label><label>${t('cam_pass')}<input class="cpass" type="password" value="${esc(c.pass || '')}" autocomplete="new-password"></label></div>`}
                  ${pr.sub ? `<label>${t('cam_res')}<select class="cres">${RES_CHOICES.map((r) => `<option value="${r}" ${resOf(c) === r ? 'selected' : ''}>${t('cam_res_' + r)}</option>`).join('')}</select></label>
                    <small class="muted"><span class="cinfo" data-id="${esc(c.id)}">${S.camInfo && S.camInfo.get(c.id) ? t('cam_res_now', { v: resText(S.camInfo.get(c.id)) }) : ''}</span>
@@ -3171,7 +3240,7 @@
       $$('.cqr', body).forEach((b) => (b.onclick = async () => {
         read();
         const el = b.closest('.cam-cfg'), c = cams[+el.dataset.i];
-        const done = await stickerConnect(c);
+        const done = await stickerConnect(c, b.classList.contains('cqrp'));
         draw();
         if (done) { const res = $('.ctestres', $(`.cam-cfg[data-i="${cams.indexOf(c)}"]`)); if (res) res.innerHTML = `<small class="minus">${t('cam_test_ok')}</small><br><img src="${done}">`; }
       }));

@@ -532,7 +532,9 @@ html.phone .arrivals{flex:none;min-height:0;max-height:none}
 html.phone .cams-empty{gap:6px;padding:14px}
 html.phone .cams-empty span{font-size:14px;line-height:1.35}
 html.phone .cams-empty .row-btns{flex-wrap:wrap;justify-content:center;margin:6px 0 0}
-html.phone .cams-empty .row-btns button{flex:0 1 auto}
+html.phone .cams-empty .row-btns{gap:6px}
+html.phone .cams-empty .row-btns button{flex:0 1 auto;min-height:38px;padding:6px 12px;font-size:14px}
+html.phone .cams-empty .row-btns button.primary{flex:0 0 72%}
 html.phone .unknown-bar{left:8px;right:8px;bottom:8px;gap:8px;padding:8px}
 html.phone .unknown-bar img{width:44px;height:44px}
 html.phone .unknown-bar .t{font-size:14px;line-height:1.25}
