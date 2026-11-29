@@ -453,6 +453,19 @@ const FAKE = () => {
     await page.click('#zoomDlg'); await sleep(300);
     if (await page.evaluate(() => document.getElementById('zoomDlg').open)) throw new Error('enlarged customer photo did not close');
     ok('a tap on a customer photo shows it big; a tap closes it');
+    // sales and credit first: two large tiles, a debtor's row has one-tap "Receive payment", the counter shows today's line
+    const hero = await page.evaluate(() => [...document.querySelectorAll('#v-reports .hero2 .stat.hero b')].map((x) => x.textContent.trim()));
+    if (hero.length !== 2 || !/\d/.test(hero[0]) || !/\d/.test(hero[1])) throw new Error('report hero tiles: ' + JSON.stringify(hero));
+    if (await page.evaluate(() => { const g = document.querySelector('#v-reports .rep-grid'); return !g.firstElementChild.classList.contains('debtors'); })) throw new Error('"Customers who owe" must be the first section');
+    await page.click('#v-reports .debt-row [data-rpay]');
+    await page.waitForSelector('#dlg[open] input[name=amount]');
+    if (await page.evaluate(() => document.getElementById('v-reports').offsetParent === null)) throw new Error('Receive payment left the Reports screen');
+    await page.click('#dlg [data-close]'); await sleep(300);
+    await page.click('#nav [data-tab=counter]');
+    await page.waitForFunction(() => { const e = document.getElementById('todayStrip'); return e && !e.classList.contains('hidden') && e.querySelectorAll('b').length === 2 && /\d/.test(e.textContent); }, null, { timeout: 10000 });
+    await page.click('#todayStrip');
+    await page.waitForSelector('#v-reports .hero2', { timeout: 10000 });
+    ok('sales and credit first: two large tiles in Reports, "Customers who owe" on top with one-tap Receive payment, and today\'s line on the counter opens Reports');
 
     // 15. update check: at every start and hourly; "Later" leaves a line with an Update button instead of asking again
     await fakeGithub(99);

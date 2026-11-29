@@ -1006,3 +1006,36 @@ html.phone .rep-grid .panel-h:has(input){flex-wrap:wrap;gap:8px}
 html.phone .rep-grid .panel-h:has(input) h3{flex:1 0 100%}
 html.phone .rep-grid .panel-h:has(input) input{flex:1 1 120px;width:auto!important;min-height:42px}
 html.phone .rep-grid .panel-h:has(input) button{min-height:42px}
+
+/* ---------- sales and credit first ---------- */
+/* Reports: the two numbers the shop lives by, large, before everything else */
+.hero2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.stat.hero{padding:16px;display:flex;flex-direction:column;gap:4px}
+.stat.hero span{font-size:14px;font-weight:600;color:var(--muted)}
+.stat.hero b{font-size:32px;line-height:1.15;margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.stat.hero small{font-size:13.5px;color:var(--muted)}
+.stat.hero.bad{background:var(--due-bg);border-color:transparent}
+.stat.hero.bad span,.stat.hero.bad small{color:var(--due);opacity:.85}
+html.phone .hero2{gap:8px}
+html.phone .stat.hero b{font-size:27px}
+@media (max-width:360px){html.phone .stat.hero b{font-size:23px}}
+/* who owes: name, when they last paid, the amount, and two real buttons */
+.debt-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"av dn due" "da da da";align-items:center;gap:8px 10px;padding:12px;border-bottom:1px solid var(--line2);cursor:pointer}
+.debt-row:last-child{border-bottom:none}
+.debt-row>.av{grid-area:av}
+.debt-row .dn{grid-area:dn;display:flex;flex-direction:column;min-width:0}
+.debt-row .dn b{font-size:15.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.debt-row .dn small{font-size:13px}
+.debt-row strong{grid-area:due;font-size:18px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.debt-row .da{grid-area:da;display:flex;gap:8px}
+.debt-row .da button{flex:1;min-height:42px;font-weight:600;white-space:normal;line-height:1.2}
+.debt-row .da .dpay{border-color:var(--ok);color:var(--ok)}
+/* Counter: today's sales and the credit that is out, one tap from Reports */
+.today-strip{display:flex;align-items:center;gap:14px;width:100%;text-align:left;padding:10px 14px;border-radius:12px;margin-bottom:10px;background:var(--panel);border:1px solid var(--line)}
+.today-strip span{display:flex;flex-direction:column;flex:1;min-width:0;line-height:1.25}
+.today-strip small{font-size:12.5px;color:var(--muted);font-weight:600}
+.today-strip b{font-size:19px;font-variant-numeric:tabular-nums}
+.today-strip i{font-style:normal;font-size:22px;color:var(--muted)}
+html.phone .today-strip{margin-bottom:0}
+/* Customers list: what each person owes, large, at the right */
+#custList .row .chip.owes,.row .chip.owes{font-size:16px;padding:5px 12px;font-variant-numeric:tabular-nums}

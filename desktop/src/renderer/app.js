@@ -316,7 +316,7 @@
     $('#syncPill').onclick = () => { S.settingsTab = 'about'; S.settingsOpen = true; setTab('settings'); };
     $('#menuToggle').onclick = () => $('#sidebar').classList.toggle('open');
     $('#scrim').onclick = () => $('#sidebar').classList.remove('open');
-    buildCounter();
+    buildCounter(); updateTodayStrip();
     buildCustomers();
     updateChrome();
     setTab('counter');
@@ -692,7 +692,7 @@
     try {
       const list = await fl.call('svc.listCustomers');
       S.customers = list; S.byId = new Map(list.map((c) => [c.id, c]));
-      renderArrivals(); renderCustomerList();
+      renderArrivals(); renderCustomerList(); updateTodayStrip();
       // the backup reminder depends on how many customers there are: keep it current
       if (OFFLINE && S.backup && S.backup.customers !== list.length) fl.call('backup.status').then((b) => { S.backup = b; renderBanners(); }).catch(() => {});
     } catch (e) {}
@@ -1017,6 +1017,20 @@
     hideUnknown();
     registerDialog(info.descriptor ? info : null);
   }
+  /** The line at the top of the counter: what was sold today and how much credit is out. A tap opens Reports. */
+  async function updateTodayStrip() {
+    const el = $('#todayStrip'); if (!el || S.todayBusy) return;
+    S.todayBusy = true;
+    try {
+      const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+      const r = await fl.call('svc.report', { from: d0.getTime(), to: d0.getTime() + DAY });
+      const m = (p) => (amountsHidden() ? '•••' : fmt(p));
+      el.innerHTML = `<span><small>${t('today_sold')}</small><b>${m(r.totals.billed)}</b></span><span><small>${t('credit_owed')}</small><b class="plus">${m(r.outstanding)}</b></span><i>›</i>`;
+      el.classList.remove('hidden');
+      el.onclick = () => { S.rep.preset = 'today'; setTab('reports'); };
+    } catch (e) { el.classList.add('hidden'); }
+    finally { S.todayBusy = false; }
+  }
   function hideUnknown() { S.unknown = null; const b = $('#unkBar'); if (b) b.classList.add('hidden'); }
 
   let actx = null;
@@ -1055,6 +1069,7 @@
   function buildCounter() {
     $('#v-counter').innerHTML = `<div class="counter-grid">
       <div class="counter-left">
+        ${can('reports.view') ? `<button type="button" class="today-strip hidden" id="todayStrip"></button>` : ''}
         <div class="cams-wrap">
           <div class="cam-grid" id="camGrid" data-n="1"></div>
           <div class="rec-bar hidden" id="recBar"></div>
@@ -2394,23 +2409,28 @@
     el.innerHTML = `<div class="rep-tools"><div class="rep-periods" role="tablist">${presets.map((p) => `<button data-p="${p}" class="${S.rep.preset === p ? 'on' : ''}">${t('rep_' + p)}</button>`).join('')}</div>
         ${S.rep.preset === 'custom' ? `<div class="rep-custom"><input type="date" id="rFrom" value="${toDateInput(from)}"> – <input type="date" id="rTo" value="${toDateInput(to - DAY)}"></div>` : ''}
         <div class="rep-actions">${can('payment.create') ? `<button id="addExp">+ ${t('add_expense')}</button>` : ''}<button id="rCsv">${t('rep_export')}</button><button id="rPrint">${t('rep_print')}</button></div></div>
+      <div class="hero2">
+        <div class="stat hero"><span>${t('rep_billed')} · ${t('rep_' + S.rep.preset)}</span><b>${fmt(T.billed)}</b><small>${t('rep_sales_n', { n: fmtNum(T.sales) })}</small></div>
+        <div class="stat hero bad"><span>${t('rep_outstanding')}</span><b>${fmt(rep.outstanding)}</b><small>${t('owing', { n: fmtNum(S.customers.filter((c) => c.due > 0).length) })}</small></div>
+      </div>
       <div class="cards">
-        <div class="stat"><b>${fmt(T.billed)}</b><span>${t('rep_billed')} (${fmtNum(T.sales)})</span></div>
         <div class="stat good"><b>${fmt(T.collected)}</b><span>${t('rep_collected')}</span></div>
         <div class="stat bad"><b>${fmt(T.credit)}</b><span>${t('rep_credit')}</span></div>
         <div class="stat good"><b>${fmt(T.payments)}</b><span>${t('rep_payments')}</span></div>
-        <div class="stat bad"><b>${fmt(rep.outstanding)}</b><span>${t('rep_outstanding')}</span></div>
         ${T.cogs > 0 && hasFeature('profit') ? `<div class="stat good"><b>${fmt(T.profit)}</b><span>${t('rep_profit')}${T.billed ? ` · ${Math.round((T.profit / T.billed) * 100)}%` : ''}</span></div>` : ''}
         <div class="stat"><b>${fmtNum(rep.visitors)}</b><span>${t('rep_visitors')} · ${t('rep_new')}: ${fmtNum(rep.newCustomers)}</span></div>
       </div>
       ${T.voidedCount ? `<p class="muted"><small>${t('rep_voided', { n: T.voidedCount })}</small></p>` : ''}
       <div class="rep-grid">
+        <section class="panel debtors"><div class="panel-h"><h3>${t('rep_debtors')}</h3>${can('sms.send') ? `<input id="minDue" inputmode="decimal" style="width:110px" placeholder="${t('min_due')}"><button id="smsAll">${t('rep_sms_all')}</button>` : ''}<button id="dCsv">CSV</button></div>
+          <div class="scroll">${!rep.debtors.length ? `<div class="rep-none">${t('rep_no_debtors')}</div>` : ''}${rep.debtors.map((d) => `<div class="debt-row" data-open="${esc(d.id)}">${avatar(S.byId.get(d.id) || d, 'av sm')}
+            <div class="dn"><b>${esc(d.name)}</b><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></div>
+            <strong class="plus">${fmt(d.due)}</strong>
+            <div class="da">${can('payment.create') ? `<button type="button" class="dpay" data-rpay="${esc(d.id)}">${t('receive_payment')}</button>` : ''}${can('sms.send') ? `<button type="button" data-rsms="${esc(d.id)}">💬 ${t('due_reminder')}</button>` : ''}</div></div>`).join('')}</div></section>
         ${rep.days.length > 1 ? `<section class="panel"><div class="panel-h"><h3>${t('rep_daily')}</h3></div><div class="scroll"><table><thead><tr><th>${t('day')}</th><th class="num">${t('rep_billed')}</th><th class="num">${t('rep_collected')}</th><th class="num">${t('rep_credit')}</th></tr></thead>
           <tbody>${rep.days.map((d) => `<tr><td>${fmtDate(new Date(d.day + 'T00:00:00').getTime(), { day: 'numeric', month: 'short', weekday: 'short' })}</td><td class="num">${fmt(d.billed, false)}</td><td class="num">${fmt(d.collected, false)}</td><td class="num">${fmt(d.credit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('rep_items')}</h3></div><div class="scroll">${!rep.items.length ? none : ''}<table><tbody>${rep.items.map((i) => `<tr><td>${prodImg(prodOf(i), 'sm')}${esc(i.name)}<div class="bar"><i style="width:${(i.amount / maxItem) * 100}%"></i></div></td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td></tr>`).join('')}</tbody></table></div></section>
         ${T.cogs > 0 && hasFeature('profit') ? `<section class="panel"><div class="panel-h"><h3>${t('rep_profit_by_product')}</h3></div><div class="scroll"><table><thead><tr><th>${t('product')}</th><th class="num">${t('rep_sold')}</th><th class="num">${t('rep_revenue')}</th><th class="num">${t('rep_profit')}</th></tr></thead><tbody>${[...rep.items].filter((i) => i.cost > 0).sort((a, b) => b.profit - a.profit).slice(0, 20).map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td><td class="num ${i.profit < 0 ? 'minus' : 'plus'}">${fmt(i.profit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
-        <section class="panel"><div class="panel-h"><h3>${t('rep_debtors')}</h3>${can('sms.send') ? `<input id="minDue" inputmode="decimal" style="width:110px" placeholder="${t('min_due')}"><button id="smsAll">${t('rep_sms_all')}</button>` : ''}<button id="dCsv">CSV</button></div>
-          <div class="scroll">${!rep.debtors.length ? `<div class="rep-none">${t('rep_no_debtors')}</div>` : ''}<table><tbody>${rep.debtors.map((d) => `<tr data-open="${esc(d.id)}" style="cursor:pointer"><td><div class="who">${avatar(S.byId.get(d.id) || d, 'av sm')}<span>${esc(d.name)}<br><small class="muted">${esc(d.phone || '')}</small></span></div></td><td><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></td><td class="num plus">${fmt(d.due)}</td></tr>`).join('')}</tbody></table></div></section>
         ${stock && (stock.lowStock.length || stock.expiringSoon.length) ? `<section class="panel"><div class="panel-h"><h3>${t('stock_alerts')}</h3><small class="muted">${t('stock_value')}: ${fmt(stock.stockValue, false)}</small></div><div class="scroll"><table><tbody>
           ${stock.lowStock.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip owes">${t('low')}</span></td><td class="num">${fmtNum(p.stock)}${p.unit ? ' ' + esc(p.unit) : ''}</td></tr>`).join('')}
           ${stock.expiringSoon.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip warn">${t('expiring')}</span></td><td class="num"><small class="muted">${fmtDate(p.expiry, { day: 'numeric', month: 'short' })}</small></td></tr>`).join('')}
@@ -2449,6 +2469,9 @@
       </div>`;
     if (stock) $$('[data-prod]', el).forEach((r) => (r.onclick = () => { const p = stock.items.find((x) => x.id === r.dataset.prod); if (p && can('product.manage')) productDialog(p); }));
     const ae = $('#addExp'); if (ae) ae.onclick = expenseDialog;
+    // one tap on a debtor's row: receive money, or send a reminder (without opening the customer first)
+    $$('[data-rpay]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const c = S.byId.get(b.dataset.rpay); if (c) paymentDialog(c, c.due); }));
+    $$('[data-rsms]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const c = S.byId.get(b.dataset.rsms); if (c) smsDialog(c); }));
     $$('[data-delexp]', el).forEach((b) => (b.onclick = async () => { if (confirm(t('exp_delete_confirm'))) { await call('svc.deleteExpense', { id: b.dataset.delexp }); renderReports(); } }));
     $$('[data-p]', el).forEach((b) => (b.onclick = () => { S.rep.preset = b.dataset.p; renderReports(); }));
     const rf = $('#rFrom'), rt = $('#rTo');
