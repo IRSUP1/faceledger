@@ -38,8 +38,8 @@ jobs:
       FL_SELLER_PUBKEY: ${{ secrets.FL_SELLER_PUBKEY }}
       FL_STATS_URL: ${{ secrets.FL_STATS_URL }}
       FL_STATS_TOKEN: ${{ secrets.FL_STATS_TOKEN }}
-      FL_SELLER_NAME: ${{ vars.FL_SELLER_NAME }}
-      FL_SELLER_PHONE: ${{ vars.FL_SELLER_PHONE }}
+      FL_SELLER_NAME: ${{ vars.FL_SELLER_NAME || secrets.FL_SELLER_NAME }}
+      FL_SELLER_PHONE: ${{ vars.FL_SELLER_PHONE || secrets.FL_SELLER_PHONE }}
       FL_TRIAL_DAYS: ${{ github.event.inputs.trial_days || vars.FL_TRIAL_DAYS || '14' }}
       FL_RELEASE_KEYSTORE: ${{ github.workspace }}/mobile/android/app/faceledger-release.keystore
       FL_RELEASE_STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
