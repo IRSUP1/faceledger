@@ -34,12 +34,24 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // Private release key, supplied by CI from GitHub secrets (never committed). The shipped
+        // (release) APK is signed with this; debug builds and the emulator tests keep the debug key.
+        release {
+            if (System.getenv('FL_RELEASE_STOREPASS')) {
+                storeFile file(System.getenv('FL_RELEASE_KEYSTORE') ?: 'faceledger-release.keystore')
+                storePassword System.getenv('FL_RELEASE_STOREPASS')
+                keyAlias System.getenv('FL_RELEASE_KEYALIAS') ?: 'faceledger'
+                keyPassword System.getenv('FL_RELEASE_KEYPASS') ?: System.getenv('FL_RELEASE_STOREPASS')
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
+            // the private release key when CI provides it, otherwise the debug key so local builds still work
+            signingConfig System.getenv('FL_RELEASE_STOREPASS') ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
