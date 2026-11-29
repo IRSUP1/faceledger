@@ -1,0 +1,4 @@
+# The Key Generator web page is built by offline/build.js and copied in by CI
+# (offline/dist/FaceLedger-KeyGenerator.htm -> src/main/assets/keygen/index.html).
+src/main/assets/keygen/*.htm
+src/main/assets/keygen/*.html
