@@ -24,6 +24,8 @@ const FAKE = () => {
   const realNow = Date.now.bind(Date); window.__shift = 0; Date.now = () => realNow() + window.__shift;
   window.__listeners = {};
   window.__update = { canInstall: true, build: 60 }; // the test tweaks these
+  // the app now really reaches GitHub (CSP allows it): stop the boot auto-check opening a dialog mid-test
+  try { localStorage.setItem('fl.updateCheck', String(Date.now())); } catch (e) {}
   window.Capacitor = {
     isNativePlatform: () => true, Plugins: { FLCamera: {}, FLDevice: {} },
     addListener(plugin, event, cb) { const k = plugin + ':' + event; (window.__listeners[k] = window.__listeners[k] || []).push(cb); return { remove() {} }; },
@@ -306,6 +308,12 @@ const FAKE = () => {
       if (!window.__origFetch) window.__origFetch = window.fetch;
       window.fetch = (u, o) => (String(u).includes('api.github.com') ? Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })) : window.__origFetch(u, o));
     }, relJson(build));
+    // the app's own CSP must let the update check reach GitHub and the stats endpoint (a stubbed fetch
+    // hides this, so assert the policy directly — this is what broke "Check for updates" on a real phone)
+    const csp = await page.evaluate(() => { const m = document.querySelector('meta[http-equiv="Content-Security-Policy"]'); return m ? m.getAttribute('content') : ''; });
+    const conn = (/connect-src([^;]*)/.exec(csp) || [, ''])[1];
+    if (!/api\.github\.com/.test(conn)) throw new Error('CSP connect-src must allow https://api.github.com (update check): ' + conn);
+    if (!/script\.google\.com/.test(conn)) throw new Error('CSP connect-src must allow https://script.google.com (stats): ' + conn);
     await fakeGithub(65);
     await page.evaluate(() => { window.__update = { canInstall: true, build: 60 }; localStorage.removeItem('fl.updateCheck'); });
     await page.click('#nav [data-tab=settings]');
