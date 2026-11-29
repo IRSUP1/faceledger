@@ -12,8 +12,11 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 
 import androidx.core.app.NotificationCompat;
@@ -24,6 +27,10 @@ import androidx.core.app.NotificationManagerCompat;
  * a foreground service (the permanent "watching" notification Android requires), a CPU wake lock
  * and a Wi-Fi lock so cameras keep streaming. If the app is swiped away or killed, it is reopened
  * (with "Display over other apps" allowed) or the owner gets a "tap to resume" notification.
+ *
+ * Watchdog: once a minute the service asks the page to answer. A page that is gone (Android destroyed
+ * it to save memory) is reopened; a page that has not answered for several minutes while nobody is
+ * looking at it is loaded again. So watching does not stop silently.
  */
 public class FLWatchService extends Service {
     static final String PREFS = "fl_watch";
@@ -32,8 +39,44 @@ public class FLWatchService extends Service {
     static final int ID_WATCH = 4401, ID_RESUME = 4402;
     static volatile boolean running;
 
+    static final long TICK_MS = 60_000, HUNG_MS = 240_000, REOPEN_EVERY_MS = 5 * 60_000, RELOAD_EVERY_MS = 15 * 60_000;
+    private static volatile long lastBeat;
+    private static volatile boolean noticeShown;
+    static volatile int beats, reloads, reopens; // (read by the device test)
+
     private PowerManager.WakeLock cpu;
     private WifiManager.WifiLock wifi;
+    private final Handler dog = new Handler(Looper.getMainLooper());
+    private long lastReopen, lastReload;
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            try { watchdog(); } catch (Exception ignored) { /* never let the watchdog stop the service */ }
+            dog.postDelayed(this, TICK_MS);
+        }
+    };
+
+    /** The page answered: it is alive. */
+    static void beat(Context c) {
+        lastBeat = SystemClock.elapsedRealtime();
+        beats++;
+        if (noticeShown) { noticeShown = false; try { NotificationManagerCompat.from(c).cancel(ID_RESUME); } catch (Exception ignored) { /* nothing to remove */ } }
+    }
+
+    private void watchdog() {
+        if (!prefs(this).getBoolean("watch", false)) return;
+        long now = SystemClock.elapsedRealtime();
+        FLDevicePlugin page = FLDevicePlugin.live();
+        if (page == null) { // the page is gone
+            if (now - lastReopen >= REOPEN_EVERY_MS) { lastReopen = now; reopens++; reopen(this); }
+            return;
+        }
+        if (now - lastBeat > HUNG_MS && !page.isResumed() && now - lastReload >= RELOAD_EVERY_MS) {
+            lastReload = now; lastBeat = now; reloads++;
+            page.reloadPage();
+            return;
+        }
+        page.ping();
+    }
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, MODE_PRIVATE); }
 
@@ -103,7 +146,10 @@ public class FLWatchService extends Service {
                 wifi.acquire();
             }
         }
-        if (restarted) reopen(this); // the page was killed with the app: bring it back
+        lastBeat = SystemClock.elapsedRealtime();
+        dog.removeCallbacks(tick);
+        dog.postDelayed(tick, TICK_MS);
+        if (restarted) { lastReopen = lastBeat; reopen(this); } // the page was killed with the app: bring it back
         return START_STICKY;
     }
 
@@ -134,15 +180,18 @@ public class FLWatchService extends Service {
                 .setContentTitle(p.getString("resumeTitle", "FaceLedger stopped watching"))
                 .setContentText(p.getString("resumeText", "Tap to start watching the counter again."))
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(true) // the watchdog may repeat it: ring once, not every few minutes
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(openApp(c, null, 2))
                 .build();
+        noticeShown = true;
         try { NotificationManagerCompat.from(c).notify(ID_RESUME, n); } catch (SecurityException ignored) { /* no permission */ }
     }
 
     @Override
     public void onDestroy() {
         running = false;
+        dog.removeCallbacks(tick);
         if (cpu != null && cpu.isHeld()) cpu.release();
         if (wifi != null && wifi.isHeld()) wifi.release();
         cpu = null;

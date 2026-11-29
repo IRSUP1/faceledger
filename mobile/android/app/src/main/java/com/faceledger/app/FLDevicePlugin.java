@@ -65,10 +65,45 @@ public class FLDevicePlugin extends Plugin {
     private WebView printView; // kept alive until the print job has its pages
     private static FLDevicePlugin instance;
 
+    private volatile boolean resumed;
+
     @Override
     public void load() {
         instance = this;
+        resumed = true;
         prefetchScanner();
+    }
+
+    @Override protected void handleOnResume() { resumed = true; }
+    @Override protected void handleOnPause() { resumed = false; }
+    @Override protected void handleOnDestroy() { if (instance == this) instance = null; }
+
+    // ---------- watchdog (see FLWatchService): is the page still there and answering? ----------
+
+    /** The plugin of the live page, or null when the page is gone (the app was closed or destroyed). */
+    static FLDevicePlugin live() { return instance; }
+    boolean isResumed() { return resumed; }
+
+    /** Ask the page to answer; it calls watchBeat back. Not a timer in the page, so it is never throttled. */
+    void ping() {
+        try {
+            final WebView w = getBridge().getWebView();
+            w.post(() -> { try { w.evaluateJavascript("window.__flBeat&&window.__flBeat()", null); } catch (Exception ignored) { /* page going away */ } });
+        } catch (Exception ignored) { /* no page */ }
+    }
+
+    /** The page stopped answering while nobody is looking at it: load it again. */
+    void reloadPage() {
+        try {
+            final WebView w = getBridge().getWebView();
+            w.post(() -> { try { w.reload(); } catch (Exception ignored) { /* page going away */ } });
+        } catch (Exception ignored) { /* no page */ }
+    }
+
+    @PluginMethod
+    public void watchBeat(PluginCall call) {
+        FLWatchService.beat(getContext());
+        call.resolve();
     }
 
     // ---------- barcode scanning with the phone's camera (Google's code scanner, Play services) ----------

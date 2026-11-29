@@ -182,6 +182,10 @@ public class BackgroundWatchTest {
         assertTrue("faces still found in the background", b.getInt("faces") > a.getInt("faces"));
         assertTrue("'new face' notification posted while in the background", newFaceNotification());
         assertTrue("watch service still running", FLWatchService.running);
+        // the watchdog asked the hidden page "are you there?" and got an answer; nothing was reopened or reloaded
+        int beatsBg = FLWatchService.beats;
+        Log.i(TAG, "WATCHDOG beats " + beatsBg + " reloads " + FLWatchService.reloads + " reopens " + FLWatchService.reopens);
+        assertTrue("the hidden page answers the watchdog (" + beatsBg + " answers)", beatsBg >= 1);
 
         // 3. screen off
         shell("input keyevent KEYCODE_SLEEP");
@@ -192,6 +196,8 @@ public class BackgroundWatchTest {
         int offDet = d.getInt("background") - c.getInt("background");
         Log.i(TAG, "SCREEN OFF detections in 90 s: " + offDet);
         assertTrue("recognition kept running with the screen off (" + offDet + " in 90 s)", offDet >= 5);
+        assertTrue("the page keeps answering the watchdog with the screen off (" + FLWatchService.beats + " answers)", FLWatchService.beats > beatsBg);
+        assertTrue("a healthy page is never reloaded or reopened by the watchdog (reloads " + FLWatchService.reloads + ", reopens " + FLWatchService.reopens + ")", FLWatchService.reloads == 0 && FLWatchService.reopens == 0);
 
     }
 }

@@ -15,6 +15,12 @@ export function nativeDevice() {
   return cap && cap.isNativePlatform && cap.isNativePlatform() && cap.Plugins && cap.Plugins.FLDevice ? cap : null;
 }
 
+// The watch service asks "are you there?" once a minute (see FLWatchService); answering tells it the
+// page is alive. No answer for several minutes while the app is hidden makes it load the page again.
+if (typeof window !== 'undefined') {
+  window.__flBeat = () => { const cap = nativeDevice(); if (cap) cap.nativePromise('FLDevice', 'watchBeat', {}).catch(() => {}); };
+}
+
 export function createBackground({ backend, emit }) {
   const cap = nativeDevice();
   let lastKey = '', pending = false;

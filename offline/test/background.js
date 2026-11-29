@@ -94,6 +94,10 @@ const FAKE_CAPACITOR = () => {
     ok('on screen: the phone camera is live video');
     await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'keepRunning' && c.o.on && c.o.camera), null, { timeout: 10000, polling: 250 });
     ok('watch service started with the camera type');
+    // the watch service's "are you there?" is answered (its watchdog reopens or reloads a page that is not)
+    await page.evaluate(() => window.__flBeat());
+    await page.waitForFunction(() => window.__native.calls.some((c) => c.method === 'watchBeat'), null, { timeout: 5000 });
+    ok('the page answers the watch service (watchdog heartbeat)');
 
     pump();
     await page.waitForFunction(() => window.__fl.vision && window.__fl.vision.ready, null, { timeout: 120000, polling: 250 });
