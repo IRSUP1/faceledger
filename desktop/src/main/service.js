@@ -98,9 +98,9 @@ class Service {
 
   listStaff() {
     this.session.require('staff.manage');
-    return this.db.all('SELECT id, name, role, active, created_at FROM staff WHERE deleted = 0 ORDER BY name');
+    return this.db.all('SELECT id, name, role, active, created_at, photo FROM staff WHERE deleted = 0 ORDER BY name');
   }
-  saveStaff({ id, name, role, pin, active }) {
+  saveStaff({ id, name, role, pin, active, photo }) {
     this.session.require('staff.manage');
     const existing = id ? this.db.getRow('staff', id) : null;
     if (id && !existing) throw err('Staff not found', 'not_found');
@@ -112,6 +112,8 @@ class Service {
       role: ['owner', 'manager', 'cashier'].includes(role) ? role : (existing ? existing.role : 'cashier'),
       active: active === undefined ? (existing ? existing.active : 1) : (active ? 1 : 0),
     };
+    // picture: undefined = unchanged, '' = removed
+    if (photo !== undefined) row.photo = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(photo || '')) && String(photo).length <= 200000 ? String(photo) : null;
     if (pin) row.pin_hash = hashPin(pin);
     if (existing && existing.role === 'owner' && (row.role !== 'owner' || !row.active)) {
       const owners = this.db.get("SELECT COUNT(*) n FROM staff WHERE deleted = 0 AND active = 1 AND role = 'owner' AND id != ?", existing.id).n;
@@ -1067,7 +1069,7 @@ class Service {
     const dayKey = (ts) => new Date(ts + 6 * 3600e3).toISOString().slice(0, 10); // Bangladesh date
     for (const e of rows) {
       if (voided.has(e.id)) { t.voidedCount++; continue; }
-      const st = byStaff.get(e.staff_id) || { name: staffNames[e.staff_id] || '—', sales: 0, billed: 0, collected: 0 };
+      const st = byStaff.get(e.staff_id) || { id: e.staff_id, name: staffNames[e.staff_id] || '—', sales: 0, billed: 0, collected: 0 };
       const d = byDay.get(dayKey(e.created_at)) || { day: dayKey(e.created_at), billed: 0, collected: 0, credit: 0 };
       if (e.type === 'sale') {
         t.sales++; t.billed += e.total; t.cashFromSales += e.paid; t.credit += e.total - e.paid; t.discounts += e.discount || 0; t.roundoff += e.roundoff || 0;
@@ -1118,7 +1120,7 @@ class Service {
       newCustomers: customers.filter((c) => c.created_at >= from && c.created_at < to).length,
       visitors: visitors.n, visits: visitors.v,
       items: [...items.values()].map((i) => ({ ...i, profit: i.amount - i.cost })).sort((a, b) => b.amount - a.amount).slice(0, 30),
-      staff: [...byStaff.values()].sort((a, b) => b.billed - a.billed),
+      staff: [...byStaff.values()].sort((a, b) => b.billed - a.billed).map((s) => ({ ...s, photo: (this.db.get('SELECT photo FROM staff WHERE id = ?', s.id || '') || {}).photo || null })),
       days: [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)),
       transactions: rows.map((e) => ({ id: e.id, at: e.created_at, type: e.type, customer: custNames[e.customer_id] || '', total: e.total, paid: e.paid, amount: e.amount, staff: staffNames[e.staff_id] || '', voided: voided.has(e.id), note: e.note })),
     };

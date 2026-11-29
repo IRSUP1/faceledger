@@ -116,7 +116,7 @@ public class BackgroundWatchTest {
         Log.i(TAG, "STARTUP first screen in " + (SystemClock.elapsedRealtime() - t0) + " ms");
         // the app checks GitHub for updates and sends stats a few seconds after launch; on the emulator
         // that would pop a dialog over the camera tiles mid-test. Mark both as just done so they stay quiet.
-        js("try{localStorage.setItem('fl.updateCheck',String(Date.now()));localStorage.setItem('fl.statsSent',String(Date.now()));localStorage.setItem('fl.statsNoticed','1')}catch(e){}");
+        js("try{localStorage.setItem('fl.updateCheck',String(Date.now()+1e11));localStorage.setItem('fl.statsSent',String(Date.now()));localStorage.setItem('fl.statsNoticed','1')}catch(e){}");
         js("window.fl.call('local.set',{lang:'en'}).then(()=>window.fl.call('auth.setupOwner',{name:'Owner',pin:'1234'}))");
         waitFor("document.querySelector('#camGrid')", 60, "counter screen");
 

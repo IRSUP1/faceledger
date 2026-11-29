@@ -403,6 +403,56 @@ const FAKE = () => {
     if (await page.evaluate(() => document.getElementById('statsOn').checked)) throw new Error('toggle should be off after opt-out');
     ok(`anonymous stats: one-time notice first; then a de-identified payload (${Object.keys(body).length} fields, counts only, no names/phones); once a day; opt-out and the Privacy toggle both stop it`);
 
+    // 14. pictures in Reports (top items, who owe, slow payers, by staff) and a staff photo from the gallery
+    await page.keyboard.press('Escape').catch(() => {});
+    await svc('saveProduct', { id: prod.id, name: 'Miniket Rice', price: 7500, photo: ph.photo });
+    await page.evaluate(async () => { window.__fl.S.catalog = await window.fl.call('svc.listProducts'); });
+    const face = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 200; c.height = 200; const x = c.getContext('2d'); x.fillStyle = '#285'; x.fillRect(0, 0, 200, 200); return c.toDataURL('image/jpeg', 0.8); });
+    await svc('addFace', { id: karim, sface: [Array.from({ length: 128 }, (_, i) => Math.cos(i) * 0.03)], photo: face, setPhoto: true, consent: true });
+    await svc('createSale', { customerId: karim, items: [{ name: 'Miniket Rice', qty: 1, price: 7500, product_id: prod.id }], paid: 0 });
+    await page.click('#nav [data-tab=customers]');
+    await page.waitForFunction((id) => { const c = window.__fl.S.byId.get(id); return c && c.has_photo !== 0; }, karim, { timeout: 8000 });
+    await page.evaluate(() => window.__fl.S.photos.clear());
+    // staff photo: Settings > Staff > edit > From gallery
+    await page.click('#nav [data-tab=settings]');
+    await page.evaluate(() => { const b = document.querySelector('[data-st=staff]'); if (b) b.click(); });
+    await page.waitForSelector('[data-sid]');
+    await page.evaluate(() => document.querySelector('[data-sid]').click());
+    await page.waitForSelector('#spGalIn', { state: 'attached' });
+    const sIn = await page.evaluate(() => [document.getElementById('spCamIn').getAttribute('capture'), document.getElementById('spGalIn').hasAttribute('capture')]);
+    if (sIn[0] !== 'user' || sIn[1]) throw new Error('staff photo inputs: ' + JSON.stringify(sIn));
+    await page.setInputFiles('#spGalIn', { name: 'me.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(face.split(',')[1], 'base64') });
+    await page.waitForSelector('#spBox img');
+    await page.click('#dlgForm .dlg-foot button.primary'); await sleep(800);
+    await page.waitForSelector('#sbody img.pimg.round[src^="data:image/jpeg"]');
+    // Reports
+    await page.click('#nav [data-tab=reports]');
+    await page.waitForSelector('#v-reports .rep-grid');
+    await page.waitForSelector('#v-reports .rep-grid img.pimg[src^="data:image/jpeg"]', { timeout: 10000 }); // top item picture
+    const repPics = await page.evaluate(() => {
+      const secs = [...document.querySelectorAll('#v-reports .rep-grid section.panel')];
+      const has = (title, sel) => { const sec = secs.find((x) => (x.querySelector('h3') || {}).textContent === title); return sec ? sec.querySelectorAll(sel).length : -1; };
+      return { owe: has('Customers who owe', 'img.av'), staff: has('By staff', 'img.pimg.round'), top: has('Top items', 'img.pimg') };
+    });
+    if (!(repPics.owe >= 1 && repPics.staff >= 1 && repPics.top >= 1)) throw new Error('report pictures: ' + JSON.stringify(repPics));
+    if (process.env.SHOT6) await page.screenshot({ path: process.env.SHOT6, fullPage: true });
+    ok('pictures in Reports: top items (product), customers who owe (customer), by staff (staff); staff photo set from the gallery in Settings');
+
+    // 15. update check: at every start and hourly; "Later" leaves a line with an Update button instead of asking again
+    await fakeGithub(99);
+    await page.evaluate(() => { window.__update = { canInstall: true, build: 60 }; localStorage.removeItem('fl.updateCheck'); window.__fl.S.updateAsked = null; });
+    await page.evaluate(() => window.__fl.maybeCheckUpdate(false));
+    await page.waitForSelector('#dlg[open] #upGo');
+    await page.click('#dlg [data-close]'); await sleep(300);
+    await page.waitForSelector('#updNow');
+    await page.evaluate(() => window.__fl.maybeCheckUpdate(false, true)); // the hourly check
+    await sleep(500);
+    if (await page.$('#dlg[open]')) throw new Error('the hourly check must not ask again after "Later"');
+    await page.click('#updNow');
+    await page.waitForSelector('#dlg[open] #upGo');
+    await page.click('#dlg [data-close]'); await sleep(200);
+    ok('update check: runs at start and hourly; after "Later" a line with an Update button stays, without asking again');
+
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('DUES WATCH TEST PASSED');
   } catch (e) {

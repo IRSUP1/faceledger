@@ -142,6 +142,7 @@
         role: { type: 'text', max: 10, required: true, enum: ['owner', 'manager', 'cashier'] },
         pin_hash: { type: 'text', max: 200, required: true },
         active: { type: 'int' },
+        photo: { type: 'text', max: 200000 }, // JPEG data URL (taken with the camera or picked from the gallery)
       },
     },
     audit: {

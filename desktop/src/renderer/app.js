@@ -352,7 +352,10 @@
     renderSyncPill(); renderBanners(); renderLock();
     if (OFFLINE) fl.call('backup.status').then((b) => { S.backup = b; renderBanners(); }).catch(() => {});
     if (NATIVE) fl.call('device.status').then((st) => { S.bgStatus = st; renderBanners(); }).catch(() => {});
-    if (NATIVE && !window.__native) setTimeout(() => maybeCheckUpdate(false), 4000);
+    if (NATIVE && !window.__native && !S.updateTimer) {
+      setTimeout(() => maybeCheckUpdate(false), 4000);                                // every time the app is opened
+      S.updateTimer = setInterval(() => maybeCheckUpdate(false, true), 3600000);      // and every hour while it runs
+    }
     if (OFFLINE && !window.__native) setTimeout(() => maybeSendStats(), 8000);
     if (vision && S.camKey !== camKey()) applyCameras();
     setupIdleLock();
@@ -562,6 +565,7 @@
       // not set up yet: that is a setup task (the "Finish setup" line), not a banner
       else if (A.folder && S.backup.customers > 0 && Date.now() - lastAny > 7 * DAY) out.push(['warn', `${t('backup_reminder', { when: lastAny ? ago(lastAny) : t('never') })} <button data-backup-now>${t('backup_now')}</button>`]);
     }
+    if (S.newUpdate) out.push(['info', `${t('update_title')} <button id="updNow">${t('update_now')}</button>`]);
     if (S.update) out.push(['info', `${t('update_ready', { v: S.update.version })} <button id="updBtn">${t('restart_update')}</button>`]);
     // one-time setup tasks: one small line, not a banner each (real problems above stay banners)
     const tasks = setupTasks(), left = tasks.filter((x) => !x.done).length;
@@ -572,6 +576,7 @@
     el.innerHTML = out.map(([k, h]) => `<div class="banner ${k}">${h}</div>`).join('') + strip;
     const so = $('#setupOpen'); if (so) so.onclick = setupSheet;
     const ub = $('#updBtn'); if (ub) ub.onclick = () => fl.call('app.installUpdate');
+    const un = $('#updNow'); if (un) un.onclick = () => { const u = S.newUpdate; if (u && !($('#dlg') && $('#dlg').open)) updateDialog(u.rel, u.info, u.cur); };
     $$('[data-renew]', el).forEach((b) => (b.onclick = keyDialog));
     $$('[data-backup-now]', el).forEach((b) => (b.onclick = async () => { await call('backup.export'); S.backup = await fl.call('backup.status'); renderBanners(); }));
     $$('[data-auto-resume]', el).forEach((b) => (b.onclick = async () => { await call('backup.auto.resume'); await refreshBackup(); }));
@@ -2033,18 +2038,27 @@
     const m = /b(?:uild)?[-_ ]?0*(\d+)/i.exec(j.tag_name || '') || (apk && /b0*(\d+)/i.exec(apk.name));
     return { build: m ? parseInt(m[1], 10) : 0, name: j.name || j.tag_name || '', notes: j.body || '', url: apk ? apk.browser_download_url : '', size: apk ? apk.size : 0 };
   }
-  async function maybeCheckUpdate(manual) {
+  /**
+   * Looks for a newer version: quietly at every start and every hour, or when the owner asks.
+   * A newer one is offered in a box once (per version, per run of the app); after "Later" it stays as
+   * a line at the top with an Update button, so nobody is asked again every hour.
+   */
+  async function maybeCheckUpdate(manual, hourly) {
     if (!NATIVE) { if (manual) toast(t('update_only_android')); return; }
-    if ($('#dlg') && $('#dlg').open) { if (manual) toast(t('update_busy')); return; }
     const now = Date.now();
-    if (!manual && now - (+(localStorage.getItem('fl.updateCheck') || 0)) < 20 * 3600000) return;
+    // (a start within 5 minutes of the last check is not worth another request)
+    if (!manual && !hourly && now - (+(localStorage.getItem('fl.updateCheck') || 0)) < 5 * 60000) return;
     let info, rel;
     try { info = await fl.call('update.info'); rel = await latestRelease(); }
     catch (e) { if (manual) toast(t('update_check_failed')); return; }
     localStorage.setItem('fl.updateCheck', String(now));
     const cur = (info && info.build) || myBuild();
-    if (!rel.url || !rel.build || rel.build <= cur) { if (manual) toast(t('update_none', { v: window.FL_VERSION || '' })); return; }
-    updateDialog(rel, info, cur);
+    if (!rel.url || !rel.build || rel.build <= cur) { S.newUpdate = null; renderBanners(); if (manual) toast(t('update_none', { v: window.FL_VERSION || '' })); return; }
+    S.newUpdate = { rel, info, cur };
+    renderBanners();
+    const busy = ($('#dlg') && $('#dlg').open) || S.app.locked;
+    if (manual && busy) { toast(t('update_busy')); return; }
+    if (manual || (!busy && S.updateAsked !== rel.build)) { S.updateAsked = rel.build; updateDialog(rel, info, cur); }
   }
   function updateDialog(rel, info, cur) {
     let onEvt = null;
@@ -2295,6 +2309,11 @@
     try { stock = await call('svc.stockReport'); } catch (e) { stock = null; }
     try { anal = hasFeature('analytics') ? await call('svc.analytics', { from, to }) : null; } catch (e) { anal = null; }
     S.rep.data = rep;
+    // pictures for the report: products (top items) and the customers named in it
+    if (!S.catalog) { try { S.catalog = await fl.call('svc.listProducts'); } catch (e) {} }
+    const needPh = [...new Set([...rep.debtors, ...((anal && anal.slow) || []), ...((anal && anal.best) || [])].map((x) => x.id))]
+      .filter((id) => { const c = S.byId.get(id), ph = S.photos.get(id); return c && c.has_photo !== 0 && (!ph || ph.v !== c.updated_at); });
+    if (needPh.length) { try { const res = await fl.call('svc.photos', { ids: needPh }); for (const [id, v] of Object.entries(res)) S.photos.set(id, v); } catch (e) {} }
     const T = rep.totals;
     const maxItem = Math.max(1, ...rep.items.map((i) => i.amount));
     const presets = ['today', 'yesterday', '7d', 'month', 'last_month', 'custom'];
@@ -2314,10 +2333,10 @@
       <div class="rep-grid">
         <section class="panel"><div class="panel-h"><h3>${t('rep_daily')}</h3></div><div class="scroll"><table><thead><tr><th>${t('day')}</th><th class="num">${t('rep_billed')}</th><th class="num">${t('rep_collected')}</th><th class="num">${t('rep_credit')}</th></tr></thead>
           <tbody>${rep.days.map((d) => `<tr><td>${fmtDate(new Date(d.day + 'T00:00:00').getTime(), { day: 'numeric', month: 'short', weekday: 'short' })}</td><td class="num">${fmt(d.billed, false)}</td><td class="num">${fmt(d.collected, false)}</td><td class="num">${fmt(d.credit, false)}</td></tr>`).join('')}</tbody></table></div></section>
-        <section class="panel"><div class="panel-h"><h3>${t('rep_items')}</h3></div><div class="scroll"><table><tbody>${rep.items.map((i) => `<tr><td>${esc(i.name)}<div class="bar"><i style="width:${(i.amount / maxItem) * 100}%"></i></div></td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td></tr>`).join('')}</tbody></table></div></section>
+        <section class="panel"><div class="panel-h"><h3>${t('rep_items')}</h3></div><div class="scroll"><table><tbody>${rep.items.map((i) => `<tr><td>${prodImg(prodOf(i), 'sm')}${esc(i.name)}<div class="bar"><i style="width:${(i.amount / maxItem) * 100}%"></i></div></td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td></tr>`).join('')}</tbody></table></div></section>
         ${T.cogs > 0 && hasFeature('profit') ? `<section class="panel"><div class="panel-h"><h3>${t('rep_profit_by_product')}</h3></div><div class="scroll"><table><thead><tr><th>${t('product')}</th><th class="num">${t('rep_sold')}</th><th class="num">${t('rep_revenue')}</th><th class="num">${t('rep_profit')}</th></tr></thead><tbody>${[...rep.items].filter((i) => i.cost > 0).sort((a, b) => b.profit - a.profit).slice(0, 20).map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td><td class="num ${i.profit < 0 ? 'minus' : 'plus'}">${fmt(i.profit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('rep_debtors')}</h3>${can('sms.send') ? `<input id="minDue" inputmode="decimal" style="width:110px" placeholder="${t('min_due')}"><button id="smsAll">${t('rep_sms_all')}</button>` : ''}<button id="dCsv">CSV</button></div>
-          <div class="scroll"><table><tbody>${rep.debtors.map((d) => `<tr data-open="${esc(d.id)}" style="cursor:pointer"><td>${esc(d.name)}<br><small class="muted">${esc(d.phone || '')}</small></td><td><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></td><td class="num plus">${fmt(d.due)}</td></tr>`).join('')}</tbody></table></div></section>
+          <div class="scroll"><table><tbody>${rep.debtors.map((d) => `<tr data-open="${esc(d.id)}" style="cursor:pointer"><td><div class="who">${avatar(S.byId.get(d.id) || d, 'av sm')}<span>${esc(d.name)}<br><small class="muted">${esc(d.phone || '')}</small></span></div></td><td><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></td><td class="num plus">${fmt(d.due)}</td></tr>`).join('')}</tbody></table></div></section>
         ${stock && (stock.lowStock.length || stock.expiringSoon.length) ? `<section class="panel"><div class="panel-h"><h3>${t('stock_alerts')}</h3><small class="muted">${t('stock_value')}: ${fmt(stock.stockValue, false)}</small></div><div class="scroll"><table><tbody>
           ${stock.lowStock.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip owes">${t('low')}</span></td><td class="num">${fmtNum(p.stock)}${p.unit ? ' ' + esc(p.unit) : ''}</td></tr>`).join('')}
           ${stock.expiringSoon.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip warn">${t('expiring')}</span></td><td class="num"><small class="muted">${fmtDate(p.expiry, { day: 'numeric', month: 'short' })}</small></td></tr>`).join('')}
@@ -2331,14 +2350,14 @@
             <div class="ffwrap"><div class="ffttl">${t('by_hour')}</div><div class="ffchart">${hourBars}</div><div class="ffttl">${t('by_day')}</div><div class="ffchart">${dayBars}</div></div></section>`;
         })() : ''}
         ${anal && anal.best.length ? `<section class="panel"><div class="panel-h"><h3>${t('best_customers')}</h3></div><div class="scroll"><table><thead><tr><th>${t('customer')}</th><th class="num">${t('rep_visits')}</th><th class="num">${t('rep_spend')}</th></tr></thead><tbody>
-          ${anal.best.map((c) => `<tr data-open="${esc(c.id)}" style="cursor:pointer"><td>${esc(c.name)}</td><td class="num">${fmtNum(c.visits)}</td><td class="num">${fmt(c.spend, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
+          ${anal.best.map((c) => `<tr data-open="${esc(c.id)}" style="cursor:pointer"><td><div class="who">${avatar(S.byId.get(c.id) || c, 'av sm')}<span>${esc(c.name)}</span></div></td><td class="num">${fmtNum(c.visits)}</td><td class="num">${fmt(c.spend, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         ${anal && anal.slow.length ? `<section class="panel"><div class="panel-h"><h3>${t('slow_payers')}</h3></div><div class="scroll"><table><thead><tr><th>${t('customer')}</th><th class="num">${t('days_since_pay')}</th><th class="num">${t('amount_due')}</th></tr></thead><tbody>
-          ${anal.slow.map((c) => `<tr data-open="${esc(c.id)}" style="cursor:pointer"><td>${esc(c.name)}</td><td class="num ${c.days >= 60 ? 'minus' : ''}">${fmtNum(c.days)}</td><td class="num plus">${fmt(c.due, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
+          ${anal.slow.map((c) => `<tr data-open="${esc(c.id)}" style="cursor:pointer"><td><div class="who">${avatar(S.byId.get(c.id) || c, 'av sm')}<span>${esc(c.name)}</span></div></td><td class="num ${c.days >= 60 ? 'minus' : ''}">${fmtNum(c.days)}</td><td class="num plus">${fmt(c.due, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('due_aging')}</h3></div><div class="scroll"><table><tbody>
           ${[['aging_0', 'd0', 'n0'], ['aging_30', 'd30', 'n30'], ['aging_60', 'd60', 'n60'], ['aging_90', 'd90', 'n90']].map(([lbl, dk, nk]) => `<tr><td>${t(lbl)} <small class="muted">(${fmtNum(rep.dueAging[nk])})</small></td><td class="num ${dk === 'd90' && rep.dueAging[dk] ? 'plus' : ''}">${fmt(rep.dueAging[dk], false)}</td></tr>`).join('')}
         </tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('rep_staff')}</h3></div><div class="scroll"><table><thead><tr><th>${t('col_staff')}</th><th class="num">#</th><th class="num">${t('rep_billed')}</th><th class="num">${t('rep_collected')}</th></tr></thead>
-          <tbody>${rep.staff.map((s) => `<tr><td>${esc(s.name)}</td><td class="num">${fmtNum(s.sales)}</td><td class="num">${fmt(s.billed, false)}</td><td class="num">${fmt(s.collected, false)}</td></tr>`).join('')}</tbody></table></div></section>
+          <tbody>${rep.staff.map((s) => `<tr><td><div class="who">${staffImg(s)}<span>${esc(s.name)}</span></div></td><td class="num">${fmtNum(s.sales)}</td><td class="num">${fmt(s.billed, false)}</td><td class="num">${fmt(s.collected, false)}</td></tr>`).join('')}</tbody></table></div></section>
         <section class="panel"><div class="panel-h"><h3>${t('cash_book')}</h3></div><div class="scroll"><table><tbody>
           <tr><td>${t('rep_from_sales')}</td><td class="num">${fmt(rep.cash.fromSales, false)}</td></tr>
           <tr><td>${t('rep_from_dues')}</td><td class="num">${fmt(rep.cash.fromDues, false)}</td></tr>
@@ -2367,6 +2386,7 @@
     };
     $('#dCsv').onclick = () => fl.call('file.saveText', { name: `faceledger-dues-${toDateInput(Date.now())}.csv`, content: toCsv([['name', 'phone', 'due'], ...rep.debtors.map((d) => [d.name, d.phone, d.due / 100])]), ext: 'csv' });
     $('#rPrint').onclick = () => printHtml(Receipts.report({ rep, shop: S.settings.shop, title: `${t('nav_reports')}: ${fmtDate(from, { day: 'numeric', month: 'short', year: 'numeric' })} – ${fmtDate(to - 1, { day: 'numeric', month: 'short', year: 'numeric' })}`, t, fmt, fmtNum }), 'A4');
+    loadProdPhotos(el);
     const sa = $('#smsAll');
     if (sa && OFFLINE) sa.onclick = async () => {
       const min = M.toPaisa($('#minDue').value || '1') || 100;
@@ -2523,6 +2543,8 @@
     body.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => productDialog(list.find((p) => p.id === b.dataset.edit))));
   }
 
+  /** A staff member's picture (or their initial), small; a tap shows it big. */
+  const staffImg = (s) => (s && s.photo ? `<img class="pimg sm round" src="${s.photo}" alt="">` : `<span class="av sm initial">${esc(String((s && s.name) || '?').trim().charAt(0).toUpperCase())}</span>`);
   // ---------- product pictures ----------
   S.prodPhotos = new Map(); // id -> { photo, v }
   const prodImg = (p, cls) => (p && p.pv ? `<img class="pimg ${cls || ''}" data-pphoto="${esc(p.id)}" data-pv="${p.pv}" alt="" ${S.prodPhotos.get(p.id) && S.prodPhotos.get(p.id).v === p.pv ? `src="${S.prodPhotos.get(p.id).photo}"` : ''}>` : '');
@@ -3317,17 +3339,36 @@
   async function setStaff(body) {
     const list = await call('svc.listStaff');
     body.innerHTML = `<h2>${t('set_staff')}</h2><table><thead><tr><th>${t('staff_name')}</th><th>${t('role')}</th><th>${t('active')}</th><th></th></tr></thead><tbody>
-      ${list.map((s) => `<tr><td>${esc(s.name)}</td><td>${t('role_' + s.role)}</td><td>${s.active ? '✓' : '—'}</td><td><button data-sid="${esc(s.id)}">${t('edit')}</button></td></tr>`).join('')}</tbody></table><br>
+      ${list.map((s) => `<tr><td><div class="who">${staffImg(s)}<span>${esc(s.name)}</span></div></td><td>${t('role_' + s.role)}</td><td>${s.active ? '✓' : '—'}</td><td><button data-sid="${esc(s.id)}">${t('edit')}</button></td></tr>`).join('')}</tbody></table><br>
       <button class="primary" id="addStaff">${t('staff_add')}</button>`;
     const dialog = (s) => openDialog({
-      html: `<h2>${t('staff_title')}</h2><label>${t('staff_name')}<input name="name" value="${esc(s ? s.name : '')}"></label>
+      html: `<h2>${t('staff_title')}</h2>
+        <div class="pphoto"><div class="pphoto-box" id="spBox"><span class="pphoto-none">${t('photo_none')}</span></div>
+          <div class="pphoto-btns"><button type="button" id="spCam">📷 ${t('photo_take')}</button><button type="button" id="spGal">🖼 ${t('photo_gallery')}</button><button type="button" class="ghost hidden" id="spDel">${t('photo_remove')}</button></div>
+          <input type="file" id="spCamIn" accept="image/*" capture="user" hidden><input type="file" id="spGalIn" accept="image/*" hidden></div>
+        <label>${t('staff_name')}<input name="name" value="${esc(s ? s.name : '')}"></label>
         <label>${t('role')}<select name="role"><option value="cashier">${t('role_cashier')}</option><option value="manager">${t('role_manager')}</option><option value="owner">${t('role_owner')}</option></select></label>
         <label>${s ? t('new_pin') : t('pin')}<input name="pin" type="password" inputmode="numeric" autocomplete="new-password"></label>
         ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}> ${t('active')}</label>` : ''}${foot()}`,
-      onOpen(f) { f.role.value = s ? s.role : 'cashier'; },
+      onOpen(f) {
+        f.role.value = s ? s.role : 'cashier';
+        f._photo = undefined; // undefined = unchanged, '' = removed, data URL = new
+        const show = (src) => { $('#spBox').innerHTML = src ? `<img src="${src}" alt="">` : `<span class="pphoto-none">${t('photo_none')}</span>`; $('#spDel').classList.toggle('hidden', !src); };
+        if (s && s.photo) show(s.photo);
+        const picked = async (inp) => {
+          const file = inp.files && inp.files[0]; inp.value = '';
+          if (!file) return;
+          try { f._photo = await smallPicture(file); show(f._photo); } catch (e) { toast(e.message || t('photo_failed'), 'bad'); }
+        };
+        $('#spCam').onclick = () => $('#spCamIn').click();
+        $('#spGal').onclick = () => $('#spGalIn').click();
+        $('#spCamIn').onchange = (e) => picked(e.target);
+        $('#spGalIn').onchange = (e) => picked(e.target);
+        $('#spDel').onclick = () => { f._photo = ''; show(''); };
+      },
       async onSubmit(f) {
         if (!f.name.value.trim()) fail(t('name_needed'));
-        await call('svc.saveStaff', { id: s && s.id, name: f.name.value, role: f.role.value, pin: f.pin.value || undefined, active: f.active ? f.active.checked : true }, { quiet: true });
+        await call('svc.saveStaff', { id: s && s.id, name: f.name.value, role: f.role.value, pin: f.pin.value || undefined, active: f.active ? f.active.checked : true, ...(f._photo !== undefined ? { photo: f._photo } : {}) }, { quiet: true });
         toast(t('saved')); renderSettings();
       },
     });
@@ -3402,5 +3443,5 @@
   // ---------- start ----------
   window.addEventListener('error', (e) => console.error('[ui]', e.error || e.message));
   refreshState().catch((e) => { document.body.innerHTML = '<pre>' + esc(e.stack || e.message) + '</pre>'; });
-  window.__fl = { S, get vision() { return vision; }, showCustomer: (id) => showCustomer(id, false, false), recognized: (id, cam) => onRecognized(id, cam, true), maybeSendStats, statsNotice }; // for diagnostics/tests
+  window.__fl = { S, get vision() { return vision; }, showCustomer: (id) => showCustomer(id, false, false), recognized: (id, cam) => onRecognized(id, cam, true), maybeSendStats, statsNotice, maybeCheckUpdate }; // for diagnostics/tests
 })();
