@@ -2031,12 +2031,21 @@
   const myBuild = () => { const m = /b(\d+)/i.exec(String(window.FL_VERSION || '')); return m ? parseInt(m[1], 10) : 0; };
   const fmtSize = (b) => (b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB');
   async function latestRelease() {
-    const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    // The newest published shop build. Read from the list (not ".../releases/latest"): other releases live
+    // beside the shop app, and whichever of them is flagged "latest" must never hide or replace an update.
+    const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases?per_page=15`, { headers: { Accept: 'application/vnd.github+json' } });
     if (!r.ok) throw new Error('gh_' + r.status);
     const j = await r.json();
-    const apk = (j.assets || []).find((a) => /\.apk$/i.test(a.name || '') && !/keygen/i.test(a.name || '')); // never the seller's Key Generator
-    const m = /b(?:uild)?[-_ ]?0*(\d+)/i.exec(j.tag_name || '') || (apk && /b0*(\d+)/i.exec(apk.name));
-    return { build: m ? parseInt(m[1], 10) : 0, name: j.name || j.tag_name || '', notes: j.body || '', url: apk ? apk.browser_download_url : '', size: apk ? apk.size : 0 };
+    let best = null;
+    for (const x of (Array.isArray(j) ? j : [j])) {
+      if (!x || x.draft || x.prerelease) continue;
+      const m = /^build-0*(\d+)$/i.exec(x.tag_name || '');
+      const apk = (x.assets || []).find((a) => /^FaceLedger-b\d+.*\.apk$/i.test(a.name || '') && !/keygen/i.test(a.name || '')); // never the seller's Key Generator
+      if (!m || !apk) continue;
+      const build = parseInt(m[1], 10);
+      if (!best || build > best.build) best = { build, name: x.name || x.tag_name || '', notes: x.body || '', url: apk.browser_download_url, size: apk.size || 0 };
+    }
+    return best || { build: 0, name: '', notes: '', url: '', size: 0 };
   }
   /**
    * Looks for a newer version: quietly at every start and every hour, or when the owner asks.

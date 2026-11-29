@@ -320,6 +320,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/arrange-releases.py --keep 5 || true
+      # "Latest" must be the newest shop build, never the Key Generator / Camera Helper releases
+      - name: Flag the newest shop build as the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for T in keygen camera-helper; do
+            ID=$(gh api "repos/$GH_REPO/releases/tags/$T" --jq .id 2>/dev/null || true)
+            [ -n "$ID" ] && gh api -X PATCH "repos/$GH_REPO/releases/$ID" -f make_latest=false >/dev/null || true
+          done
+          ID=$(gh api "repos/$GH_REPO/releases?per_page=60" --jq '[.[] | select(.draft|not) | select(.tag_name|test("^build-[0-9]+$"))] | max_by(.tag_name|ltrimstr("build-")|tonumber) | .id')
+          gh api -X PATCH "repos/$GH_REPO/releases/$ID" -f make_latest=true >/dev/null
+          echo "latest is now: $(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
 
   # a test failed: throw the hidden draft away (nothing was published)
   discard:

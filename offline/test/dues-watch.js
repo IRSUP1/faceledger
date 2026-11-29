@@ -316,7 +316,14 @@ const FAKE = () => {
     ok('no internal details shown in the app: no face-engine name, no engine selector, no github/drive links, no seller release notes');
     // 12. in-app update: check GitHub, download with a progress bar, hand to the installer
     const APK = 'https://objects.example/app.apk';
-    const relJson = (build) => JSON.stringify({ tag_name: 'build-' + build, name: 'b0' + build, body: 'What is new in this build.', assets: [{ name: 'FaceLedger-b0' + build + '-v1.2.0.apk', browser_download_url: APK, size: 40000000 }] });
+    // the list also holds the seller's Key Generator release (newest, and wrongly flagged latest), a draft and
+    // an older build: the app must pick the newest published SHOP build and never the Key Generator
+    const relJson = (build) => JSON.stringify([
+      { tag_name: 'keygen', name: 'Keys', assets: [{ name: 'FaceLedger-KeyGenerator-b999.apk', browser_download_url: 'https://objects.example/keygen.apk', size: 5 }] },
+      { tag_name: 'build-' + (build + 5), draft: true, assets: [{ name: 'FaceLedger-b0' + (build + 5) + '-v1.2.0.apk', browser_download_url: 'https://objects.example/draft.apk', size: 5 }] },
+      { tag_name: 'build-' + (build - 1), name: 'old', assets: [{ name: 'FaceLedger-b0' + (build - 1) + '-v1.2.0.apk', browser_download_url: 'https://objects.example/old.apk', size: 5 }] },
+      { tag_name: 'build-' + build, name: 'b0' + build, body: 'What is new in this build.', assets: [{ name: 'FaceLedger-b0' + build + '-v1.2.0.apk', browser_download_url: APK, size: 40000000 }] },
+    ]);
     const fakeGithub = (build) => page.evaluate((body) => {
       if (!window.__origFetch) window.__origFetch = window.fetch;
       window.fetch = (u, o) => (String(u).includes('api.github.com') ? Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })) : window.__origFetch(u, o));
