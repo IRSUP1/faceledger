@@ -2029,7 +2029,7 @@
     const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
     if (!r.ok) throw new Error('gh_' + r.status);
     const j = await r.json();
-    const apk = (j.assets || []).find((a) => /\.apk$/i.test(a.name || ''));
+    const apk = (j.assets || []).find((a) => /\.apk$/i.test(a.name || '') && !/keygen/i.test(a.name || '')); // never the seller's Key Generator
     const m = /b(?:uild)?[-_ ]?0*(\d+)/i.exec(j.tag_name || '') || (apk && /b0*(\d+)/i.exec(apk.name));
     return { build: m ? parseInt(m[1], 10) : 0, name: j.name || j.tag_name || '', notes: j.body || '', url: apk ? apk.browser_download_url : '', size: apk ? apk.size : 0 };
   }

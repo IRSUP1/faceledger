@@ -95,13 +95,37 @@ jobs:
           N=${{ github.run_number }}
           NAME="FaceLedger-$(printf 'b%03d' "$N")-v$(node -p "require('./offline/package.json').version")-$(TZ=Asia/Dhaka date +%Y-%m-%d).apk"
           cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "$NAME"
-          KEYS="FaceLedger-KeyGenerator-$(printf 'b%03d' "$N").apk"
-          cp mobile/android/keygen/build/outputs/apk/debug/keygen-debug.apk "$KEYS"
           for try in 1 2 3 4 5 6; do
-            gh release create "build-$N" "$NAME" "$KEYS" --draft --target "${{ github.sha }}" --title "FaceLedger build $N (testing)" --notes "Being tested." && break
+            gh release create "build-$N" "$NAME" --draft --target "${{ github.sha }}" --title "FaceLedger build $N (testing)" --notes "Being tested." && break
             [ "$try" = 6 ] && exit 1
             echo "GitHub did not accept the release (try $try), retrying in $((try * 20)) s"; sleep $((try * 20))
           done
+
+      # The seller's Key Generator gets its OWN release (tag "keygen"), never the shop release and never
+      # "latest": the shop app's in-app updater installs an APK from the latest release, so the Key
+      # Generator must not be on it. Only rebuilt when its own files changed, so the owner is not asked
+      # to reinstall it for every shop-app change.
+      - name: Publish the Key Generator (seller-only release)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          git fetch -q --depth=2 origin "${{ github.sha }}" || true
+          if gh release view keygen >/dev/null 2>&1 && git rev-parse -q --verify HEAD~1 >/dev/null \
+             && git diff --quiet HEAD~1 HEAD -- mobile/android/keygen offline/keygen offline/build.js; then
+            echo "Key Generator unchanged; keeping the published one"; exit 0
+          fi
+          KEYS="FaceLedger-KeyGenerator-$(printf 'b%03d' "${{ github.run_number }}").apk"
+          cp mobile/android/keygen/build/outputs/apk/debug/keygen-debug.apk "$KEYS"
+          NOTES='Seller only: the "FaceLedger Keys" app for issuing shop licence keys. Do not give it to shops. Installs over the older version and keeps your vault.'
+          if gh release view keygen >/dev/null 2>&1; then
+            for a in $(gh release view keygen --json assets -q '.assets[].name'); do gh release delete-asset keygen "$a" --yes || true; done
+            gh release upload keygen "$KEYS"
+            gh release edit keygen --title "FaceLedger Keys (seller) · $(printf 'b%03d' "${{ github.run_number }}")" --notes "$NOTES" --latest=false
+          else
+            gh release create keygen "$KEYS" --target "${{ github.sha }}" --latest=false --title "FaceLedger Keys (seller) · $(printf 'b%03d' "${{ github.run_number }}")" --notes "$NOTES"
+          fi
 
   # Proves the native Wi-Fi camera reader on a real Android system: an emulator reads a
   # password-protected RTSP camera (like an Imou Ranger) and an MJPEG phone-webcam feed,
@@ -266,8 +290,6 @@ jobs:
               echo
             fi
             echo "Install: open this page on the phone, tap $NAME, then open it. It installs over older versions and keeps your data."
-            echo
-            echo "Seller only: FaceLedger-KeyGenerator-$B.apk is the \"FaceLedger Keys\" app for issuing shop licence keys. Do not give it to shops."
           } > notes.md
           # make the tested draft public (GitHub's API sometimes answers 5xx for a while: retry)
           for try in 1 2 3 4 5 6; do
