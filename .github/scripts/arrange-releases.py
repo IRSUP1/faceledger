@@ -53,7 +53,7 @@ def main():
             if n <= 17:
                 body += '\n\n' + OLD
         for a in r['assets']:
-            if a['name'].endswith('.apk') and a['name'] != name:
+            if a['name'].endswith('.apk') and 'KeyGenerator' not in a['name'] and a['name'] != name:
                 gh('-X', 'PATCH', f"repos/{REPO}/releases/assets/{a['id']}", '-f', f'name={name}')
                 print(f"{r['tag_name']}: {a['name']} -> {name}")
         if r['name'] != title or (r['body'] or '') != body:
