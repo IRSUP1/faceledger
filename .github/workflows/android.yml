@@ -111,7 +111,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          git fetch -q --depth=2 origin "${{ github.sha }}" || true
+          git fetch -q --deepen=1 origin || true   # the checkout is shallow; one more commit to compare with
           if gh release view keygen >/dev/null 2>&1 && git rev-parse -q --verify HEAD~1 >/dev/null \
              && git diff --quiet HEAD~1 HEAD -- mobile/android/keygen offline/keygen offline/build.js; then
             echo "Key Generator unchanged; keeping the published one"; exit 0

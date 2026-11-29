@@ -38,6 +38,10 @@ def main():
         gone = {id(r) for _, r in builds[:-keep]}
         rels = [r for r in rels if id(r) not in gone]
     for r in rels:
+        # leave unpublished drafts alone: editing a draft through the API drops its tag ("untagged-..."),
+        # and then that build's publish step cannot find it ("release not found")
+        if r['draft']:
+            continue
         m = re.fullmatch(r'build-(\d+)', r['tag_name'])
         if not m:
             continue
