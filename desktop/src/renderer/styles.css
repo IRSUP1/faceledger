@@ -1192,3 +1192,21 @@ html.phone .cust .actions .menu>button,html.phone[data-theme="dark"] .cust .acti
 .row .n>div:first-child{-webkit-line-clamp:3}
 .row .n .muted small{white-space:normal}
 .arr .n{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.3}
+
+/* ---- 1.2.2 layout fixes ---- */
+/* an amount never breaks between the ৳ sign and the number */
+.amt,td.num,th.num,.chip.owes,.stat b,.due-box strong,.debt-row strong,.today-strip b,.plus,.minus,.st-sum b,.psug-price,.promise-line .amt,#sGross,#sRound,#sTotal,#sDue,#sOwe{white-space:nowrap}
+/* customers list: "phone · no face saved" breaks between the two, never inside the note */
+.row .n .muted small{white-space:normal}
+.row .noface{white-space:nowrap;display:inline-block}
+/* Reports > Customers who owe: the minimum-due box, "SMS all debtors" and CSV share one row */
+.debt-tools{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;flex:1 0 100%;min-width:0}
+.debt-tools input,html.phone .rep-grid .panel-h:has(input) .debt-tools input{flex:1 1 0;min-width:0;width:auto!important;min-height:42px}
+.debt-tools button,html.phone .rep-grid .panel-h:has(input) .debt-tools button{flex:none;min-height:42px;padding:6px 10px;font-size:14px;white-space:nowrap}
+.debt-tools input{padding-left:10px;padding-right:6px;font-size:14px}
+html[lang=bn] .debt-tools button{padding:6px 10px;font-size:14px}
+/* "Usually buys" chips: a visible background in dark mode too */
+.chips button{background:var(--soft);color:var(--ink);border:none}
+[data-theme="dark"] .chips button,html.phone[data-theme="dark"] .chips button{background:var(--soft);color:var(--ink);border:none}
+.chips button:hover,[data-theme="dark"] .chips button:hover{background:var(--line)}
+[data-theme="dark"] .chips button.on{background:var(--accent);color:var(--on-accent)}

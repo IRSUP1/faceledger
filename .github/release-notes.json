@@ -68,5 +68,6 @@
   "93": "New sale: typing in the search box always lists the matching products with pictures, even when the Products list is open. Dark-mode labels that did not show are fixed.",
   "94": "New sale: typing in the search box always lists the matching products with pictures, even when the Products list is open. Dark-mode labels that did not show are fixed.",
   "95": "Version 1.2.1: a new look. Navy and amber colours, clearer fonts for English and Bangla, rounder cards and buttons, a simpler Settings menu with icons, and a tidier customer page.",
-  "96": "Version 1.2.1: a new look. Navy and amber colours, clearer fonts for English and Bangla, rounder cards and buttons, a simpler Settings menu with icons, and a tidier customer page."
+  "96": "Version 1.2.2: small layout fixes. Amounts never split from the ৳ sign, the \"no face saved\" note stays in one piece, the Reports debtor tools fit on one row, and product chips show properly in dark mode.",
+  "97": "Version 1.2.2: small layout fixes. Amounts never split from the ৳ sign, the \"no face saved\" note stays in one piece, the Reports debtor tools fit on one row, and product chips show properly in dark mode."
 }

@@ -21,6 +21,7 @@
   const highDueThreshold = () => Number((S.settings && S.settings.counter && S.settings.counter.highDue) || 0) || 0;
   const tagChips = (tags) => (tags || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => `<span class="chip ${x === 'bad-debt' ? 'owes' : x === 'vip' ? 'vip' : 'tag'}">${x === 'vip' ? t('tag_vip') : x === 'bad-debt' ? t('tag_bad') : esc(x)}</span>`).join(' ');
   // masked money for lists (no per-row reveal); `reveal` lets the open customer card show the real figure
+  const amt = (p, sym = true) => `<span class="amt">${fmt(p, sym)}</span>`;
   const fmtDue = (p, reveal) => (amountsHidden() && !reveal ? '•••' : fmt(p));
   const noteText = (n) => (n === 'Opening due' ? t('opening_due_note') : n === 'Adjustment' ? t('tx_adjust') : n === '#change' ? t('note_change_kept') : n === '#change-back' ? '' : n);
   const visitsText = (n) => (n === 1 ? t('visit_one') : t('visits', { n }));
@@ -1222,7 +1223,7 @@
       </div>
       ${highDueThreshold() > 0 && due >= highDueThreshold() ? `<div class="high-due-alert">${t('high_due_alert')}</div>` : ''}
       ${due > 0 && (d.seenSince || c.reminded_at) ? `<div class="seen-line ${isAvoiding(due, d.passedSince) ? 'avoid' : ''}">${isAvoiding(due, d.passedSince) ? `<b>${t('avoiding')}</b> · ` : ''}${seenLine(d.seenSince, d.lastPaid, d.passedSince)}${c.reminded_at ? `${d.seenSince ? ' · ' : ''}${remindedLine(c.reminded_at)}` : ''}</div>` : ''}
-      ${d.promise ? `<div class="promise-line ${d.promise.status}">${d.promise.status === 'missed' ? `<b>${t('promise_missed')}</b> · ` : ''}${t('promise_text', { amount: d.promise.amount ? fmt(d.promise.amount) : t('promise_some'), date: fmtDay(d.promise.at) })}${d.promise.paid > 0 ? ' · ' + t('promise_paid_so_far', { amount: fmt(d.promise.paid) }) : ''}${d.promise.note ? ` · <i>${esc(d.promise.note)}</i>` : ''}${can('payment.create') ? ` <button class="x" data-act="unpromise" title="${t('promise_clear')}">✕</button>` : ''}</div>` : ''}
+      ${d.promise ? `<div class="promise-line ${d.promise.status}">${d.promise.status === 'missed' ? `<b>${t('promise_missed')}</b> · ` : ''}${t('promise_text', { amount: d.promise.amount ? amt(d.promise.amount) : t('promise_some'), date: fmtDay(d.promise.at) })}${d.promise.paid > 0 ? ' · ' + t('promise_paid_so_far', { amount: amt(d.promise.paid) }) : ''}${d.promise.note ? ` · <i>${esc(d.promise.note)}</i>` : ''}${can('payment.create') ? ` <button class="x" data-act="unpromise" title="${t('promise_clear')}">✕</button>` : ''}</div>` : ''}
       <div class="due-box ${due > 0 ? 'owes' : 'clear'} ${S.flash ? 'flash' : ''}" ${amountsHidden() ? `data-act="revealDue" title="${t('tap_to_show')}" style="cursor:pointer"` : ''}><span>${due > 0 ? t('amount_due') : due < 0 ? t('advance') : t('no_dues')}</span><strong>${fmtDue(Math.abs(due), S.revealDetail)}</strong></div>
       <div class="actions">
         ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}<kbd>S</kbd></button>` : ''}
@@ -1387,14 +1388,14 @@
     const q = S.q.trim().toLowerCase();
     const all = S.customers;
     const total = all.reduce((s, c) => s + Math.max(0, c.due), 0);
-    $('#custSummary').innerHTML = `${t('customers_count', { n: all.length })} · ${t('owing', { n: all.filter((c) => c.due > 0).length })} · ${t('total_outstanding')} <b>${fmt(total)}</b>`;
+    $('#custSummary').innerHTML = `${t('customers_count', { n: all.length })} · ${t('owing', { n: all.filter((c) => c.due > 0).length })} · ${t('total_outstanding')} <b>${amt(total)}</b>`;
     let list = all.filter((c) => (!q || (c.name + ' ' + (c.phone || '')).toLowerCase().includes(q)) && (!S.onlyDue || c.due > 0) && (!S.tagFilter || (c.tags || '').split(',').includes(S.tagFilter)));
     if (S.sort === 'avoid') list = list.filter((c) => c.due > 0 && (c.passed_since > 0 || (c.promise_at && c.promise_at < Date.now())));
     const missedP = (c) => (c.promise_at && c.promise_at < Date.now() ? 1 : 0);
     list.sort(S.sort === 'avoid' ? (a, b) => missedP(b) - missedP(a) || b.passed_since - a.passed_since || (b.last_visit || 0) - (a.last_visit || 0) || b.due - a.due : S.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : S.sort === 'recent' ? (a, b) => (b.last_visit || 0) - (a.last_visit || 0) : (a, b) => b.due - a.due || a.name.localeCompare(b.name));
     const shown = list.slice(0, 300);
     el.innerHTML = shown.length ? shown.map((c) => `<div class="row ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}">${avatar(c)}
-      <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' ? `<span class="avoidtx">${c.due > 0 && c.promise_at && c.promise_at < Date.now() ? t('promise_missed') + ' · ' : ''}${seenLine(c.seen_since, c.last_paid, c.passed_since)}${c.reminded_at ? ' · ' + remindedLine(c.reminded_at) : ''}</span>` : esc(c.phone || '')}${c.faces ? '' : ` · <span class="noface">${t('no_face').split('—')[0]}</span>`}</small></div></div>
+      <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' ? `<span class="avoidtx">${c.due > 0 && c.promise_at && c.promise_at < Date.now() ? t('promise_missed') + ' · ' : ''}${seenLine(c.seen_since, c.last_paid, c.passed_since)}${c.reminded_at ? ' · ' + remindedLine(c.reminded_at) : ''}</span>` : esc(c.phone || '')}${c.faces ? '' : `${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' || c.phone ? ' · ' : ''}<span class="noface">${t('no_face').split('—')[0].trim()}</span>`}</small></div></div>
       ${S.sort === 'avoid' && can('sms.send') && c.phone ? `<button class="remind1" data-remind1="${esc(c.id)}" title="${t('due_reminder')}">💬</button>` : ''}<span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
       : `<div class="empty"><span class="ico">${all.length ? '🔍' : '👤'}</span>${S.sort === 'avoid' && all.length ? t('avoid_none') : all.length ? t('no_matches') : t('no_customers')}</div>`;
   }
@@ -1775,7 +1776,7 @@
           const extra = total > 0 && paid > total && can('payment.create') ? paid - total : 0;
           const old = Math.max(0, ((S.detail && S.detail.customer && S.detail.customer.id === c.id) ? S.detail.due : (S.byId.get(c.id) || {}).due) || 0), toOld = Math.min(extra, old), owe = extra - toOld;
           $('#sExtra').classList.toggle('hidden', !extra);
-          if (extra) $('#sExtra').innerHTML = (toOld ? `<div>${t('extra_to_old_due', { amount: fmt(toOld) })}</div>` : '') + (owe > 0 ? `<div class="owe">${t('extra_change_later', { amount: fmt(owe) })}</div>` : '');
+          if (extra) $('#sExtra').innerHTML = (toOld ? `<div>${t('extra_to_old_due', { amount: amt(toOld) })}</div>` : '') + (owe > 0 ? `<div class="owe">${t('extra_change_later', { amount: amt(owe) })}</div>` : '');
           const limit = c.credit_limit || 0;
           const curDue = (S.detail && S.detail.customer && S.detail.customer.id === c.id) ? S.detail.due : 0;
           const projected = curDue + Math.max(0, total - paid);
@@ -2436,7 +2437,7 @@
       </div>
       ${T.voidedCount ? `<p class="muted"><small>${t('rep_voided', { n: T.voidedCount })}</small></p>` : ''}
       <div class="rep-grid">
-        <section class="panel debtors"><div class="panel-h"><h3>${t('rep_debtors')}</h3>${can('sms.send') ? `<input id="minDue" inputmode="decimal" style="width:110px" placeholder="${t('min_due')}"><button id="smsAll">${t('rep_sms_all')}</button>` : ''}<button id="dCsv">CSV</button></div>
+        <section class="panel debtors"><div class="panel-h"><h3>${t('rep_debtors')}</h3><div class="debt-tools">${can('sms.send') ? `<input id="minDue" inputmode="decimal" placeholder="${t('min_due')}"><button id="smsAll">${t('rep_sms_all')}</button>` : ''}<button id="dCsv">CSV</button></div></div>
           <div class="scroll">${!rep.debtors.length ? `<div class="rep-none">${t('rep_no_debtors')}</div>` : ''}${rep.debtors.map((d) => `<div class="debt-row" data-open="${esc(d.id)}">${avatar(S.byId.get(d.id) || d, 'av sm')}
             <div class="dn"><b>${esc(d.name)}</b><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></div>
             <strong class="plus">${fmt(d.due)}</strong>
@@ -2445,7 +2446,7 @@
           <tbody>${rep.days.map((d) => `<tr><td>${fmtDate(new Date(d.day + 'T00:00:00').getTime(), { day: 'numeric', month: 'short', weekday: 'short' })}</td><td class="num">${fmt(d.billed, false)}</td><td class="num">${fmt(d.collected, false)}</td><td class="num">${fmt(d.credit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('rep_items')}</h3></div><div class="scroll">${!rep.items.length ? none : ''}<table><tbody>${rep.items.map((i) => `<tr><td>${prodImg(prodOf(i), 'sm')}${esc(i.name)}<div class="bar"><i style="width:${(i.amount / maxItem) * 100}%"></i></div></td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td></tr>`).join('')}</tbody></table></div></section>
         ${T.cogs > 0 && hasFeature('profit') ? `<section class="panel"><div class="panel-h"><h3>${t('rep_profit_by_product')}</h3></div><div class="scroll"><table><thead><tr><th>${t('product')}</th><th class="num">${t('rep_sold')}</th><th class="num">${t('rep_revenue')}</th><th class="num">${t('rep_profit')}</th></tr></thead><tbody>${[...rep.items].filter((i) => i.cost > 0).sort((a, b) => b.profit - a.profit).slice(0, 20).map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td><td class="num ${i.profit < 0 ? 'minus' : 'plus'}">${fmt(i.profit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
-        ${stock && (stock.lowStock.length || stock.expiringSoon.length) ? `<section class="panel"><div class="panel-h"><h3>${t('stock_alerts')}</h3><small class="muted">${t('stock_value')}: ${fmt(stock.stockValue, false)}</small></div><div class="scroll"><table><tbody>
+        ${stock && (stock.lowStock.length || stock.expiringSoon.length) ? `<section class="panel"><div class="panel-h"><h3>${t('stock_alerts')}</h3><small class="muted">${t('stock_value')}: ${amt(stock.stockValue, false)}</small></div><div class="scroll"><table><tbody>
           ${stock.lowStock.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip owes">${t('low')}</span></td><td class="num">${fmtNum(p.stock)}${p.unit ? ' ' + esc(p.unit) : ''}</td></tr>`).join('')}
           ${stock.expiringSoon.map((p) => `<tr data-prod="${esc(p.id)}" style="cursor:pointer"><td>${esc(p.name)} <span class="chip warn">${t('expiring')}</span></td><td class="num"><small class="muted">${fmtDate(p.expiry, { day: 'numeric', month: 'short' })}</small></td></tr>`).join('')}
         </tbody></table></div></section>` : ''}
@@ -2832,7 +2833,7 @@
 
   function paySupplierDialog(s, owed) {
     openDialog({
-      html: `<h2>${t('pay_supplier')}</h2><div class="muted">${esc(s.name)} · ${t('you_owe')} ${fmt(Math.max(0, owed))}</div>
+      html: `<h2>${t('pay_supplier')}</h2><div class="muted">${esc(s.name)} · ${t('you_owe')} ${amt(Math.max(0, owed))}</div>
         <label>${t('amount')}<input name="amount" inputmode="decimal" value="${owed > 0 ? esc(M.toInputString(owed)) : ''}"></label>
         <label>${t('note')}<input name="note" autocomplete="off"></label>${foot(t('save'))}`,
       async onSubmit(f) {
