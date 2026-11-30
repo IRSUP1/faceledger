@@ -218,7 +218,8 @@ async function main() {
   const id2 = (await p2.textContent('#licId')).trim();
   if (id2 === installId) throw new Error('new PC got same install id');
   const [chooser] = await Promise.all([p2.waitForEvent('filechooser'), p2.click('#licRestore')]);
-  await chooser.setFiles(BACKUP);
+  // the restore reloads the page: wait for that reload, not for the form that is already on screen
+  await Promise.all([p2.waitForEvent('load', { timeout: 60000 }), chooser.setFiles(BACKUP)]);
   await p2.waitForSelector('#licForm', { timeout: 60000 });
   if ((await p2.textContent('#licId')).trim() !== id2) throw new Error('install id changed by restore');
   ok('restored; this PC keeps its own Install ID ' + id2 + ' and still needs a key');
