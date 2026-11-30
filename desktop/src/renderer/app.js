@@ -2432,7 +2432,7 @@
         <div class="stat good"><b>${fmt(T.collected)}</b><span>${t('rep_collected')}</span></div>
         <div class="stat bad"><b>${fmt(T.credit)}</b><span>${t('rep_credit')}</span></div>
         <div class="stat good"><b>${fmt(T.payments)}</b><span>${t('rep_payments')}</span></div>
-        ${T.cogs > 0 && hasFeature('profit') ? `<div class="stat good"><b>${fmt(T.profit)}</b><span>${t('rep_profit')}${T.billed ? ` · ${Math.round((T.profit / T.billed) * 100)}%` : ''}</span></div>` : ''}
+        ${T.cogs > 0 && hasFeature('profit') ? `<div class="stat good"><b>${fmt(T.profit)}</b><span>${t('rep_profit')}${T.costedRevenue ? ` · ${Math.round((T.profit / T.costedRevenue) * 100)}%` : ''}${T.uncostedRevenue > 0 ? `<small class="muted" style="display:block">${t('rep_profit_note')}</small>` : ''}</span></div>` : ''}
         <div class="stat"><b>${fmtNum(rep.visitors)}</b><span>${t('rep_visitors')} · ${t('rep_new')}: ${fmtNum(rep.newCustomers)}</span></div>
       </div>
       ${T.voidedCount ? `<p class="muted"><small>${t('rep_voided', { n: T.voidedCount })}</small></p>` : ''}
@@ -3572,8 +3572,21 @@
 
   async function setActivity(body) {
     const rows = await call('svc.auditLog', { limit: 300 });
-    body.innerHTML = `<h2>${t('set_activity')}</h2><table><thead><tr><th>${t('col_date')}</th><th>${t('col_staff')}</th><th></th><th>${t('col_details')}</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td style="white-space:nowrap">${fmtDate(r.created_at)}</td><td>${esc(r.staff)}</td><td>${esc(r.action)}</td><td><small class="muted">${esc(r.detail)}</small></td></tr>`).join('')}</tbody></table>`;
+    // one readable block per entry: money as money, a customer's name instead of an id, long text wrapped
+    const MONEY = new Set(['total', 'paid', 'amount', 'due', 'discount', 'roundoff', 'refunded', 'price', 'cost', 'extra', 'limit']);
+    const detail = (raw) => {
+      let o; try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return esc(String(raw || '')); }
+      if (!o || typeof o !== 'object') return esc(String(raw || ''));
+      return Object.entries(o).map(([k, v]) => {
+        if (v == null || v === '') return '';
+        if (/Id$/.test(k) || k === 'id') { const c = S.byId.get(v); return c ? esc(c.name) : ''; }
+        if (MONEY.has(k) && typeof v === 'number') return `${esc(k)} ${amt(v)}`;
+        if (typeof v === 'object') return '';
+        return `${esc(k)} ${esc(String(v).slice(0, 80))}`;
+      }).filter(Boolean).join(' · ');
+    };
+    body.innerHTML = `<h2>${t('set_activity')}</h2><div class="actlog">${rows.length ? '' : `<div class="rep-none">${t('rep_nothing')}</div>`}
+      ${rows.map((r) => `<div class="act"><div class="act-h"><b>${esc(String(r.action || '').replace(/[._]/g, ' '))}</b><small class="muted">${fmtDate(r.created_at)}</small></div><small class="muted">${esc(r.staff || '')}${r.detail ? ' · ' : ''}${detail(r.detail)}</small></div>`).join('')}</div>`;
   }
 
   // ---------- start ----------

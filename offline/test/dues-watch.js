@@ -233,6 +233,16 @@ const FAKE = () => {
       const lv = (await svc('stockLevels'))[zp.id];
       if (lv !== -5) throw new Error('selling at zero stock: level is ' + lv + ', expected -5');
       ok('a product with 0 stock (and below 0) can still be sold; the count goes negative');
+      // profit counts only lines whose cost is known (a line with no cost is not pure profit)
+      const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+      const range = { from: day0.getTime() - 86400000, to: day0.getTime() + 2 * 86400000 };
+      const before = (await svc('report', range)).totals;
+      const cp = await svc('saveProduct', { name: 'Costed biscuit', price: 2000, cost: 1500 });
+      await svc('createSale', { customerId: kz.id, items: [{ product_id: cp.id, name: 'Costed biscuit', qty: 2, price: 2000 }, { name: 'Loose rice no cost', qty: 1, price: 100000 }], paid: 104000 });
+      const after = (await svc('report', range)).totals;
+      if (after.profit - before.profit !== 1000) throw new Error('profit should rise by 10.00 (2 × (20 − 15)), rose by ' + (after.profit - before.profit) / 100);
+      if (after.uncostedRevenue - before.uncostedRevenue !== 100000) throw new Error('uncosted revenue should rise by 1000.00, rose by ' + (after.uncostedRevenue - before.uncostedRevenue) / 100);
+      ok('profit counts only items with a cost price');
     }
     await page.evaluate(async () => { window.__fl.S.catalog = await window.fl.call('svc.listProducts'); });
     await page.click('#nav [data-tab=customers]');

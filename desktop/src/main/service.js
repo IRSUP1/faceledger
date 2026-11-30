@@ -1064,7 +1064,7 @@ class Service {
     const rows = this.db.all("SELECT * FROM entries WHERE deleted = 0 AND type != 'void' AND created_at >= ? AND created_at < ? ORDER BY created_at", from, to).map((e) => this.db.decode('entries', e));
     const staffNames = Object.fromEntries(this.db.all('SELECT id, name FROM staff').map((s) => [s.id, s.name]));
     const custNames = Object.fromEntries(this.db.all('SELECT id, name FROM customers').map((s) => [s.id, s.name]));
-    const t = { sales: 0, billed: 0, cashFromSales: 0, credit: 0, payments: 0, paymentCount: 0, adjustments: 0, returns: 0, refunds: 0, changeBack: 0, discounts: 0, roundoff: 0, cogs: 0, voidedCount: 0 };
+    const t = { sales: 0, billed: 0, cashFromSales: 0, credit: 0, payments: 0, paymentCount: 0, adjustments: 0, returns: 0, refunds: 0, changeBack: 0, discounts: 0, roundoff: 0, cogs: 0, costedRevenue: 0, costedDiscount: 0, voidedCount: 0 };
     const items = new Map(), byStaff = new Map(), byDay = new Map();
     const dayKey = (ts) => new Date(ts + 6 * 3600e3).toISOString().slice(0, 10); // Bangladesh date
     for (const e of rows) {
@@ -1075,14 +1075,21 @@ class Service {
         t.sales++; t.billed += e.total; t.cashFromSales += e.paid; t.credit += e.total - e.paid; t.discounts += e.discount || 0; t.roundoff += e.roundoff || 0;
         st.sales++; st.billed += e.total; st.collected += e.paid;
         d.billed += e.total; d.collected += e.paid; d.credit += e.total - e.paid;
+        // Profit is counted only on lines whose cost price is known. A line with no cost used to count as
+        // pure profit, which made the profit figure (and its %) far too high for shops that enter few costs.
+        let gross = 0, costed = 0;
         for (const it of e.items || []) {
           const k = it.name.trim();
-          const cur = items.get(k) || { name: k, qty: 0, amount: 0, cost: 0, unit: it.unit || '' };
+          const cur = items.get(k) || { name: k, qty: 0, amount: 0, cost: 0, costed: 0, unit: it.unit || '' };
           const lineAmt = Math.round(it.qty * it.price), lineCost = Math.round(it.qty * (it.cost || 0));
           cur.qty += it.qty; cur.amount += lineAmt; cur.cost += lineCost;
+          gross += lineAmt;
+          if (lineCost > 0) { cur.costed += lineAmt; costed += lineAmt; }
           items.set(k, cur);
           t.cogs += lineCost;
         }
+        t.costedRevenue += costed;
+        if (gross > 0 && costed > 0) t.costedDiscount += Math.round(((e.discount || 0) - (e.roundoff || 0)) * (costed / gross)); // the bill discount's share
       } else if (e.type === 'payment') {
         t.payments += e.amount; t.paymentCount++; st.collected += e.amount; d.collected += e.amount;
       } else if (e.type === 'adjust') { t.adjustments += e.amount; if (e.note === '#change-back') t.changeBack += e.amount; }
@@ -1110,7 +1117,7 @@ class Service {
     const cashOut = t.refunds + t.changeBack + expensesTotal; // (change handed back later is cash out of the drawer)
     return {
       from, to,
-      totals: { ...t, collected: cashIn, profit: t.billed - t.cogs, netDueChange: t.credit - t.payments + t.adjustments - (t.returns - t.refunds) },
+      totals: { ...t, collected: cashIn, profit: t.costedRevenue - t.costedDiscount - t.cogs, uncostedRevenue: Math.max(0, t.billed - (t.costedRevenue - t.costedDiscount)), netDueChange: t.credit - t.payments + t.adjustments - (t.returns - t.refunds) },
       cash: { in: cashIn, fromSales: t.cashFromSales, fromDues: t.payments, refunds: t.refunds, changeBack: t.changeBack, expenses: expensesTotal, out: cashOut, net: cashIn - cashOut },
       expenses: expenseRows.map((x) => ({ id: x.id, amount: x.amount, category: x.category, note: x.note, at: x.at, staff: staffNames[x.staff_id] || '' })),
       expensesByCategory: [...expByCat.entries()].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
@@ -1119,7 +1126,7 @@ class Service {
       dueAging: aging,
       newCustomers: customers.filter((c) => c.created_at >= from && c.created_at < to).length,
       visitors: visitors.n, visits: visitors.v,
-      items: [...items.values()].map((i) => ({ ...i, profit: i.amount - i.cost })).sort((a, b) => b.amount - a.amount).slice(0, 30),
+      items: [...items.values()].map((i) => ({ ...i, profit: i.costed - i.cost })).sort((a, b) => b.amount - a.amount).slice(0, 30),
       staff: [...byStaff.values()].sort((a, b) => b.billed - a.billed).map((s) => ({ ...s, photo: (this.db.get('SELECT photo FROM staff WHERE id = ?', s.id || '') || {}).photo || null })),
       days: [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)),
       transactions: rows.map((e) => ({ id: e.id, at: e.created_at, type: e.type, customer: custNames[e.customer_id] || '', total: e.total, paid: e.paid, amount: e.amount, staff: staffNames[e.staff_id] || '', voided: voided.has(e.id), note: e.note })),

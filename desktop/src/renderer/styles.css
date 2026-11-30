@@ -1216,3 +1216,9 @@ html[lang=bn] .debt-tools button{padding:6px 10px;font-size:14px}
 /* English "SMS everyone who owes" is long: the box takes the first row, the two buttons share the second */
 html[lang=en] .debt-tools input,html[lang=en].phone .rep-grid .panel-h:has(input) .debt-tools input{flex:1 0 100%}
 html[lang=en] .debt-tools #smsAll{flex:1 1 auto}
+/* activity log: one wrapped block per entry (it used to be a wide table that ran off the screen) */
+.actlog .act{padding:10px 2px;border-bottom:1px solid var(--line2)}
+.actlog .act-h{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.actlog .act-h b{font-weight:600;text-transform:capitalize;min-width:0;overflow-wrap:anywhere}
+.actlog .act-h small{flex:none;white-space:nowrap}
+.actlog .act>small{display:block;overflow-wrap:anywhere;line-height:1.45}
