@@ -85,6 +85,21 @@ class Session {
     this.locked = false;
     return this.staff;
   }
+  /** Check a PIN without signing anyone in or unlocking (same wrong-PIN limit as logging in). */
+  checkPin(staff, pin, now = Date.now()) {
+    const f = this.failures.get(staff.id) || { n: 0, until: 0 };
+    if (f.until > now) throw err(`Too many wrong PINs. Try again in ${Math.ceil((f.until - now) / 1000)} seconds`, 'locked');
+    if (!staff.active || staff.deleted || !verifyPin(pin, staff.pin_hash)) {
+      f.n++;
+      if (f.n >= MAX_ATTEMPTS) { f.until = now + LOCK_MS; f.n = 0; }
+      this.failures.set(staff.id, f);
+      throw err('Wrong PIN', 'bad_pin');
+    }
+    this.failures.delete(staff.id);
+    return true;
+  }
+  /** Unlock for the user who is already signed in (after a fingerprint check by the phone). */
+  unlockTrusted() { if (this.staff) this.locked = false; }
   lock() { if (this.staff) this.locked = true; }
   logout() { this.staff = null; this.locked = false; }
   permissions() { return Object.fromEntries(Object.keys(PERMS).map((p) => [p, this.can(p)])); }

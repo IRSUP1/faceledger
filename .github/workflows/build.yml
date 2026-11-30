@@ -65,6 +65,9 @@ jobs:
       - name: Phone app - camera sticker QR auto-connect
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/sticker.js
+      - name: Phone app - fingerprint unlock (lock screen, PIN fall-backs, staff permission)
+        working-directory: offline
+        run: xvfb-run -a -s "-screen 0 1366x900x24" node test/fingerprint.js
       - name: Phone app - DVR channels, motion check, watch zone, camera found again after IP change
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/camera-smart.js ../web/test/videos/face_a.mp4

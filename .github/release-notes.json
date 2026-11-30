@@ -74,5 +74,7 @@
   "99": "Profit in Reports now counts only items that have a cost price (it was too high before). The activity log is easier to read on a phone.",
   "100": "Version 1.2.3: numbers in Bangla digits in Bangla mode, 12-hour times in English, tidier report cards, full-width Paid now box, and Log out now asks first.",
   "101": "Small polish: outline icons instead of emoji on the empty screens, so they look the same on every phone.",
-  "102": "Small polish: outline icons instead of emoji on the empty screens, so they look the same on every phone."
+  "102": "Version 1.3.0: unlock with your fingerprint. Turn it on in Settings > Privacy & data > Fingerprint unlock. Your PIN still works, and is asked again after 3 failed tries or a phone restart.",
+  "103": "Version 1.3.0: unlock with your fingerprint. Turn it on in Settings > Privacy & data > Fingerprint unlock. Your PIN still works, and is asked again after 3 failed tries or a phone restart.",
+  "104": "Version 1.3.0: unlock with your fingerprint. Turn it on in Settings > Privacy & data > Fingerprint unlock. Your PIN still works, and is asked again after 3 failed tries or a phone restart."
 }

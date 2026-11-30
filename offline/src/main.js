@@ -17,6 +17,7 @@ import { createGuard, protect } from './guard.js';
 import VaultCrypto from '../../shared/vault-crypto.js';
 import { createBackground, nativeDevice as nativeApp } from './background.js';
 import { createCameraManager } from './cameras.js';
+import { createBiometric } from './biometric.js';
 
 const SELLER = window.FL_SELLER || null; // filled in by the seller's Key Generator
 const VERSION = window.FL_VERSION || 'offline';
@@ -157,6 +158,7 @@ const ready = (async () => {
     seller: SELLER ? { name: SELLER.name || '', phone: SELLER.phone || '' } : null,
   });
   Object.assign(backend.handlers, platformHandlers());
+  createBiometric({ backend }).install(); // fingerprint unlock (phone app)
   protect(backend, createGuard({ db: localDb, seller: SELLER }));
   // Wi-Fi/IP cameras: start/stop readers whenever the camera list changes
   bg = createBackground({ backend, emit });

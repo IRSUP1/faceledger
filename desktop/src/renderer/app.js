@@ -651,10 +651,76 @@
     if (layer.innerHTML) return;
     if (vision && !keepWatching()) vision.stop(); // the phone app keeps watching behind the lock
     const pad = pinPad(async (pin) => { await fl.call('auth.unlock', { pin }); await refreshState(); });
-    layer.innerHTML = `<div class="lockscreen"><div class="card"><h1>${t('locked_title')}</h1><p>${esc(S.app.me.name)}</p>${pad.html}
+    const me = S.app.me;
+    layer.innerHTML = `<div class="lockscreen"><div class="card">
+      <div class="lock-head"><span class="av lock-av">${esc(initials(me.name))}</span><div><b>${esc(me.name)}</b><small>${t('role_' + me.role)} · ${t('locked_title')}</small></div></div>
+      <div id="bioBox"></div>${pad.html}
       <div class="dlg-foot"><button type="button" id="switchUser">${t('switch_user')}</button></div></div></div>`;
     pad.wire(layer);
     $('#switchUser').onclick = () => fl.call('auth.logout').then(refreshState);
+    lockSeq++;
+    bioAuto();
+  }
+
+  // ---------- fingerprint unlock (phone app) ----------
+  // The phone's own sheet asks for the finger; the app never draws a "touch here" picture, because it
+  // cannot know where the sensor is. The PIN pad stays as it is: fingerprint is only a shortcut.
+  const ICON_FP = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .13-5.35 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>';
+  const bioTexts = (title) => ({ title: t(title || 'bio_title'), subtitle: [(S.app.me && S.app.me.name) || '', (S.settings && S.settings.shop && S.settings.shop.name) || (S.app.shop && S.app.shop.name) || ''].filter(Boolean).join(' · '), negative: t('bio_use_pin') });
+  let lockSeq = 0, bioAutoFor = 0, bioBusy = false;
+  async function refreshBio() { try { S.bio = await fl.call('bio.status'); } catch (e) { S.bio = null; } return S.bio; }
+  /** The fingerprint part of the lock card: the button, or why the PIN is needed, or nothing at all. */
+  async function drawBioBox() {
+    if (!$('#bioBox')) return null;
+    const st = await refreshBio();
+    const box = $('#bioBox');
+    if (!box) return st;
+    const mine = !!(st && st.supported && st.enabled && st.allowed);
+    const failed = mine && st.reason === 'failed';
+    const offer = mine && (st.usable || failed); // after a restart / 72 hours the PIN is simply asked: nothing is offered
+    box.innerHTML = `${st && st.supported && st.changed ? `<div class="bio-msg">${t('bio_changed')}</div>` : ''}${failed ? `<div class="bio-msg">${t('bio_failed3')}</div>` : ''}
+      ${offer ? `<button type="button" class="bio-btn" id="bioBtn" ${failed ? 'disabled' : ''}>${ICON_FP}<span>${t('bio_use')}</span></button><div class="bio-or"><span>${t('bio_or_pin')}</span></div>` : ''}`;
+    const b = $('#bioBtn'); if (b && !failed) b.onclick = () => bioTry();
+    return st;
+  }
+  async function bioTry() {
+    if (bioBusy || !S.app.locked || document.hidden) return;
+    bioBusy = true;
+    try {
+      const r = await fl.call('bio.unlock', bioTexts());
+      if (r.result === 'ok') { await refreshState(); return; }
+      if (r.result === 'background') bioAutoFor = 0; // the sheet was never shown: ask when the app is in front again
+      await drawBioBox();
+    } catch (e) { /* the PIN pad is still there */ } finally { bioBusy = false; }
+  }
+  /** Open the phone's fingerprint sheet by itself, once for each time the screen locks. */
+  async function bioAuto() {
+    if (!S.app || !S.app.locked || document.hidden) return;
+    const st = await drawBioBox();
+    if (!st || !st.usable || !S.app.locked || document.hidden || bioAutoFor === lockSeq) return;
+    bioAutoFor = lockSeq;
+    bioTry();
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.app && S.app.locked && S.screen === 'main') bioAuto(); });
+
+  /** Ask for a PIN in a small box. Resolves true when the signed-in user's PIN was right. */
+  function askPin(title, check) {
+    return new Promise((resolve) => {
+      let ok = false;
+      openDialog({
+        html: `<h2>${title}</h2><label>${t('pin')}<input name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" required></label>${foot(t('continue_btn'))}`,
+        onSubmit: async (f) => { await check(f.pin.value); ok = true; },
+        onClose: () => resolve(ok),
+      });
+    });
+  }
+  /** "Ask again for sensitive actions": fingerprint, or the PIN of the user who is signed in. */
+  async function sure() {
+    let r;
+    try { r = await fl.call('bio.confirm', bioTexts('bio_confirm_title')); } catch (e) { return true; } // not the phone app: nothing to ask
+    if (r.result === 'ok') return true;
+    if (r.result === 'cancel' || r.result === 'background' || r.result === 'busy') return false;
+    return askPin(t('bio_confirm_title'), (pin) => fl.call('bio.checkPin', { pin }));
   }
   let idleTimer = null, lastActivity = Date.now();
   function setupIdleLock() {
@@ -1349,12 +1415,12 @@
       case 'changeback': changeBackDialog(c, -d.due); break;
       case 'face': addFaceDialog(c); break;
       case 'edit': editDialog(c); break;
-      case 'adjust': adjustDialog(c); break;
+      case 'adjust': sure().then((ok) => { if (ok) adjustDialog(c); }); break;
       case 'return': returnDialog(c, d.due); break;
       case 'editsale': editSale(b.dataset.id); break;
       case 'stmt': statementDialog(c, d); break;
-      case 'rmface': if (confirm(t('confirm_remove_face', { name: c.name }))) call('svc.removeFace', { id: c.id }).then(() => toast(t('saved'))); break;
-      case 'delete': if (confirm(t('confirm_delete', { name: c.name }))) call('svc.deleteCustomer', { id: c.id }).then(() => { S.current = null; S.detail = null; renderDetail(); }); break;
+      case 'rmface': if (confirm(t('confirm_remove_face', { name: c.name }))) sure().then((ok) => { if (ok) call('svc.removeFace', { id: c.id }).then(() => toast(t('saved'))); }); break;
+      case 'delete': if (confirm(t('confirm_delete', { name: c.name }))) sure().then((ok) => { if (ok) call('svc.deleteCustomer', { id: c.id }).then(() => { S.current = null; S.detail = null; renderDetail(); }); }); break;
       case 'void': voidDialog(b.dataset.id); break;
       case 'print': printEntry(b.dataset.id); break;
     }
@@ -2558,7 +2624,9 @@
   };
   async function renderSettings() {
     const tabs = settingsTabs();
-    if (!tabs.find((x) => x[0] === S.settingsTab)) S.settingsTab = 'about';
+    if (NATIVE) await refreshBio();
+    const bioPage = S.settingsTab === 'fingerprint' && S.bio && S.bio.supported;
+    if (!bioPage && !tabs.find((x) => x[0] === S.settingsTab)) S.settingsTab = 'about';
     $('#v-settings').innerHTML = `<div class="settings ${S.settingsOpen ? 'open' : ''}"><nav class="panel snav">${tabs.map(([k, l]) => `<button data-st="${k}" class="${k === S.settingsTab ? 'on' : ''}"><span class="si">${SET_ICON[k] || SET_ICON.about}</span><span class="sl">${t(l)}</span></button>`).join('')}</nav><section class="panel sbody" id="sbody"></section></div>`;
     $$('[data-st]').forEach((b) => (b.onclick = () => { S.settingsTab = b.dataset.st; S.settingsOpen = true; renderSettings(); backGuard(); }));
     const body = $('#sbody');
@@ -2569,7 +2637,7 @@
       bar.onclick = () => { S.settingsOpen = false; renderSettings(); };
       body.before(bar);
     }
-    const fn = { about: setAbout, shop: setShop, products: setProducts, suppliers: setSuppliers, cameras: setCameras, background: setBackground, recordings: setRecordings, recognition: setRecognition, privacy: setPrivacy, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
+    const fn = { about: setAbout, shop: setShop, products: setProducts, suppliers: setSuppliers, cameras: setCameras, background: setBackground, recordings: setRecordings, recognition: setRecognition, privacy: setPrivacy, fingerprint: setFingerprint, staff: setStaff, sms: setSms, printer: setPrinter, backup: setBackup, activity: setActivity }[S.settingsTab];
     try { await fn(body); } catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   }
   // ---------- phone app: keep running in the background ----------
@@ -3355,7 +3423,7 @@
       <label class="check"><input type="checkbox" name="greetDue" ${r.greetDue !== false ? 'checked' : ''}> ${t('rec_greet_due')}</label>
       ${can('settings.manage') ? `<label>${t('high_due_setting')}<input name="highdue" inputmode="decimal" value="${highDueThreshold() ? esc(M.toInputString(highDueThreshold())) : ''}" placeholder="${t('high_due_off')}"></label>` : ''}
       ${can('settings.manage') ? `<label>${t('round_off_setting')}<select name="roundto">${[['0', t('round_off_none')], ['100', t('round_nearest', { n: '৳1' })], ['500', t('round_nearest', { n: '৳5' })], ['1000', t('round_nearest', { n: '৳10' })]].map(([v, l]) => `<option value="${v}" ${String((S.settings.counter || {}).roundTo || '0') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
-      ${can('settings.manage') ? `<label>${t('idle_lock')}<input name="idle" type="number" min="0" max="240" value="${S.app.local.idleLockMin || 0}"></label>` : ''}
+      ${can('settings.manage') && !(S.bio && S.bio.supported) ? `<label>${t('idle_lock')}<input name="idle" type="number" min="0" max="240" value="${S.app.local.idleLockMin || 0}"></label>` : ''}
       <div><button class="primary">${t('save')}</button></div></form>`;
     const f = $('#recForm');
     f.mode.value = r.mode;
@@ -3375,11 +3443,49 @@
     };
   }
 
+  /** Settings > Privacy & data > Fingerprint unlock (only on a phone with a fingerprint saved). */
+  async function setFingerprint(body) {
+    const st = S.bio || {}, me = S.app.me, owner = me.role === 'owner', canLock = can('settings.manage');
+    const cur = Number(S.app.local.idleLockMin) || 0;
+    const mins = [1, 2, 5, 10]; if (cur && !mins.includes(cur)) mins.push(cur);
+    const sw = (id, on, dis) => `<label class="sw"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}><i></i></label>`;
+    const row = (icon, title, sub, ctl) => `<div class="bio-row"><span class="bi">${icon}</span><div class="bt"><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</div>${ctl}</div>`;
+    const I = (d) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    body.innerHTML = `<h2>${t('bio_page')}</h2><p class="muted" style="margin-top:-6px">${esc(me.name)} (${t('role_' + me.role)}) · ${t('bio_this_phone')}</p>
+      ${st.changed ? `<div class="bio-msg">${t('bio_changed')}</div>` : ''}
+      <div class="bio-rows">
+        ${st.allowed ? row(ICON_FP, t('bio_unlock'), t('bio_unlock_sub'), sw('bioOn', st.enabled)) : ''}
+        ${row(I('<path d="M12 3 5 5.8v5.7c0 4.3 2.9 7.5 7 9 4.1-1.5 7-4.700 7-9V5.800z"/><path d="M12 9v4"/><path d="M12 16v.1"/>'), t('bio_ask'), t('bio_ask_sub'), sw('bioAsk', st.ask))}
+        ${row(I('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'), t('bio_autolock'), '', `<select id="bioLock" ${canLock ? '' : 'disabled'}>${mins.sort((a, b) => a - b).map((m) => `<option value="${m}" ${m === cur ? 'selected' : ''}>${t('bio_after_min', { n: m })}</option>`).join('')}<option value="0" ${cur ? '' : 'selected'}>${t('bio_never')}</option></select>`)}
+        ${owner ? row(I('<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.500c.4-3.300 2.800-5.200 6-5.200s5.600 1.900 6 5.200"/><path d="M15.500 5.600a3.200 3.200 0 0 1 0 5.800"/><path d="M17.500 14.700c2 .7 3.200 2.300 3.500 4.800"/>'), t('bio_staff'), t('bio_staff_sub'), sw('bioStaff', st.allowStaff)) : ''}
+      </div>
+      <div class="bio-note"><b>${t('bio_note1')}</b><small>${t('bio_note1_sub')}</small></div>
+      <div class="bio-note"><b>${t('bio_note2')}</b><small>${t('bio_note2_sub')}</small></div>`;
+    const again = async () => { await refreshBio(); if (S.settingsTab === 'fingerprint') renderSettings(); };
+    const on = $('#bioOn');
+    if (on) on.onchange = async () => {
+      if (!on.checked) { await call('bio.disable'); toast(t('bio_off_done')); return again(); }
+      on.checked = false; // stays off until the PIN and one fingerprint check both pass
+      let res = null;
+      await askPin(t('bio_unlock'), async (pin) => { res = await fl.call('bio.enable', { pin, ...bioTexts() }); });
+      if (res && res.result === 'ok') toast(t('bio_on_done'));
+      else if (res && res.result !== 'cancel' && res.result !== 'usePin') toast(t('bio_on_failed'), 'bad');
+      again();
+    };
+    $('#bioAsk').onchange = async (e) => {
+      const want = e.target.checked;
+      if (!want && !(await sure())) { e.target.checked = true; return; } // switching the extra check off is itself a sensitive action
+      await call('bio.setAsk', { on: want }); again();
+    };
+    const lk = $('#bioLock'); if (lk && canLock) lk.onchange = async () => { await saveLocal({ idleLockMin: Math.max(0, +lk.value || 0) }); setupIdleLock(); toast(t('saved')); };
+    const stf = $('#bioStaff'); if (stf) stf.onchange = async () => { await call('bio.allowStaff', { on: stf.checked }); await refreshState(); again(); };
+  }
   async function setPrivacy(body) {
     const retention = (S.settings && S.settings.privacy && S.settings.privacy.faceRetentionMonths) || '12';
     const canManage = can('settings.manage');
     const months = [['0', t('retention_off')], ['6', t('months_n', { n: 6 })], ['12', t('months_n', { n: 12 })], ['24', t('months_n', { n: 24 })]];
     body.innerHTML = `<h2>${t('set_privacy')}</h2>
+      ${S.bio && S.bio.supported ? `<button type="button" class="bio-link" id="bioOpen"><span class="bi">${ICON_FP}</span><span class="bl"><b>${t('bio_page')}</b><small>${t(S.bio.enabled ? 'bio_state_on' : 'bio_state_off')}</small></span><i>›</i></button>` : ''}
       <div class="form">
         <label class="check"><input type="checkbox" id="hideAmt" ${amountsHidden() ? 'checked' : ''}> ${t('hide_amounts')}</label>
         <small class="muted" style="margin-top:-6px">${t('hide_amounts_hint')}</small>
@@ -3400,6 +3506,7 @@
       ${OFFLINE ? '<div id="vaultBox"></div>' : ''}
       <p class="muted" style="margin-top:18px"><small>${t('privacy_law_note')}</small></p>`;
     if (OFFLINE) renderVault();
+    const bo = $('#bioOpen'); if (bo) bo.onclick = () => { S.settingsTab = 'fingerprint'; S.settingsOpen = true; renderSettings(); backGuard(); };
     const dav = $('#delAllVisits');
     if (dav) {
       fl.call('svc.visitCount').then((n) => { const el = $('#visitCountTx'); if (el) el.textContent = t('visit_history_count', { n }); }).catch(() => {});
@@ -3416,7 +3523,7 @@
     const ret = $('#ret');
     if (ret && canManage) ret.onchange = async () => { S.settings = await call('svc.saveSettings', { key: 'privacy', value: { faceRetentionMonths: ret.value } }); toast(t('saved')); };
     const pn = $('#purgeNow');
-    if (pn) pn.onclick = async () => { const r = await call('privacy.purgeNow'); toast(r.purged ? t('purged_toast', { n: r.purged }) : t('purged_none')); reloadCustomers(); reloadDetail(); };
+    if (pn) pn.onclick = async () => { if (!(await sure())) return; const r = await call('privacy.purgeNow'); toast(r.purged ? t('purged_toast', { n: r.purged }) : t('purged_none')); reloadCustomers(); reloadDetail(); };
   }
 
   async function renderVault() {
@@ -3566,18 +3673,18 @@
       ${can('reports.view') ? `<div class="cam-cfg" style="margin-top:16px"><b>${t('export_data')}</b><p class="muted" style="margin:0">${t('export_hint')}</p>
         <div class="actions"><button id="xJson">${t('export_json')}</button><button id="xCustCsv">${t('export_customers_csv')}</button><button id="xTxCsv">${t('export_tx_csv')}</button></div></div>` : ''}`;
     $('#bExp').onclick = async () => { const p = await call('backup.export'); if (p) toast(t('saved')); if (OFFLINE) { S.backup = await fl.call('backup.status'); renderSettings(); renderBanners(); } };
-    $('#bImp').onclick = () => call('backup.restore', {});
+    $('#bImp').onclick = async () => { if (await sure()) call('backup.restore', {}); };
     const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
     on('#aChoose', async () => { try { await fl.call('backup.auto.choose'); await refreshBackup(); if (S.backup.auto.folder) toast(t('auto_done', { folder: S.backup.auto.folder })); } catch (e) { if (!/abort/i.test((e && (e.name + e.message)) || '')) toast(e.message, 'bad'); } });
     on('#aNow', async () => { await call('backup.auto.run'); await refreshBackup(); toast(t('auto_done', { folder: S.backup.auto.folder })); });
     on('#aResume', async () => { await call('backup.auto.resume'); await refreshBackup(); });
     on('#aOff', async () => { await call('backup.auto.off'); await refreshBackup(); });
-    $$('[data-b]', body).forEach((b) => (b.onclick = () => { if (confirm(t('backup_restore_confirm', { name: b.dataset.b }))) call('backup.restore', { name: b.dataset.b }); }));
+    $$('[data-b]', body).forEach((b) => (b.onclick = async () => { if (confirm(t('backup_restore_confirm', { name: b.dataset.b })) && (await sure())) call('backup.restore', { name: b.dataset.b }); }));
     const today = toDateInput(Date.now());
     const saveText = (name, content, ext) => fl.call('file.saveText', { name, content, ext });
-    on('#xJson', async () => { const d = await call('svc.exportData'); await saveText(`faceledger-export-${today}.json`, JSON.stringify(d, null, 2), 'json'); toast(t('saved')); });
-    on('#xCustCsv', async () => { const d = await call('svc.exportData'); const rows = [['name', 'phone', 'due', 'credit_limit', 'tags', 'last_visit'], ...d.customers.map((c) => [c.name, c.phone, c.due / 100, c.credit_limit / 100, c.tags, c.last_visit ? toDateInput(c.last_visit) : ''])]; await saveText(`faceledger-customers-${today}.csv`, toCsv(rows), 'csv'); toast(t('saved')); });
-    on('#xTxCsv', async () => { const d = await call('svc.exportData'); const nm = Object.fromEntries(d.customers.map((c) => [c.id, c.name])); const rows = [['date', 'customer', 'type', 'bill', 'paid', 'note'], ...d.entries.map((e) => [toDateInput(e.at), nm[e.customer_id] || '', e.type, (e.total || e.amount || 0) / 100, (e.paid || 0) / 100, e.note])]; await saveText(`faceledger-transactions-${today}.csv`, toCsv(rows), 'csv'); toast(t('saved')); });
+    on('#xJson', async () => { if (!(await sure())) return; const d = await call('svc.exportData'); await saveText(`faceledger-export-${today}.json`, JSON.stringify(d, null, 2), 'json'); toast(t('saved')); });
+    on('#xCustCsv', async () => { if (!(await sure())) return; const d = await call('svc.exportData'); const rows = [['name', 'phone', 'due', 'credit_limit', 'tags', 'last_visit'], ...d.customers.map((c) => [c.name, c.phone, c.due / 100, c.credit_limit / 100, c.tags, c.last_visit ? toDateInput(c.last_visit) : ''])]; await saveText(`faceledger-customers-${today}.csv`, toCsv(rows), 'csv'); toast(t('saved')); });
+    on('#xTxCsv', async () => { if (!(await sure())) return; const d = await call('svc.exportData'); const nm = Object.fromEntries(d.customers.map((c) => [c.id, c.name])); const rows = [['date', 'customer', 'type', 'bill', 'paid', 'note'], ...d.entries.map((e) => [toDateInput(e.at), nm[e.customer_id] || '', e.type, (e.total || e.amount || 0) / 100, (e.paid || 0) / 100, e.note])]; await saveText(`faceledger-transactions-${today}.csv`, toCsv(rows), 'csv'); toast(t('saved')); });
   }
 
   async function setActivity(body) {

@@ -20,6 +20,7 @@ const DEFAULT_LOCAL = {
   recognition: { threshold: 0.5, margin: 0.04, mode: 'fast', intervalMs: 250, visitGapMin: 2, passSec: 10, summaryAt: '21:00', sound: true, minFace: 45, learn: true },
   statsOff: false, // anonymous usage stats to the developer (opt-out); only active if the build has an endpoint
   idleLockMin: 0,
+  bioAllowStaff: false, // phone app, this device only: staff (not just the owner) may unlock with a fingerprint
   printer: { deviceName: '', silent: false, paper: '80mm', autoPrint: false },
   bridgeHost: { enabled: false }, // desktop only: share this PC's CCTV cameras with phones/tablets
   hideAmounts: false, // device-only: don't show due amounts on screen, so onlookers can't read them
@@ -139,6 +140,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
         if (!(k in DEFAULT_LOCAL)) continue;
         if (adminOnly.includes(k)) sess.require('cameras.manage');
         if (k === 'idleLockMin') sess.require('settings.manage');
+        if (k === 'bioAllowStaff' && !(sess.staff && !sess.locked && sess.staff.role === 'owner')) throw Object.assign(new Error('Only the owner can change this'), { code: 'forbidden' });
         cur[k] = a[k];
       }
       cur.hideAmounts = !!cur.hideAmounts;
