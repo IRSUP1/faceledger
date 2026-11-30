@@ -1121,7 +1121,7 @@
     if (!el) return;
     const start = new Date(); start.setHours(0, 0, 0, 0);
     const list = S.customers.filter((c) => c.last_visit && c.last_visit >= start.getTime()).sort((a, b) => b.last_visit - a.last_visit).slice(0, 100);
-    el.innerHTML = list.length ? list.map((c) => `<div class="arr" data-open="${esc(c.id)}"><small class="muted" style="width:64px">${fmtTime(c.last_visit)}</small>${avatar(c)}<span class="n">${esc(c.name)}</span>
+    el.innerHTML = list.length ? list.map((c) => `<div class="arr" data-open="${esc(c.id)}"><small class="muted">${fmtTime(c.last_visit)}</small>${avatar(c)}<span class="n">${esc(c.name)}</span>
       <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') : `<div class="empty"><span class="ico">🚶</span>${t('arrivals_empty')}</div>`;
   }
 
@@ -1228,10 +1228,10 @@
         ${can('sale.create') ? `<button class="primary big" data-act="sale" ${ro ? 'disabled' : ''}>${t('new_sale')}<kbd>S</kbd></button>` : ''}
         ${can('payment.create') ? `<button class="big" data-act="pay">${t('receive_payment')}<kbd>P</kbd></button>` : ''}
         ${can('payment.create') && due < 0 ? `<button data-act="changeback" class="primary">${t('change_give_back')}</button>` : ''}
-        ${can('payment.create') && due > 0 ? `<button data-act="promise">${t(d.promise ? 'promise_change' : 'promise_set')}</button>` : ''}
-        ${can('sms.send') && due > 0 ? `<button data-act="sms" ${ro && !OFFLINE ? 'disabled' : ''}>${OFFLINE ? t('due_reminder') : t('sms_reminder')}<kbd>R</kbd></button>` : ''}
+        <div class="tiles">${can('payment.create') && due > 0 ? `<button data-act="promise">${t(d.promise ? 'promise_change' : 'act_promise')}</button>` : ''}
+        ${can('sms.send') && due > 0 ? `<button data-act="sms" ${ro && !OFFLINE ? 'disabled' : ''}>${OFFLINE ? t('act_remind') : t('sms_reminder')}<kbd>R</kbd></button>` : ''}
         ${can('customer.face') ? `<button data-act="face" ${ro ? 'disabled' : ''}>${t('add_face')}<kbd>F</kbd></button>` : ''}
-        ${can('customer.edit') ? `<button data-act="edit">${t('edit')}<kbd>E</kbd></button>` : ''}
+        ${can('customer.edit') ? `<button data-act="edit">${t('edit')}<kbd>E</kbd></button>` : ''}</div>
         <div class="menu"><button data-act="menu">${t('more')} ▾</button><div class="menu-list">${PHONE ? `<div class="menu-title">${esc(c.name)}</div>` : ''}${more}${PHONE ? `<button data-act="menuclose" class="menu-cancel">${t('cancel')}</button>` : ''}</div></div>
       </div>
       <div class="seg" role="tablist"><button data-act="view" data-view="account" class="${S.custView !== 'report' ? 'on' : ''}">${t('cv_account')}</button><button data-act="view" data-view="report" class="${S.custView === 'report' ? 'on' : ''}">${t('cv_report')}</button></div>
@@ -1869,6 +1869,7 @@
         $('#qsToggle').onclick = () => {
           gridOpen = grid.classList.contains('hidden');
           grid.classList.toggle('hidden', !gridOpen);
+          $('#qsToggle').classList.toggle('on', gridOpen);
           if (gridOpen) { scan.value = ''; hideSug(sug); drawGrid(); } else drawSug(sug, scan.value, true);
         };
         scan.addEventListener('input', () => {
@@ -2439,7 +2440,7 @@
           <div class="scroll">${!rep.debtors.length ? `<div class="rep-none">${t('rep_no_debtors')}</div>` : ''}${rep.debtors.map((d) => `<div class="debt-row" data-open="${esc(d.id)}">${avatar(S.byId.get(d.id) || d, 'av sm')}
             <div class="dn"><b>${esc(d.name)}</b><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></div>
             <strong class="plus">${fmt(d.due)}</strong>
-            <div class="da">${can('payment.create') ? `<button type="button" class="dpay" data-rpay="${esc(d.id)}">${t('receive_payment')}</button>` : ''}${can('sms.send') ? `<button type="button" data-rsms="${esc(d.id)}">💬 ${t('due_reminder')}</button>` : ''}</div></div>`).join('')}</div></section>
+            <div class="da">${can('payment.create') ? `<button type="button" class="dpay" data-rpay="${esc(d.id)}">${t('receive_payment')}</button>` : ''}${can('sms.send') ? `<button type="button" data-rsms="${esc(d.id)}">💬 ${t('act_remind')}</button>` : ''}</div></div>`).join('')}</div></section>
         ${rep.days.length > 1 ? `<section class="panel"><div class="panel-h"><h3>${t('rep_daily')}</h3></div><div class="scroll"><table><thead><tr><th>${t('day')}</th><th class="num">${t('rep_billed')}</th><th class="num">${t('rep_collected')}</th><th class="num">${t('rep_credit')}</th></tr></thead>
           <tbody>${rep.days.map((d) => `<tr><td>${fmtDate(new Date(d.day + 'T00:00:00').getTime(), { day: 'numeric', month: 'short', weekday: 'short' })}</td><td class="num">${fmt(d.billed, false)}</td><td class="num">${fmt(d.collected, false)}</td><td class="num">${fmt(d.credit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('rep_items')}</h3></div><div class="scroll">${!rep.items.length ? none : ''}<table><tbody>${rep.items.map((i) => `<tr><td>${prodImg(prodOf(i), 'sm')}${esc(i.name)}<div class="bar"><i style="width:${(i.amount / maxItem) * 100}%"></i></div></td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td></tr>`).join('')}</tbody></table></div></section>
@@ -2527,10 +2528,28 @@
       ['staff', 'set_staff', can('staff.manage')], ['sms', 'set_sms', can('settings.manage')], ['printer', 'set_printer', can('cameras.manage')], ['backup', 'set_backup', can('backup.manage')], ['activity', 'set_activity', can('settings.manage')]];
     return tabs.filter((x) => x[2]);
   }
+  // thin outline icons for the settings menu (drawn in the text colour)
+  const sIcon = (d) => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const SET_ICON = {
+    about: sIcon('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6v.1"/>'),
+    shop: sIcon('<path d="M4 9.5 5.2 4h13.6L20 9.5"/><path d="M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M5.5 12v8h13v-8"/><path d="M10 20v-4.5h4V20"/>'),
+    products: sIcon('<path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4"/><path d="M12 11v10"/><path d="m8 5 8 4"/>'),
+    suppliers: sIcon('<path d="M2.5 6h11v10h-11z"/><path d="M13.5 9.5h4l3.5 3.5v3h-7.5"/><circle cx="7" cy="17.5" r="1.9"/><circle cx="17" cy="17.5" r="1.9"/>'),
+    cameras: sIcon('<path d="M3.5 8h3.2l1.6-2.5h7.4L17.3 8h3.2v11h-17z"/><circle cx="12" cy="13.2" r="3.4"/>'),
+    recognition: sIcon('<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8"/><path d="M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8"/><path d="M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16"/><path d="M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M9 10v.1"/><path d="M15 10v.1"/><path d="M9 14.5c.8.9 1.8 1.3 3 1.3s2.200-.4 3-1.300"/>'),
+    privacy: sIcon('<path d="M12 3 5 5.8v5.7c0 4.300 2.900 7.500 7 9 4.100-1.500 7-4.700 7-9V5.800z"/><path d="m9.200 12 2 2 3.600-3.800"/>'),
+    staff: sIcon('<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.5c.4-3.300 2.800-5.200 6-5.200s5.600 1.900 6 5.200"/><path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8"/><path d="M17.5 14.700c2 .7 3.200 2.300 3.500 4.800"/>'),
+    sms: sIcon('<path d="M4 5h16v11.5H9.500L5 20v-3.500H4z"/><path d="M8 9.500h8"/><path d="M8 12.700h5"/>'),
+    printer: sIcon('<path d="M7 8.500V4h10v4.500"/><path d="M4 8.500h16v8h-3"/><path d="M7 16.500H4"/><path d="M7 13.500h10V20H7z"/>'),
+    backup: sIcon('<path d="M7 18.500a4.300 4.300 0 0 1-.6-8.500 5.800 5.800 0 0 1 11.200 1.300 3.700 3.700 0 0 1-.4 7.200"/><path d="M12 19.500v-7"/><path d="m9 15 3-3 3 3"/>'),
+    activity: sIcon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5.300l3.300 2"/>'),
+    background: sIcon('<path d="M12 4v8"/><path d="M7.2 6.800a7 7 0 1 0 9.600 0"/>'),
+    recordings: sIcon('<path d="M3.500 7h11v10h-11z"/><path d="m14.500 10.500 6-3v9l-6-3"/>'),
+  };
   async function renderSettings() {
     const tabs = settingsTabs();
     if (!tabs.find((x) => x[0] === S.settingsTab)) S.settingsTab = 'about';
-    $('#v-settings').innerHTML = `<div class="settings ${S.settingsOpen ? 'open' : ''}"><nav class="panel snav">${tabs.map(([k, l]) => `<button data-st="${k}" class="${k === S.settingsTab ? 'on' : ''}">${t(l)}</button>`).join('')}</nav><section class="panel sbody" id="sbody"></section></div>`;
+    $('#v-settings').innerHTML = `<div class="settings ${S.settingsOpen ? 'open' : ''}"><nav class="panel snav">${tabs.map(([k, l]) => `<button data-st="${k}" class="${k === S.settingsTab ? 'on' : ''}"><span class="si">${SET_ICON[k] || SET_ICON.about}</span><span class="sl">${t(l)}</span></button>`).join('')}</nav><section class="panel sbody" id="sbody"></section></div>`;
     $$('[data-st]').forEach((b) => (b.onclick = () => { S.settingsTab = b.dataset.st; S.settingsOpen = true; renderSettings(); backGuard(); }));
     const body = $('#sbody');
     if (PHONE) {

@@ -66,5 +66,7 @@
   "91": "Background watching is more reliable: the app now checks every minute that it is still watching and restarts itself if Android closed it or it stopped responding.",
   "92": "Dark mode: the Scan button and other labels that did not show are now readable; faint grey text in light mode is darker. Background watching checks itself every minute.",
   "93": "New sale: typing in the search box always lists the matching products with pictures, even when the Products list is open. Dark-mode labels that did not show are fixed.",
-  "94": "New sale: typing in the search box always lists the matching products with pictures, even when the Products list is open. Dark-mode labels that did not show are fixed."
+  "94": "New sale: typing in the search box always lists the matching products with pictures, even when the Products list is open. Dark-mode labels that did not show are fixed.",
+  "95": "Version 1.2.1: a new look. Navy and amber colours, clearer fonts for English and Bangla, rounder cards and buttons, a simpler Settings menu with icons, and a tidier customer page.",
+  "96": "Version 1.2.1: a new look. Navy and amber colours, clearer fonts for English and Bangla, rounder cards and buttons, a simpler Settings menu with icons, and a tidier customer page."
 }

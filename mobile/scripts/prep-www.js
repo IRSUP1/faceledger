@@ -69,4 +69,6 @@ if (process.env.FL_BUILD) {
 fs.rmSync(WWW, { recursive: true, force: true });
 fs.mkdirSync(WWW, { recursive: true });
 fs.writeFileSync(path.join(WWW, 'index.html'), page);
+// the fonts (also embedded in the page) and their licence texts
+fs.cpSync(path.join(ROOT, 'offline', 'fonts'), path.join(WWW, 'fonts'), { recursive: true });
 console.log(`www/index.html ready — ${mode}; trial ${trialDays} days; contact "${name} ${phone}"; stats ${statsUrl ? 'ON' : 'off'}.`);
