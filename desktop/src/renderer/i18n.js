@@ -246,7 +246,7 @@
     cr_items_h: 'Items bought', cr_times: 'Times', cr_last: 'Last',
     act_promise: 'Promise', act_remind: 'Remind',
     today_sold: 'Sold today', credit_owed: 'Total due', rep_sales_n: '{n} sales',
-    rep_profit_note: 'only on items with a cost price',
+    rep_profit_note: 'only on items with a cost price', logout_q: 'Log out?',
     rep_nothing: 'Nothing in this period yet.', rep_no_debtors: 'Nobody owes money. 🎉',
     cam_qr_photo: 'Scan sticker from a photo', cam_qr_photo_short: 'QR from photo', cam_qr_photo_none: 'No QR code could be read in this photo. Use a sharp, close photo of the sticker.',
     cam_qr: 'Scan the sticker on the camera', cam_qr_title: 'Connecting the camera', cam_qr_read: 'Sticker read: {brand} camera, password found', cam_qr_trying: 'Found {n} cameras on this Wi-Fi. Trying the sticker’s code on each…',
@@ -269,14 +269,14 @@
 
   const bn = {
     app_name: 'ফেসলেজার',
-    act_title: 'এই কম্পিউটার চালু করুন', act_intro: 'আপনার ফেসলেজার প্রদানকারীর দেওয়া দোকান কোড ও অ্যাক্টিভেশন কী লিখুন।',
-    act_code: 'দোকান কোড', act_key: 'অ্যাক্টিভেশন কী', act_pc: 'এই কম্পিউটারের নাম', act_btn: 'চালু করুন', act_working: 'চালু হচ্ছে…',
+    act_title: 'এই ডিভাইস চালু করুন', act_intro: 'আপনার ফেসলেজার প্রদানকারীর দেওয়া দোকান কোড ও অ্যাক্টিভেশন কী লিখুন।',
+    act_code: 'দোকান কোড', act_key: 'অ্যাক্টিভেশন কী', act_pc: 'এই ডিভাইসের নাম', act_btn: 'চালু করুন', act_working: 'চালু হচ্ছে…',
     act_server: 'সার্ভার', setup_title: 'মালিকের অ্যাকাউন্ট তৈরি করুন', setup_intro: 'মালিক কর্মী যোগ করতে, সেটিংস বদলাতে ও রিপোর্ট দেখতে পারবেন। মনে রাখার মতো একটি পিন দিন।',
     your_name: 'আপনার নাম', pin: 'পিন (৪–৮ সংখ্যা)', pin_confirm: 'আবার পিন দিন', pin_mismatch: 'পিন মেলেনি', create: 'তৈরি করুন',
     login_title: 'কাউন্টারে কে আছেন?', login_pin: 'পিন দিন', login_btn: 'লগ ইন', locked_title: 'স্ক্রিন লক করা', unlock: 'খুলুন', switch_user: 'অন্য ব্যবহারকারী',
     nav_counter: 'কাউন্টার', nav_customers: 'ক্রেতা', nav_reports: 'রিপোর্ট', nav_settings: 'সেটিংস',
     lock: 'লক', logout: 'লগ আউট', role_owner: 'মালিক', role_manager: 'ম্যানেজার', role_cashier: 'ক্যাশিয়ার',
-    sync_ok: 'সিঙ্ক হয়েছে {ago}', sync_syncing: 'সিঙ্ক হচ্ছে…', sync_offline: 'অফলাইন — {n}টি বাকি', sync_error: 'সিঙ্কে সমস্যা', sync_revoked: 'কম্পিউটার সরানো হয়েছে', sync_idle: 'এখনও সিঙ্ক হয়নি',
+    sync_ok: 'সিঙ্ক হয়েছে {ago}', sync_syncing: 'সিঙ্ক হচ্ছে…', sync_offline: 'অফলাইন — {n}টি বাকি', sync_error: 'সিঙ্কে সমস্যা', sync_revoked: 'ডিভাইস সরানো হয়েছে', sync_idle: 'এখনও সিঙ্ক হয়নি',
     lic_grace: 'সাবস্ক্রিপশন: {n} দিনের মধ্যে নবায়ন করুন', lic_readonly: 'সাবস্ক্রিপশন শেষ — বিক্রি বন্ধ আছে', lic_offline_soon: 'ফেসলেজার চালু রাখতে শীঘ্রই ইন্টারনেটে যুক্ত হন',
     lic_suspended: 'অ্যাকাউন্ট স্থগিত — প্রদানকারীর সাথে যোগাযোগ করুন', lic_revoked: 'এই কম্পিউটারটি দোকানের অ্যাকাউন্ট থেকে সরানো হয়েছে', lic_days: '{n} দিন বাকি',
     clock_wrong: 'এই কম্পিউটারের ঘড়ি {n} মিনিট ভুল। তারিখ ও সময় ঠিক করুন।',
@@ -335,7 +335,7 @@
     printer: 'প্রিন্টার', printer_default: 'সিস্টেম ডিফল্ট', paper: 'কাগজ', silent_print: 'জিজ্ঞাসা ছাড়াই প্রিন্ট', auto_print: 'প্রতিটি বিক্রির পর রসিদ প্রিন্ট',
     backup_auto: 'এই কম্পিউটারে প্রতিদিন নিজে থেকে ব্যাকআপ হয় এবং ১৪ দিন রাখা হয়। কম্পিউটার অনলাইনে থাকলে আপনার তথ্য সার্ভারেও নিরাপদে থাকে।',
     backup_export: 'ব্যাকআপ ফাইল সেভ করুন…', backup_restore_file: 'ফাইল থেকে ফিরিয়ে আনুন…', backup_restore: 'ফিরিয়ে আনুন', backup_restore_confirm: '{name} ফিরিয়ে আনবেন? অ্যাপ রিস্টার্ট হবে। অন্য কম্পিউটারের পরিবর্তন আবার সিঙ্ক হয়ে আসবে।',
-    about_version: 'সংস্করণ {v}', about_device: 'এই কম্পিউটার', about_shop: 'দোকান', about_valid: 'সাবস্ক্রিপশন মেয়াদ', sync_now: 'এখনই সিঙ্ক', open_logs: 'লগ ফাইল খুলুন', pending: 'আপলোডের অপেক্ষায়',
+    about_version: 'সংস্করণ {v}', about_device: 'এই ডিভাইস', about_shop: 'দোকান', about_valid: 'সাবস্ক্রিপশন মেয়াদ', sync_now: 'এখনই সিঙ্ক', open_logs: 'লগ ফাইল খুলুন', pending: 'আপলোডের অপেক্ষায়',
     lang: 'ভাষা',
     perm_denied: 'আপনার পদে এটি বদলানো যায় না।',
     err_generic: 'কিছু একটা সমস্যা হয়েছে',
@@ -348,7 +348,7 @@
     not_personalised: 'ফেসলেজারের এই কপিটি বিক্রেতা প্রস্তুত করেননি। আপনার ফেসলেজার বিক্রেতার কাছ থেকে কপি নিন।',
     seller_contact: 'বিক্রেতা', renew_key: 'নতুন লাইসেন্স কী দিন', lic_expiring: 'আপনার কী-এর মেয়াদ {n} দিনে শেষ হবে। নতুন কী-এর জন্য {seller}-এর সাথে যোগাযোগ করুন।', lic_clock: 'এই কম্পিউটারের তারিখ আগের ব্যবহারের চেয়েও পেছনে। তারিখ ও সময় ঠিক করুন — ততক্ষণ বিক্রি বন্ধ থাকবে।',
     key_valid_until: 'কী-এর মেয়াদ', keys_applied: 'দেওয়া কী', key_pill: 'কী: {n} দিন বাকি', key_pill_trial: 'ট্রায়াল: {n} দিন বাকি', key_pill_expired: 'কী-এর মেয়াদ শেষ',
-    restore_first: 'অন্য কম্পিউটার থেকে আসছেন? ব্যাকআপ ফিরিয়ে আনুন', backup_reminder: 'তথ্যের ব্যাকআপ রাখুন — শেষ ব্যাকআপ: {when}।', backup_now: 'এখনই ব্যাকআপ',
+    restore_first: 'অন্য ডিভাইস থেকে আসছেন? ব্যাকআপ ফিরিয়ে আনুন', backup_reminder: 'তথ্যের ব্যাকআপ রাখুন — শেষ ব্যাকআপ: {when}।', backup_now: 'এখনই ব্যাকআপ',
     wa_send: 'হোয়াটসঅ্যাপ', sms_app: 'এসএমএস অ্যাপ', reminder_offline: 'হোয়াটসঅ্যাপ বা এসএমএস অ্যাপে বার্তা লেখা অবস্থায় খুলবে (হোয়াটসঅ্যাপে ইন্টারনেট লাগবে)।', reminders_list: 'তাগাদা পাঠান',
     cctv_offline_hint: 'পরামর্শ: রাউটারে প্রতিটি ওয়াই-ফাই ক্যামেরার জন্য স্থায়ী IP ঠিকানা (DHCP reservation) দিন, তাহলে বিদ্যুৎ চলে গেলেও ঠিকানা বদলাবে না। ডিভিআর/এনভিআর-কে HDMI আউটপুট ও ইউএসবি ক্যাপচার কার্ড দিয়েও যুক্ত করা যায়।',
     backup_offline: 'আপনার তথ্য শুধু এই কম্পিউটারের ব্রাউজারে আছে। ব্রাউজারের তথ্য মুছলে বা কম্পিউটার নষ্ট হলে সব মুছে যাবে — নিয়মিত ব্যাকআপ ফাইল রাখুন (পেনড্রাইভ বা গুগল ড্রাইভে)।',
@@ -506,6 +506,7 @@
     act_promise: 'দেওয়ার কথা', act_remind: 'তাগাদা',
     today_sold: 'আজ বিক্রি', credit_owed: 'মোট বাকি', rep_sales_n: '{n}টি বিক্রি',
     rep_profit_note: 'শুধু কেনা দাম দেওয়া পণ্যে',
+    logout_q: 'লগ আউট করবেন?',
     rep_nothing: 'এই সময়ে এখনো কিছু নেই।', rep_no_debtors: 'কারও কাছে বাকি নেই। 🎉',
     cam_qr_photo: 'ছবি থেকে স্টিকার স্ক্যান করুন', cam_qr_photo_short: 'ছবি থেকে QR', cam_qr_photo_none: 'এই ছবিতে কোনো QR কোড পড়া যায়নি। স্টিকারের কাছ থেকে তোলা পরিষ্কার ছবি দিন।',
     cam_qr: 'ক্যামেরার স্টিকার স্ক্যান করুন', cam_qr_title: 'ক্যামেরা যুক্ত করা হচ্ছে', cam_qr_read: 'স্টিকার পড়া হয়েছে: {brand} ক্যামেরা, পাসওয়ার্ড পাওয়া গেছে', cam_qr_trying: 'এই ওয়াই-ফাইতে {n}টি ক্যামেরা পাওয়া গেছে। প্রতিটিতে স্টিকারের কোড চেষ্টা করা হচ্ছে…',
@@ -553,15 +554,26 @@
     const word = h < 4 ? 'রাত' : h < 6 ? 'ভোর' : h < 12 ? 'সকাল' : h < 15 ? 'দুপুর' : h < 18 ? 'বিকাল' : h < 20 ? 'সন্ধ্যা' : 'রাত';
     return word + ' ' + FLMoney.asciiToBnDigits((h % 12 || 12) + ':' + String(m).padStart(2, '0'));
   }
+  // English clock time: 12-hour with AM/PM ("4:33 PM")
+  function enTime(ts) {
+    const d = new Date(ts), h = d.getHours();
+    return (h % 12 || 12) + ':' + String(d.getMinutes()).padStart(2, '0') + ' ' + (h < 12 ? 'AM' : 'PM');
+  }
+  /** A number or short text with digits, in the digits of the language (Bangla digits in Bangla). */
+  const digits = (x) => (lang === 'bn' ? FLMoney.asciiToBnDigits(String(x)) : String(x));
   function fmtDate(ts, o) {
     const withTime = !o || o.hour !== undefined;
     if (lang === 'bn' && withTime) {
       const { hour, minute, ...dateOnly } = o || { day: 'numeric', month: 'short', year: 'numeric' };
       return new Intl.DateTimeFormat('bn-BD', dateOnly).format(ts) + ', ' + bnTime(ts);
     }
-    return new Intl.DateTimeFormat(locale(), o || { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ts);
+    if (withTime) {
+      const { hour, minute, ...dateOnly } = o || { day: 'numeric', month: 'short', year: 'numeric' };
+      return new Intl.DateTimeFormat(locale(), dateOnly).format(ts) + ', ' + enTime(ts);
+    }
+    return new Intl.DateTimeFormat(locale(), o).format(ts);
   }
-  const fmtTime = (ts) => (lang === 'bn' ? bnTime(ts) : new Intl.DateTimeFormat(locale(), { hour: 'numeric', minute: '2-digit' }).format(ts));
+  const fmtTime = (ts) => (lang === 'bn' ? bnTime(ts) : enTime(ts));
   const fmtNum = (n) => new Intl.NumberFormat(locale(), { maximumFractionDigits: 3 }).format(n);
-  root.I18N = { t, setLang, getLang, ago, fmtDate, fmtTime, fmtNum, locale, missing, dict };
+  root.I18N = { t, setLang, getLang, ago, fmtDate, fmtTime, fmtNum, digits, locale, missing, dict };
 })(window);

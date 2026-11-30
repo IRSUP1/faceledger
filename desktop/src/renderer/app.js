@@ -1,7 +1,7 @@
 /* FaceLedger desktop UI */
 (function () {
   'use strict';
-  const { t, ago, fmtDate, fmtTime, fmtNum } = I18N;
+  const { t, ago, fmtDate, fmtTime, fmtNum, digits } = I18N;
   const M = FLMoney;
   const esc = Receipts.esc;
   const $ = (s, el = document) => el.querySelector(s);
@@ -347,7 +347,10 @@
         : `<span>${esc(a.me.name)} · <small>${t('role_' + a.me.role)}</small></span><button id="lockBtn">${t('lock')}</button><button id="logoutBtn">${t('logout')}</button>`);
     $('#helpBtn').onclick = openHelp;
     $('#lockBtn').onclick = () => fl.call('auth.lock').then(refreshState);
-    $('#logoutBtn').onclick = () => fl.call('auth.logout').then(refreshState);
+    $('#logoutBtn').onclick = () => openDialog({
+      html: `<h2>${t('logout_q')}</h2>${foot(t('logout'))}`,
+      onSubmit: async () => { await fl.call('auth.logout'); await refreshState(); },
+    });
     const it = $('#installTop');
     if (it) fl.call('app.canInstall').then((ok) => { it.classList.toggle('hidden', !ok); it.onclick = () => fl.call('app.install').then(updateChrome); }).catch(() => {});
     renderSyncPill(); renderBanners(); renderLock();
@@ -625,7 +628,7 @@
     const nb = $('#nav [data-tab=settings]'); if (nb) nb.classList.toggle('dot', left > 0);
     let snoozed = 0; try { snoozed = +localStorage.getItem('fl.setupSnooze') || 0; } catch (e) { /* storage off */ }
     const strip = left && Date.now() > snoozed
-      ? `<button type="button" class="setup-strip" id="setupOpen"><span class="ring">${left}</span><span class="tx">${t(left === 1 ? 'fin_left_1' : 'fin_left', { n: left })}</span><span class="chev">›</span></button>` : '';
+      ? `<button type="button" class="setup-strip" id="setupOpen"><span class="ring">${digits(left)}</span><span class="tx">${t(left === 1 ? 'fin_left_1' : 'fin_left', { n: left })}</span><span class="chev">›</span></button>` : '';
     el.innerHTML = out.map(([k, h]) => `<div class="banner ${k}">${h}</div>`).join('') + strip;
     const so = $('#setupOpen'); if (so) so.onclick = setupSheet;
     const ub = $('#updBtn'); if (ub) ub.onclick = () => fl.call('app.installUpdate');
@@ -885,6 +888,7 @@
   }
   setInterval(() => { if ([...S.rec.values()].some((r) => r.on)) $$('#recBar .rec-btn.on').forEach((b) => { const r = S.rec.get(b.dataset.rec); const tm = $('.rec-time', b); if (r && r.on && tm) tm.textContent = clock(Date.now() - r.since); }); }, 1000);
 
+  const ICON_USER = '<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.6-4 3.600-6 7.500-6s6.900 2 7.500 6"/></svg>';
   const fmtDateTime = (ts) => fmtDate(ts, { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + fmtTime(ts);
   async function setRecordings(body) {
     body.innerHTML = `<h2>${t('set_recordings')}</h2><p class="muted">${t('rec_loading')}</p>`;
@@ -1149,7 +1153,7 @@
     const hasCam = (S.app.local.cameras || []).some((c) => c.enabled);
     const hasCust = S.customers.length > 0;
     if (!S.hideGettingStarted && (!hasShop || !hasCam || !hasCust)) {
-      const step = (done, n, title, sub, goto) => `<div class="gs-step ${done ? 'done' : ''}"><div class="gs-num">${done ? '✓' : n}</div>
+      const step = (done, n, title, sub, goto) => `<div class="gs-step ${done ? 'done' : ''}"><div class="gs-num">${done ? '✓' : digits(n)}</div>
         <div class="b"><b>${title}</b><small>${sub}</small></div>${done ? `<span class="chip clear">${t('gs_done_lbl')}</span>` : goto ? `<button data-goto="${goto}">${t('gs_open')}</button>` : ''}</div>`;
       return `<div class="gs"><div style="text-align:center"><span class="ico">👋</span><h2>${t('gs_title')}</h2><p class="sub">${t('gs_sub')}</p></div>
         ${step(hasShop, 1, t('gs_shop'), t('gs_shop_s'), can('settings.manage') ? 'shop' : '')}
@@ -1176,7 +1180,7 @@
   function detailHtml() {
     const d = S.detail;
     if (!d || !S.current) {
-      if (S.tab === 'customers') return `<div class="empty"><span class="ico">👤</span>${t('select_customer')}</div>`;
+      if (S.tab === 'customers') return `<div class="empty"><span class="ico">${ICON_USER}</span>${t('select_customer')}</div>`;
       return counterIdleHtml();
     }
     const c = { ...d.customer, has_photo: d.customer.photo ? 1 : 0 };
@@ -1397,7 +1401,7 @@
     el.innerHTML = shown.length ? shown.map((c) => `<div class="row ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}">${avatar(c)}
       <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' ? `<span class="avoidtx">${c.due > 0 && c.promise_at && c.promise_at < Date.now() ? t('promise_missed') + ' · ' : ''}${seenLine(c.seen_since, c.last_paid, c.passed_since)}${c.reminded_at ? ' · ' + remindedLine(c.reminded_at) : ''}</span>` : esc(c.phone || '')}${c.faces ? '' : `${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' || c.phone ? ' · ' : ''}<span class="noface">${t('no_face').split('—')[0].trim()}</span>`}</small></div></div>
       ${S.sort === 'avoid' && can('sms.send') && c.phone ? `<button class="remind1" data-remind1="${esc(c.id)}" title="${t('due_reminder')}">💬</button>` : ''}<span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
-      : `<div class="empty"><span class="ico">${all.length ? '🔍' : '👤'}</span>${S.sort === 'avoid' && all.length ? t('avoid_none') : all.length ? t('no_matches') : t('no_customers')}</div>`;
+      : `<div class="empty"><span class="ico">${all.length ? '🔍' : ICON_USER}</span>${S.sort === 'avoid' && all.length ? t('avoid_none') : all.length ? t('no_matches') : t('no_customers')}</div>`;
   }
 
   function updateHeldBadge() {
@@ -1734,7 +1738,8 @@
         <div class="grid2"><label>${t('discount')}<input name="discount" inputmode="decimal" placeholder="0" autocomplete="off"></label><label>${t('method')}${methodSelect()}</label></div>
         <div class="sumrow" id="roundRow" style="display:none"><span>${t('round_off')}</span><b id="sRound">${fmt(0)}</b></div>
         <div class="sumrow"><span><b>${t('total')}</b></span><b id="sTotal">${fmt(0)}</b></div>
-        <label>${t('paid_now')}<div class="paidrow"><input name="paid" inputmode="decimal"><button type="button" id="pFull">${t('full')}</button><button type="button" id="pNone">${t('none')}</button></div></label>
+        <label>${t('paid_now')}<input name="paid" inputmode="decimal"></label>
+        <div class="paidbtns"><button type="button" id="pFull">${t('full')}</button><button type="button" id="pNone">${t('none')}</button></div>
         <div class="sumrow"><span id="sDueL">${t('added_to_due')}</span><b id="sDue" class="plus">${fmt(0)}</b></div>
         <div id="sExtra" class="extra-note hidden"></div>
         <div id="creditWarn" style="color:var(--warn);font-size:13.5px"></div>
@@ -2429,11 +2434,11 @@
         <div class="stat hero bad"><span>${t('rep_outstanding')}</span><b>${fmt(rep.outstanding)}</b><small>${t('owing', { n: fmtNum(S.customers.filter((c) => c.due > 0).length) })}</small></div>
       </div>
       <div class="cards">
-        <div class="stat good"><b>${fmt(T.collected)}</b><span>${t('rep_collected')}</span></div>
-        <div class="stat bad"><b>${fmt(T.credit)}</b><span>${t('rep_credit')}</span></div>
-        <div class="stat good"><b>${fmt(T.payments)}</b><span>${t('rep_payments')}</span></div>
-        ${T.cogs > 0 && hasFeature('profit') ? `<div class="stat good"><b>${fmt(T.profit)}</b><span>${t('rep_profit')}${T.costedRevenue ? ` · ${Math.round((T.profit / T.costedRevenue) * 100)}%` : ''}${T.uncostedRevenue > 0 ? `<small class="muted" style="display:block">${t('rep_profit_note')}</small>` : ''}</span></div>` : ''}
-        <div class="stat"><b>${fmtNum(rep.visitors)}</b><span>${t('rep_visitors')} · ${t('rep_new')}: ${fmtNum(rep.newCustomers)}</span></div>
+        <div class="stat good"><span>${t('rep_collected')}</span><b>${fmt(T.collected)}</b></div>
+        <div class="stat bad"><span>${t('rep_credit')}</span><b>${fmt(T.credit)}</b></div>
+        <div class="stat good"><span>${t('rep_payments')}</span><b>${fmt(T.payments)}</b></div>
+        ${T.cogs > 0 && hasFeature('profit') ? `<div class="stat good"><span>${t('rep_profit')}</span><b>${fmt(T.profit)}</b><small>${T.costedRevenue ? digits(Math.round((T.profit / T.costedRevenue) * 100)) + '%' : ''}${T.uncostedRevenue > 0 ? `${T.costedRevenue ? ' · ' : ''}${t('rep_profit_note')}` : ''}</small></div>` : ''}
+        <div class="stat"><span>${t('rep_visitors')}</span><b>${fmtNum(rep.visitors)}</b><small>${t('rep_new')}: ${fmtNum(rep.newCustomers)}</small></div>
       </div>
       ${T.voidedCount ? `<p class="muted"><small>${t('rep_voided', { n: T.voidedCount })}</small></p>` : ''}
       <div class="rep-grid">
@@ -2453,7 +2458,7 @@
         ${anal && anal.totalVisits ? (() => {
           const maxH = Math.max(1, ...anal.footfallHour), maxD = Math.max(1, ...anal.footfallDay);
           const days = [t('dow_sun'), t('dow_mon'), t('dow_tue'), t('dow_wed'), t('dow_thu'), t('dow_fri'), t('dow_sat')];
-          const hourBars = anal.footfallHour.map((v, h) => `<div class="ffb" title="${h}:00 — ${v}"><i style="height:${Math.round((v / maxH) * 100)}%"></i><span>${h % 6 === 0 ? h : ''}</span></div>`).join('');
+          const hourBars = anal.footfallHour.map((v, h) => `<div class="ffb" title="${h}:00 — ${v}"><i style="height:${Math.round((v / maxH) * 100)}%"></i><span>${h % 6 === 0 ? digits(h) : ''}</span></div>`).join('');
           const dayBars = anal.footfallDay.map((v, i) => `<div class="ffb" title="${days[i]} — ${v}"><i style="height:${Math.round((v / maxD) * 100)}%"></i><span>${days[i]}</span></div>`).join('');
           return `<section class="panel"><div class="panel-h"><h3>${t('footfall')}</h3><small class="muted">${t('total_visits')}: ${fmtNum(anal.totalVisits)}</small></div>
             <div class="ffwrap"><div class="ffttl">${t('by_hour')}</div><div class="ffchart">${hourBars}</div><div class="ffttl">${t('by_day')}</div><div class="ffchart">${dayBars}</div></div></section>`;
@@ -2665,7 +2670,7 @@
         <div class="scroll"><table class="prodtbl"><thead><tr><th>${t('product')}</th><th class="num">${t('stock')}</th><th class="num">${t('cost')}</th><th class="num">${t('price')}</th><th class="num">${t('margin')}</th><th></th></tr></thead><tbody>
         ${ps.map((p) => { const stk = (S.stock && S.stock[p.id]) || 0; const low = p.reorder > 0 && stk * 1000 <= p.reorder; return `<tr class="${p.active === 0 ? 'archived' : ''}" data-id="${esc(p.id)}"><td>${prodImg(p)}<b>${esc(p.name)}</b>${p.unit ? ` <small class="muted">/${esc(p.unit)}</small>` : ''}${p.barcode ? `<br><small class="muted mono">${esc(p.barcode)}</small>` : ''}${p.active === 0 ? ` <span class="chip tag">${t('archived')}</span>` : ''}</td>
           <td class="num ${low ? 'low' : ''}">${fmtNum(stk)}${low ? ` <span class="chip owes">${t('low')}</span>` : ''}</td>
-          <td class="num">${p.cost ? fmt(p.cost, false) : '—'}</td><td class="num">${p.price ? fmt(p.price, false) : '—'}</td><td class="num">${margin(p) != null ? margin(p) + '%' : '—'}</td>
+          <td class="num">${p.cost ? fmt(p.cost, false) : '—'}</td><td class="num">${p.price ? fmt(p.price, false) : '—'}</td><td class="num">${margin(p) != null ? digits(margin(p)) + '%' : '—'}</td>
           <td class="rowact"><button data-edit="${esc(p.id)}" class="ghost sm">${t('edit')}</button></td></tr>`; }).join('')}
         </tbody></table></div></section>`).join('')}`;
     $('#addProd').onclick = () => productDialog(null);
@@ -2859,7 +2864,8 @@
         <div><button type="button" id="addRow">${t('add_item')}</button></div>
         <label>${t('expiry_date')} <small class="muted">(${t('optional')})</small><input name="expiry" type="date"></label>
         <div class="sumrow"><span><b>${t('total')}</b></span><b id="sTotal">${fmt(0)}</b></div>
-        <label>${t('paid_now')}<div class="paidrow"><input name="paid" inputmode="decimal"><button type="button" id="pFull">${t('full')}</button><button type="button" id="pNone">${t('none')}</button></div></label>
+        <label>${t('paid_now')}<input name="paid" inputmode="decimal"></label>
+        <div class="paidbtns"><button type="button" id="pFull">${t('full')}</button><button type="button" id="pNone">${t('none')}</button></div>
         <div class="sumrow"><span>${t('added_to_owed')}</span><b id="sOwe" class="plus">${fmt(0)}</b></div>
         <label>${t('note')}<input name="note" autocomplete="off"></label>${foot(t('save'))}`,
       onOpen(f) {
@@ -3349,7 +3355,7 @@
       <div><button class="primary">${t('save')}</button></div></form>`;
     const f = $('#recForm');
     f.mode.value = r.mode;
-    const thv = () => { $('#thv').textContent = (+f.threshold.value).toFixed(2); };
+    const thv = () => { $('#thv').textContent = digits((+f.threshold.value).toFixed(2)); };
     f.threshold.oninput = thv; thv();
     f.onsubmit = async (e) => {
       e.preventDefault();
@@ -3582,7 +3588,7 @@
         if (/Id$/.test(k) || k === 'id') { const c = S.byId.get(v); return c ? esc(c.name) : ''; }
         if (MONEY.has(k) && typeof v === 'number') return `${esc(k)} ${amt(v)}`;
         if (typeof v === 'object') return '';
-        return `${esc(k)} ${esc(String(v).slice(0, 80))}`;
+        return `${esc(k)} ${esc(typeof v === 'number' ? digits(v) : String(v).slice(0, 80))}`;
       }).filter(Boolean).join(' · ');
     };
     body.innerHTML = `<h2>${t('set_activity')}</h2><div class="actlog">${rows.length ? '' : `<div class="rep-none">${t('rep_nothing')}</div>`}

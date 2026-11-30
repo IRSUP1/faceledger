@@ -72,5 +72,6 @@
   "97": "Version 1.2.2: small layout fixes. Amounts never split from the ৳ sign, the \"no face saved\" note stays in one piece, the Reports debtor tools fit on one row, and product chips show properly in dark mode.",
   "98": "Clearer wording in Bangla and English: one word for money owed (বাকি / due), simpler everyday words, and \"device\" instead of \"PC\".",
   "99": "Profit in Reports now counts only items that have a cost price (it was too high before). The activity log is easier to read on a phone.",
-  "100": "Profit in Reports now counts only items that have a cost price (it was too high before). The activity log is easier to read on a phone."
+  "100": "Version 1.2.3: numbers in Bangla digits in Bangla mode, 12-hour times in English, tidier report cards, full-width Paid now box, and Log out now asks first.",
+  "101": "Version 1.2.3: numbers in Bangla digits in Bangla mode, 12-hour times in English, tidier report cards, full-width Paid now box, and Log out now asks first."
 }

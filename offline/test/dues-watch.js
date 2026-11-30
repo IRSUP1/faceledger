@@ -495,6 +495,14 @@ const FAKE = () => {
     await page.click('#zoomDlg'); await sleep(300);
     if (await page.evaluate(() => document.getElementById('zoomDlg').open)) throw new Error('enlarged customer photo did not close');
     ok('a tap on a customer photo shows it big; a tap closes it');
+    // log out asks first; Cancel stays signed in. English times are 12-hour; Bangla numbers use Bangla digits
+    await page.click('#logoutBtn');
+    await page.waitForSelector('#dlg[open] .dlg-foot button.primary');
+    await page.click('#dlg [data-close]'); await sleep(300);
+    if (!(await page.$('#v-reports .hero2'))) throw new Error('Cancel on "Log out?" should stay signed in');
+    const fmts = await page.evaluate(() => { const at = new Date(2026, 10, 30, 16, 33).getTime(), was = window.I18N.getLang(); window.I18N.setLang('en'); const en = window.I18N.fmtTime(at); window.I18N.setLang('bn'); const bn = [window.I18N.digits(25) + '%', window.I18N.fmtNum(1234)]; window.I18N.setLang(was); return { en, bn }; });
+    if (fmts.en !== '4:33 PM' || fmts.bn[0] !== '২৫%' || /[0-9]/.test(fmts.bn[1])) throw new Error('number/time formats: ' + JSON.stringify(fmts));
+    ok('log out asks first; English time is 4:33 PM; Bangla numbers use Bangla digits');
     // sales and credit first: two large tiles, a debtor's row has one-tap "Receive payment", the counter shows today's line
     const hero = await page.evaluate(() => [...document.querySelectorAll('#v-reports .hero2 .stat.hero b')].map((x) => x.textContent.trim()));
     if (hero.length !== 2 || !/\d/.test(hero[0]) || !/\d/.test(hero[1])) throw new Error('report hero tiles: ' + JSON.stringify(hero));

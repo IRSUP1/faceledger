@@ -1222,3 +1222,17 @@ html[lang=en] .debt-tools #smsAll{flex:1 1 auto}
 .actlog .act-h b{font-weight:600;text-transform:capitalize;min-width:0;overflow-wrap:anywhere}
 .actlog .act-h small{flex:none;white-space:nowrap}
 .actlog .act>small{display:block;overflow-wrap:anywhere;line-height:1.45}
+
+/* ---- 1.2.3 polish ---- */
+/* Reports: every card is label, big number, sub-text */
+.stat{display:flex;flex-direction:column;gap:3px}
+.stat span,html.phone .stat span{order:0;font-size:14px;font-weight:500;color:var(--muted);line-height:1.35}
+.stat b,html.phone .stat b{order:1;margin:0;font-size:24px;line-height:1.2}
+.stat small{order:2;font-size:13.5px;color:var(--muted);line-height:1.35}
+.stat.hero b,html.phone .stat.hero b{font-size:27px}
+.stat.hero.bad span,.stat.hero.bad small{color:var(--due);opacity:.9}
+/* New sale: "Paid in full" / "Nothing paid" on their own row under a full-width box */
+.paidbtns{display:flex;gap:8px;margin:-4px 0 10px}
+.paidbtns button{flex:1 1 0;min-width:0;min-height:44px;font-size:14.5px;white-space:nowrap}
+/* empty states: an outline icon that looks the same on every phone */
+.empty .ico svg{display:block;margin:0 auto;color:var(--muted);opacity:.8}
