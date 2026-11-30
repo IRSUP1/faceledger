@@ -888,7 +888,11 @@
   }
   setInterval(() => { if ([...S.rec.values()].some((r) => r.on)) $$('#recBar .rec-btn.on').forEach((b) => { const r = S.rec.get(b.dataset.rec); const tm = $('.rec-time', b); if (r && r.on && tm) tm.textContent = clock(Date.now() - r.since); }); }, 1000);
 
-  const ICON_USER = '<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.6-4 3.600-6 7.500-6s6.900 2 7.500 6"/></svg>';
+  // outline icons for empty states (the same on every phone, unlike emoji)
+  const ICON_USER = '<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.6-4 3.6-6 7.5-6s6.9 2 7.5 6"/></svg>';
+  const ICON_SEARCH = '<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.500 4.500"/></svg>';
+  const ICON_DOOR = '<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V4.500A1.500 1.500 0 0 1 7.500 3h9A1.500 1.500 0 0 1 18 4.500V21"/><path d="M3.500 21h17"/><path d="M14.500 12v.1"/></svg>';
+  const ICON_FACE = '<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5.500A1.500 1.500 0 0 1 5.500 4H8"/><path d="M16 4h2.500A1.500 1.500 0 0 1 20 5.500V8"/><path d="M20 16v2.500a1.500 1.500 0 0 1-1.500 1.500H16"/><path d="M8 20H5.500A1.500 1.500 0 0 1 4 18.500V16"/><path d="M9 10v.1"/><path d="M15 10v.1"/><path d="M9 14.500c.8.9 1.800 1.300 3 1.300s2.200-.4 3-1.300"/></svg>';
   const fmtDateTime = (ts) => fmtDate(ts, { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + fmtTime(ts);
   async function setRecordings(body) {
     body.innerHTML = `<h2>${t('set_recordings')}</h2><p class="muted">${t('rec_loading')}</p>`;
@@ -1127,7 +1131,7 @@
     const start = new Date(); start.setHours(0, 0, 0, 0);
     const list = S.customers.filter((c) => c.last_visit && c.last_visit >= start.getTime()).sort((a, b) => b.last_visit - a.last_visit).slice(0, 100);
     el.innerHTML = list.length ? list.map((c) => `<div class="arr" data-open="${esc(c.id)}"><small class="muted">${fmtTime(c.last_visit)}</small>${avatar(c)}<span class="n">${esc(c.name)}</span>
-      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') : `<div class="empty"><span class="ico">🚶</span>${t('arrivals_empty')}</div>`;
+      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') : `<div class="empty"><span class="ico">${ICON_DOOR}</span>${t('arrivals_empty')}</div>`;
   }
 
   async function showCustomer(id, live, flash) {
@@ -1155,13 +1159,13 @@
     if (!S.hideGettingStarted && (!hasShop || !hasCam || !hasCust)) {
       const step = (done, n, title, sub, goto) => `<div class="gs-step ${done ? 'done' : ''}"><div class="gs-num">${done ? '✓' : digits(n)}</div>
         <div class="b"><b>${title}</b><small>${sub}</small></div>${done ? `<span class="chip clear">${t('gs_done_lbl')}</span>` : goto ? `<button data-goto="${goto}">${t('gs_open')}</button>` : ''}</div>`;
-      return `<div class="gs"><div style="text-align:center"><span class="ico">👋</span><h2>${t('gs_title')}</h2><p class="sub">${t('gs_sub')}</p></div>
+      return `<div class="gs"><div style="text-align:center"><span class="ico">${ICON_FACE}</span><h2>${t('gs_title')}</h2><p class="sub">${t('gs_sub')}</p></div>
         ${step(hasShop, 1, t('gs_shop'), t('gs_shop_s'), can('settings.manage') ? 'shop' : '')}
         ${step(hasCam, 2, t('gs_camera'), t(PHONE ? 'gs_camera_s_phone' : 'gs_camera_s'), can('cameras.manage') ? 'cameras' : '')}
         ${step(hasCust, 3, t('gs_first'), t('gs_first_s'), '')}
         <div class="gs-hide"><button data-gs-dismiss>${t('gs_hide')}</button></div></div>`;
     }
-    return `<div class="empty"><span class="ico">👋</span><b>${t('waiting')}</b><br>${t('waiting_hint')}</div>`;
+    return `<div class="empty"><span class="ico">${ICON_FACE}</span><b>${t('waiting')}</b><br>${t('waiting_hint')}</div>`;
   }
   function openHelp() {
     const sec = (h, b) => `<h3>${t(h)}</h3><p>${t(b)}</p>`;
@@ -1401,7 +1405,7 @@
     el.innerHTML = shown.length ? shown.map((c) => `<div class="row ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}">${avatar(c)}
       <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' ? `<span class="avoidtx">${c.due > 0 && c.promise_at && c.promise_at < Date.now() ? t('promise_missed') + ' · ' : ''}${seenLine(c.seen_since, c.last_paid, c.passed_since)}${c.reminded_at ? ' · ' + remindedLine(c.reminded_at) : ''}</span>` : esc(c.phone || '')}${c.faces ? '' : `${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' || c.phone ? ' · ' : ''}<span class="noface">${t('no_face').split('—')[0].trim()}</span>`}</small></div></div>
       ${S.sort === 'avoid' && can('sms.send') && c.phone ? `<button class="remind1" data-remind1="${esc(c.id)}" title="${t('due_reminder')}">💬</button>` : ''}<span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
-      : `<div class="empty"><span class="ico">${all.length ? '🔍' : ICON_USER}</span>${S.sort === 'avoid' && all.length ? t('avoid_none') : all.length ? t('no_matches') : t('no_customers')}</div>`;
+      : `<div class="empty"><span class="ico">${all.length ? ICON_SEARCH : ICON_USER}</span>${S.sort === 'avoid' && all.length ? t('avoid_none') : all.length ? t('no_matches') : t('no_customers')}</div>`;
   }
 
   function updateHeldBadge() {
