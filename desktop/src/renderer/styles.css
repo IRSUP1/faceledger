@@ -1200,8 +1200,8 @@ html.phone .cust .actions .menu>button,html.phone[data-theme="dark"] .cust .acti
 .row .n .muted small{white-space:normal}
 .row .noface{white-space:nowrap;display:inline-block}
 /* Reports > Customers who owe: the minimum-due box, "SMS all debtors" and CSV share one row */
-.debt-tools{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;flex:1 0 100%;min-width:0}
-.debt-tools input,html.phone .rep-grid .panel-h:has(input) .debt-tools input{flex:1 1 0;min-width:0;width:auto!important;min-height:42px}
+.debt-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:1 0 100%;min-width:0}
+.debt-tools input,html.phone .rep-grid .panel-h:has(input) .debt-tools input{flex:1 1 96px;min-width:96px;width:auto!important;min-height:42px}
 .debt-tools button,html.phone .rep-grid .panel-h:has(input) .debt-tools button{flex:none;min-height:42px;padding:6px 10px;font-size:14px;white-space:nowrap}
 .debt-tools input{padding-left:10px;padding-right:6px;font-size:14px}
 html[lang=bn] .debt-tools button{padding:6px 10px;font-size:14px}
@@ -1210,3 +1210,9 @@ html[lang=bn] .debt-tools button{padding:6px 10px;font-size:14px}
 [data-theme="dark"] .chips button,html.phone[data-theme="dark"] .chips button{background:var(--soft);color:var(--ink);border:none}
 .chips button:hover,[data-theme="dark"] .chips button:hover{background:var(--line)}
 [data-theme="dark"] .chips button.on{background:var(--accent);color:var(--on-accent)}
+/* "Paid in full" / "Nothing paid" sit beside the Paid-now box */
+.paidrow input{flex:1 1 0;min-width:72px}
+.paidrow button,html.phone .paidrow button{flex:none;padding-left:10px;padding-right:10px;font-size:14px;white-space:nowrap}
+/* English "SMS everyone who owes" is long: the box takes the first row, the two buttons share the second */
+html[lang=en] .debt-tools input,html[lang=en].phone .rep-grid .panel-h:has(input) .debt-tools input{flex:1 0 100%}
+html[lang=en] .debt-tools #smsAll{flex:1 1 auto}

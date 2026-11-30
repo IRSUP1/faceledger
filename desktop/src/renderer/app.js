@@ -1057,7 +1057,7 @@
     try {
       const bn = (S.lang || 'en') === 'bn';
       let text = (bn ? 'স্বাগতম, ' : 'Welcome, ') + c.name;
-      if (c.due > 0 && r.greetDue) text += bn ? `। বকেয়া ${Math.round(c.due / 100)} টাকা।` : `. Due ${Math.round(c.due / 100)} taka.`;
+      if (c.due > 0 && r.greetDue) text += bn ? `। বাকি ${Math.round(c.due / 100)} টাকা।` : `. Due ${Math.round(c.due / 100)} taka.`;
       const u = new SpeechSynthesisUtterance(text);
       u.lang = bn ? 'bn-BD' : 'en-US'; u.rate = 0.95;
       const v = speechSynthesis.getVoices().find((x) => x.lang === u.lang) || speechSynthesis.getVoices().find((x) => x.lang.startsWith(bn ? 'bn' : 'en'));

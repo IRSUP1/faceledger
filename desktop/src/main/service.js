@@ -18,7 +18,7 @@ const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
 const DEFAULT_SETTINGS = {
   shop: { name: '', address: '', phone: '', receiptFooter: 'ধন্যবাদ / Thank you!' },
   sms: {
-    template_bn: 'প্রিয় {name}, {shop} এ আপনার বকেয়া {due}। অনুগ্রহ করে পরিশোধ করুন। ধন্যবাদ।',
+    template_bn: 'প্রিয় {name}, {shop} এ আপনার বাকি {due}। অনুগ্রহ করে পরিশোধ করুন। ধন্যবাদ।',
     template_en: 'Dear {name}, your due at {shop} is {due}. Please pay at your convenience. Thank you.',
     lang: 'bn',
   },
