@@ -111,6 +111,10 @@ const FAKE = () => {
     const scr = await page.evaluate(() => ({ title: document.querySelector('#dlg h2').textContent, due: document.querySelector('.rm-due b').textContent, num: document.querySelector('.rm-num b').textContent, sms: document.getElementById('smsGo').getAttribute('href'), wa: document.getElementById('waGo').getAttribute('href'), waText: document.getElementById('waGo').textContent.trim(), callH: Math.round(document.getElementById('rmCall').getBoundingClientRect().height), hs: document.getElementById('dlgForm').scrollWidth > document.getElementById('dlgForm').clientWidth + 1 }));
     if (scr.title !== 'Remind — Karim' || !/1,500/.test(scr.due) || scr.num !== '01711223344' || scr.callH !== 58 || scr.hs) throw new Error('reminder screen: ' + JSON.stringify(scr));
     if (!/^sms:\+8801711223344\?body=/.test(scr.sms) || !/^https:\/\/wa\.me\/8801711223344\?text=/.test(scr.wa) || scr.waText !== 'WhatsApp') throw new Error('message links: ' + JSON.stringify(scr));
+    // the WhatsApp button: the logo image at 20px, 8px before the word, on one line beside SMS
+    const waBtn = () => page.evaluate(() => { const a = document.getElementById('waGo'), im = a.querySelector('img.wa-logo'), sp = a.querySelector('span'), sm = document.getElementById('smsGo'); if (!im) return null; const r = im.getBoundingClientRect(), w = sp.getBoundingClientRect(); return { loaded: im.complete && im.naturalWidth === 96 && im.naturalHeight === 96, w: Math.round(r.width), h: Math.round(r.height), gap: Math.round(w.left - r.right), word: sp.textContent, sameLine: Math.abs((r.top + r.height / 2) - (w.top + w.height / 2)) < 3, beside: Math.abs(a.getBoundingClientRect().top - sm.getBoundingClientRect().top) < 2, fits: a.scrollWidth <= a.clientWidth + 1 && a.getBoundingClientRect().right <= innerWidth, data: im.src.slice(0, 22) }; });
+    let wb = await waBtn();
+    if (!wb || !wb.loaded || wb.w !== 20 || wb.h !== 20 || wb.gap !== 8 || wb.word !== 'WhatsApp' || !wb.sameLine || !wb.beside || !wb.fits || wb.data !== 'data:image/png;base64,') throw new Error('WhatsApp button logo: ' + JSON.stringify(wb));
     await sleep(700); await page.screenshot({ path: path.join(OUT, 'rm-screen.png') });
     await page.click('#smsGo'); await sleep(400);
     u = await urls();
@@ -128,6 +132,7 @@ const FAKE = () => {
     if ((await urls()).length !== n0) throw new Error('no number -> nothing may be opened');
     const dis = await page.evaluate(() => ({ note: document.querySelector('#dlg .bio-msg').textContent, call: document.getElementById('rmCall').disabled, sms: getComputedStyle(document.getElementById('smsGo')).pointerEvents, op: getComputedStyle(document.getElementById('waGo')).opacity }));
     if (!/no mobile number/.test(dis.note) || !dis.call || dis.sms !== 'none' || dis.op !== '0.35') throw new Error('no-number state: ' + JSON.stringify(dis));
+    wb = await waBtn(); if (!wb || !wb.loaded || wb.w !== 20) throw new Error('the logo should also show on the disabled button: ' + JSON.stringify(wb));
     await sleep(700); await page.screenshot({ path: path.join(OUT, 'rm-nonumber.png') });
     await page.fill('#rmPhone', '12345'); await page.click('#rmSave');
     await page.waitForFunction(() => /valid mobile number/.test(document.getElementById('rmErr').textContent));
@@ -166,8 +171,19 @@ const FAKE = () => {
     await page.click(row('Karim') + ' [data-rsms]'); await page.waitForSelector('#dlg[open] #rmCall');
     if (await page.evaluate(() => document.getElementById('dlgForm').scrollWidth > document.getElementById('dlgForm').clientWidth + 1)) throw new Error('Bangla reminder screen scrolls sideways');
     cut = await overflow('#dlg button, #dlg a, #dlg b, #dlg span'); if (cut.length) throw new Error('cut off on the Bangla reminder screen: ' + cut.join(' | '));
+    wb = await waBtn(); if (!wb || !wb.loaded || wb.w !== 20 || wb.gap !== 8 || !wb.sameLine || !wb.beside || !wb.fits) throw new Error('WhatsApp button logo (Bangla, dark): ' + JSON.stringify(wb));
     await sleep(700); await page.screenshot({ path: path.join(OUT, 'rm-screen-bn.png') });
     ok('Bangla + dark at 390 px: three buttons on one row, reminder screen fits');
+    await page.click('#dlg .rm-close'); await sleep(300);
+    for (const [lang, theme] of [['bn', 'light'], ['en', 'dark']]) {
+      await page.evaluate(([l, t]) => window.fl.call('local.set', { lang: l, theme: t }), [lang, theme]); await sleep(600);
+      await reports();
+      await page.click(row('Karim') + ' [data-rsms]'); await page.waitForSelector('#dlg[open] #rmCall');
+      wb = await waBtn(); if (!wb || !wb.loaded || wb.w !== 20 || wb.gap !== 8 || !wb.sameLine || !wb.beside || !wb.fits) throw new Error(`WhatsApp button logo (${lang}, ${theme}): ` + JSON.stringify(wb));
+      await sleep(700); await page.screenshot({ path: path.join(OUT, `rm-wa-${lang}-${theme}.png`) });
+      await page.click('#dlg .rm-close'); await sleep(300);
+    }
+    ok('the WhatsApp logo shows at 20 px, 8 px before the word, beside SMS: English and Bangla, light and dark, and when disabled');
 
     if (errs.length) throw new Error('page errors: ' + errs.join(' | '));
     console.log('\nREMINDERS TEST PASSED');

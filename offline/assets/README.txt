@@ -1,3 +1,3 @@
-Put the official WhatsApp logo here as whatsapp-logo.svg (or whatsapp-logo.png), unmodified, from
-https://www.meta.com/brand/resources/whatsapp/ . The build then shows it on the WhatsApp reminder button.
-Without the file the button shows the word "WhatsApp" only.
+whatsapp-logo.png: the official WhatsApp icon (green, transparent background) supplied by the app owner from
+https://www.meta.com/brand/resources/whatsapp/ , scaled from 2880x2880 to 96x96 with no other change.
+The build embeds it and shows it at 20px before the word "WhatsApp" on WhatsApp buttons. Do not edit it.

@@ -1339,3 +1339,6 @@ html[lang=bn] .debt-row .da button{font-size:14px}
 .call-date{font-weight:600;margin:10px 0 12px}
 .sheet input[type=date]{width:100%}
 .sheet label{display:block}
+/* the WhatsApp logo: the official image, unchanged, 20px, 8px before the word */
+.wa-logo{width:20px;height:20px;flex:none;display:block}
+a.btnlink.wa-btn{display:inline-flex;align-items:center;gap:8px;vertical-align:middle}
