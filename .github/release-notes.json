@@ -77,5 +77,6 @@
   "102": "Version 1.3.0: unlock with your fingerprint. Turn it on in Settings > Privacy & data > Fingerprint unlock. Your PIN still works, and is asked again after 3 failed tries or a phone restart.",
   "103": "Version 1.4.0: call a customer about their due straight from the list (the phone's dialer opens with the number), then note what they said. The reminder screen now has Call, SMS and WhatsApp, and lets you add a missing mobile number.",
   "104": "The WhatsApp button on the reminder screen now shows the WhatsApp logo next to the word.",
-  "105": "The WhatsApp button on the reminder screen now shows the WhatsApp logo next to the word."
+  "105": "Product photos now show on the customer page after the app is reopened. Items without a photo show a small square with their first letter.",
+  "106": "Product photos now show on the customer page after the app is reopened. Items without a photo show a small square with their first letter."
 }

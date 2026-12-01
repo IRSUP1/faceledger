@@ -1342,3 +1342,19 @@ html[lang=bn] .debt-row .da button{font-size:14px}
 /* the WhatsApp logo: the official image, unchanged, 20px, 8px before the word */
 .wa-logo{width:20px;height:20px;flex:none;display:block}
 a.btnlink.wa-btn{display:inline-flex;align-items:center;gap:8px;vertical-align:middle}
+
+/* ---- product photos on the customer page ---- */
+/* no photo: a square with the item's first letter, the same size as a photo */
+.pph{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;height:36px;border-radius:8px;background:var(--soft);color:var(--muted);font-weight:600;font-size:14px;line-height:1;vertical-align:middle;margin-right:8px;overflow:hidden}
+.pph.sm{width:28px;height:28px;border-radius:6px;margin-right:6px;font-size:13px}
+.psug-row .pph.qs{width:40px;height:40px;border-radius:8px;margin:0;font-size:16px}
+.voided .pph,tr.void .pph{opacity:.5}
+/* a photo still on its way keeps its place with the same soft square */
+.pimg:not([src]){visibility:visible;background:var(--soft)}
+/* "Usually buys": the picture stays a 28 px square */
+.chips button{display:inline-flex;align-items:center}
+.chips button .pimg.sm,.chips button .pph.sm{flex:none;width:28px;height:28px;min-width:28px;object-fit:cover}
+.chips .pph{background:var(--line)}
+[data-theme="dark"] .chips .pph{background:var(--line);color:var(--ink)}
+.hitem{display:inline-flex;align-items:center;margin:2px 0}
+.hitem .pimg.sm{flex:none;object-fit:cover}

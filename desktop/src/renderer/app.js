@@ -644,6 +644,8 @@
     if (!S.app.locked) {
       if (layer.innerHTML) {
         layer.innerHTML = ''; if (vision && vision.ready) vision.start();
+        // what could not be read behind the lock (products with their photos, settings) is read now
+        if (!S.catalogOk || !S.settingsOk) Promise.all([S.catalogOk ? null : reloadProducts(), S.settingsOk ? null : reloadSettings()]).then(() => { if (S.current) renderDetail(); });
         setTimeout(callReturned, 400); // a "you called…" question that waited behind the lock
         if (S.pendingOpen) { const id = S.pendingOpen; S.pendingOpen = null; setTab('counter'); showCustomer(id, false, false); }
       }
@@ -771,13 +773,16 @@
   async function reloadFaces() { if (vision) try { vision.setIndex(await fl.call('svc.faces')); } catch (e) {} }
   async function reloadProducts() {
     try { S.products = await fl.call('svc.products'); $('#productList').innerHTML = S.products.map((p) => `<option value="${esc(p.name)}">`).join(''); } catch (e) {}
-    try { S.catalog = await fl.call('svc.listProducts'); } catch (e) { S.catalog = S.catalog || []; }
+    // S.catalogOk: the list was really read. After a cold start the app comes back locked, and a locked
+    // app is refused the product list; it must be read again once the PIN (or fingerprint) is accepted.
+    try { S.catalog = await fl.call('svc.listProducts'); S.catalogOk = true; } catch (e) { S.catalog = S.catalog || []; S.catalogOk = false; }
     try { S.stock = await fl.call('svc.stockLevels'); } catch (e) { S.stock = S.stock || {}; }
     if (S.tab === 'settings' && (S.settingsTab === 'products' || S.settingsTab === 'suppliers')) renderSettings();
   }
-  async function reloadSettings() { try { S.settings = await fl.call('svc.getSettings'); } catch (e) {} }
+  async function reloadSettings() { try { S.settings = await fl.call('svc.getSettings'); S.settingsOk = true; } catch (e) { S.settingsOk = false; } }
   async function reloadDetail() {
     if (!S.current) { S.detail = null; renderDetail(); return; }
+    if (!S.catalogOk && S.app && !S.app.locked) await reloadProducts(); // the product list (and which products have photos) before the page is drawn
     try { S.detail = await fl.call('svc.getCustomer', { id: S.current }); }
     catch (e) { S.current = null; S.detail = null; }
     renderDetail();
@@ -1259,7 +1264,7 @@
     const due = d.due;
     const rows = d.entries.filter((e) => e.type !== 'void').map((e) => {
       let det, bill = '', paid = '', chg = 0;
-      if (e.type === 'sale') { det = e.items.map((i) => `<span class="hitem">${prodImg(prodOf(i), 'sm')}${esc(i.name)} ×${esc(fmtNum(i.qty))}</span>`).join(', ') + (e.discount > 0 ? ` · ${t('discount')} ${fmt(e.discount, false)}` : ''); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
+      if (e.type === 'sale') { det = e.items.map((i) => `<span class="hitem">${prodPic(prodOf(i), i.name, 'sm')}${esc(i.name)} ×${esc(fmtNum(i.qty))}</span>`).join(', ') + (e.discount > 0 ? ` · ${t('discount')} ${fmt(e.discount, false)}` : ''); bill = fmt(e.total, false); paid = fmt(e.paid, false); chg = e.total - e.paid; }
       else if (e.type === 'payment') { det = t('tx_payment'); paid = fmt(e.amount, false); chg = -e.amount; }
       else if (e.type === 'return') { det = t('tx_return') + (e.refunded > 0 ? ` · ${t('refunded')} ${fmt(e.refunded, false)}` : ''); bill = fmt(e.amount, false); chg = -((e.amount || 0) - (e.refunded || 0)); }
       else { det = e.note === '#change-back' ? t('tx_change_back') : t('tx_adjust'); chg = e.amount; }
@@ -1313,7 +1318,7 @@
       </div>
       <div class="seg" role="tablist"><button data-act="view" data-view="account" class="${S.custView !== 'report' ? 'on' : ''}">${t('cv_account')}</button><button data-act="view" data-view="report" class="${S.custView === 'report' ? 'on' : ''}">${t('cv_report')}</button></div>
       ${S.custView === 'report' ? customerReportHtml(d) : `
-      <div class="sec"><h4>${t('usually_buys')}</h4>${d.topItems.length ? `<div class="chips">${d.topItems.map((i) => `<button data-act="again" data-name="${esc(i.name)}" data-price="${i.price}">${prodImg(prodOf(i), 'sm')}${esc(i.name)} · ${esc(fmtNum(i.qty))}</button>`).join('')}</div>` : `<small class="muted">${t('no_purchases')}</small>`}</div>
+      <div class="sec"><h4>${t('usually_buys')}</h4>${d.topItems.length ? `<div class="chips">${d.topItems.map((i) => `<button data-act="again" data-name="${esc(i.name)}" data-price="${i.price}">${prodPic(prodOf(i), i.name, 'sm')}${esc(i.name)} · ${esc(fmtNum(i.qty))}</button>`).join('')}</div>` : `<small class="muted">${t('no_purchases')}</small>`}</div>
       <div class="sec"><h4>${t('history')}</h4>${rows ? `<table class="hist"><thead><tr><th>${t('col_date')}</th><th>${t('col_details')}</th><th class="num">${t('col_bill')}</th><th class="num">${t('col_paid')}</th><th class="num">${t('col_change')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<small class="muted">${t('no_tx')}</small>`}</div>
       ${d.sms.length ? `<div class="sec"><h4>${t('sms_history')}</h4><div class="sms-list">${d.sms.map((s) => `<div>${fmtDate(s.created_at)} — <b>${t('sms_status_' + s.status)}</b>${s.error ? ' · ' + esc(s.error) : ''}</div>`).join('')}</div></div>` : ''}`}
     </div>`;
@@ -1786,7 +1791,7 @@
     }
     return esc(name);
   }
-  const sugRow = (p, q) => `<button type="button" class="psug-row" data-id="${esc(p.id)}">${p.pv ? prodImg(p, 'qs') : '<span class="pimg-none"></span>'}<span class="psug-name"><span>${markMatch(p.name, q)}</span>${p.category ? `<small>${esc(p.category)}</small>` : ''}</span><span class="psug-price">${p.price != null ? fmt(p.price, false) : ''}${p.unit ? `<small>/${esc(p.unit)}</small>` : ''}</span></button>`;
+  const sugRow = (p, q) => `<button type="button" class="psug-row" data-id="${esc(p.id)}">${prodPic(p, p.name, 'qs')}<span class="psug-name"><span>${markMatch(p.name, q)}</span>${p.category ? `<small>${esc(p.category)}</small>` : ''}</span><span class="psug-price">${p.price != null ? fmt(p.price, false) : ''}${p.unit ? `<small>/${esc(p.unit)}</small>` : ''}</span></button>`;
 
   function saleDialog(c, prefill, preset) {
     const catOf = (name) => (S.catalog || []).find((x) => x.name.toLowerCase() === String(name).trim().toLowerCase());
@@ -2902,6 +2907,9 @@
   S.prodPhotos = new Map(); // id -> { photo, v }
   const prodImg = (p, cls) => (p && p.pv ? `<img class="pimg ${cls || ''}" data-pphoto="${esc(p.id)}" data-pv="${p.pv}" alt="" ${S.prodPhotos.get(p.id) && S.prodPhotos.get(p.id).v === p.pv ? `src="${S.prodPhotos.get(p.id).photo}"` : ''}>` : '');
   /** The product a sold item belongs to (by its product, else by its name), for its picture. */
+  // no photo (or a typed item that is not a product): a small square with the first letter, the photo's size
+  const firstLetter = (name) => { const s = String(name || '').trim(); if (!s) return '?'; try { if (window.Intl && Intl.Segmenter) { for (const g of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s)) return g.segment.toUpperCase(); } } catch (e) { /* older WebView */ } return Array.from(s)[0].toUpperCase(); };
+  const prodPic = (p, name, cls) => (p && p.pv ? prodImg(p, cls) : `<span class="pph ${cls || ''}" aria-hidden="true">${esc(firstLetter(name || (p && p.name)))}</span>`);
   const prodOf = (i) => { const l = S.catalog || []; return (i.product_id && l.find((p) => p.id === i.product_id)) || l.find((p) => p.name.toLowerCase() === String(i.name || '').trim().toLowerCase()) || null; };
   // a tap on a product, staff or customer picture shows it big (not in the pickers, where a tap chooses the row)
   document.addEventListener('click', (e) => {
