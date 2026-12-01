@@ -1437,48 +1437,99 @@
   function buildCustomers() {
     $('#v-customers').innerHTML = `<div class="split">
       <section class="panel list-col">
-        <div class="tools"><input type="search" id="q" placeholder="${t('search')}">
-          <select id="sort"><option value="due">${t('sort_due')}</option><option value="name">${t('sort_name')}</option><option value="recent">${t('sort_recent')}</option><option value="avoid">${t('sort_avoid')}</option></select>
-          <label><input type="checkbox" id="onlyDue"> ${t('with_dues')}</label>
-          <select id="tagFilter"><option value="">${t('all_tags')}</option><option value="vip" ${S.tagFilter === 'vip' ? 'selected' : ''}>${t('tag_vip')}</option><option value="bad-debt" ${S.tagFilter === 'bad-debt' ? 'selected' : ''}>${t('tag_bad')}</option></select>
-          <button id="heldBtn" class="${heldBills().length ? '' : 'hidden'}">${t('held')} (<span id="heldN">${heldBills().length}</span>)</button>
-          <button id="todayBtn">${t('today_summary')}</button>
-          ${can('customer.create') ? `<button id="addCust">${t('add_customer')}</button>` : ''}</div>
-        <div class="summary" id="custSummary"></div>
+        <div class="tools ctools">
+          <div class="ct-row"><input type="search" id="q" placeholder="${t('search')}">
+            <label class="sortbtn" title="${t('sort_by')}" aria-label="${t('sort_by')}">${li('<path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/>', 22)}
+              <select id="sort"><option value="due">${t('sort_due')}</option><option value="name">${t('sort_name')}</option><option value="recent">${t('sort_recent')}</option><option value="avoid">${t('sort_avoid')}</option></select></label></div>
+          <div class="fchips" id="custChips"></div></div>
+        <div class="ctiles" id="custSummary"></div>
+        <div class="sortline"><span id="sortNow"></span><button type="button" class="linkish" id="todayBtn">${t('today_summary_link')}</button></div>
         <div class="list" id="custList"></div>
+        ${can('customer.create') ? `<button type="button" id="addCust" class="primary fab">${li('<path d="M12 5v14"/><path d="M5 12h14"/>', 20)}<span>${t('add_customer_fab')}</span></button>` : ''}
       </section>
       <aside class="panel detail" id="detail-customers"></aside></div>`;
     $('#q').oninput = (e) => { S.q = e.target.value; renderCustomerList(); };
+    $('#sort').value = S.sort || 'due';
+    navHeight(); requestAnimationFrame(navHeight); setTimeout(navHeight, 400);
     $('#sort').onchange = (e) => { S.sort = e.target.value; renderCustomerList(); };
-    $('#onlyDue').onchange = (e) => { S.onlyDue = e.target.checked; renderCustomerList(); };
-    $('#tagFilter').onchange = (e) => { S.tagFilter = e.target.value; renderCustomerList(); };
-    const hb = $('#heldBtn'); if (hb) hb.onclick = heldDialog;
+    // one chip at a time: All, With dues, Came today, Promised, each tag; "Held" opens the held bills
+    $('#custChips').addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'heldBtn') return heldDialog();
+      S.cfilter = b.dataset.f || 'all'; renderCustomerList();
+    });
     const ac = $('#addCust'); if (ac) ac.onclick = () => registerDialog(null, true);
     $('#todayBtn').onclick = () => daySummaryDialog();
+    // the round button on a row: Call (or, in the "avoiding" list, the reminder screen). Never opens the customer.
     $('#custList').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-remind1]');
+      const clr = e.target.closest('[data-clear]');
+      if (clr) { e.stopPropagation(); S.cfilter = 'all'; S.q = ''; $('#q').value = ''; if (S.sort === 'avoid') { S.sort = 'due'; $('#sort').value = 'due'; } renderCustomerList(); return; }
+      const add = e.target.closest('[data-addcust]');
+      if (add) { e.stopPropagation(); registerDialog(null, true); return; }
+      const b = e.target.closest('[data-remind1], [data-ccall]');
       if (!b) return;
-      e.stopPropagation();
-      const c = S.byId.get(b.dataset.remind1);
-      if (c) smsDialog(c);
+      e.stopPropagation(); e.preventDefault();
+      const c = S.byId.get(b.dataset.remind1 || b.dataset.ccall);
+      if (!c) return;
+      if (b.dataset.remind1) smsDialog(c); else callCustomer(c);
     }, true);
   }
+  /** "Today", "Yesterday", "3 days ago", "Last week", "3 weeks ago", then the date. */
+  function visitWhen(ts) {
+    const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+    const v = new Date(ts); v.setHours(0, 0, 0, 0);
+    const days = Math.round((d0.getTime() - v.getTime()) / DAY);
+    if (days <= 0) return t('lv_today');
+    if (days === 1) return t('lv_yesterday');
+    if (days < 7) return t('lv_days', { n: days });
+    if (days < 14) return t('lv_last_week');
+    if (days < 28) return t('lv_weeks', { n: Math.floor(days / 7) });
+    return fmtDay(ts);
+  }
+  const ICON_SCANOFF = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M8 16l8-8"/></svg>';
+  const tagName = (x) => (x === 'vip' ? t('tag_vip') : x === 'bad-debt' ? t('tag_bad') : x);
   function renderCustomerList() {
     const el = $('#custList');
     if (!el || S.tab !== 'customers') return;
     const q = S.q.trim().toLowerCase();
     const all = S.customers;
-    const total = all.reduce((s, c) => s + Math.max(0, c.due), 0);
-    $('#custSummary').innerHTML = `${t('customers_count', { n: all.length })} · ${t('owing', { n: all.filter((c) => c.due > 0).length })} · ${t('total_outstanding')} <b>${amt(total)}</b>`;
-    let list = all.filter((c) => (!q || (c.name + ' ' + (c.phone || '')).toLowerCase().includes(q)) && (!S.onlyDue || c.due > 0) && (!S.tagFilter || (c.tags || '').split(',').includes(S.tagFilter)));
-    if (S.sort === 'avoid') list = list.filter((c) => c.due > 0 && (c.passed_since > 0 || (c.promise_at && c.promise_at < Date.now())));
-    const missedP = (c) => (c.promise_at && c.promise_at < Date.now() ? 1 : 0);
+    const now = Date.now();
+    const tagsOf = (c) => (c.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const came = (c) => Math.max(c.last_visit || 0, c.last_tx || 0);
+    // chips: the fixed ones, then every tag in use (VIP and Bad debt first)
+    const tags = [...new Set(['vip', 'bad-debt', ...all.flatMap(tagsOf)])];
+    let f = S.cfilter || 'all';
+    if (f.indexOf('tag:') === 0 && !tags.includes(f.slice(4))) f = S.cfilter = 'all';
+    const chips = [['all', t('f_all')], ['due', t('f_due')], ['today', t('f_today')], ['promised', t('f_promised')], ...tags.map((x) => ['tag:' + x, tagName(x)])];
+    const held = heldBills().length;
+    $('#custChips').innerHTML = chips.map(([k, l]) => `<button type="button" data-f="${esc(k)}" class="${f === k ? 'on' : ''}">${esc(l)}</button>`).join('')
+      + `<button type="button" id="heldBtn" class="heldchip ${held ? '' : 'hidden'}">${t('held')} (<span id="heldN">${digits(held)}</span>)</button>`;
+    const sameDayAs = (ts) => { const a = new Date(ts), b = new Date(now); return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); };
+    const pass = (c) => (f === 'due' ? c.due > 0 : f === 'today' ? !!came(c) && sameDayAs(came(c)) : f === 'promised' ? c.due > 0 && c.promise_at > now : f.indexOf('tag:') === 0 ? tagsOf(c).includes(f.slice(4)) : true);
+    let list = all.filter((c) => (!q || (c.name + ' ' + (c.phone || '')).toLowerCase().includes(q)) && pass(c));
+    if (S.sort === 'avoid') list = list.filter((c) => c.due > 0 && (c.passed_since > 0 || (c.promise_at && c.promise_at < now)));
+    const missedP = (c) => (c.promise_at && c.promise_at < now ? 1 : 0);
     list.sort(S.sort === 'avoid' ? (a, b) => missedP(b) - missedP(a) || b.passed_since - a.passed_since || (b.last_visit || 0) - (a.last_visit || 0) || b.due - a.due : S.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : S.sort === 'recent' ? (a, b) => (b.last_visit || 0) - (a.last_visit || 0) : (a, b) => b.due - a.due || a.name.localeCompare(b.name));
+    // the tiles count what the chip and the search show
+    const total = list.reduce((sum, c) => sum + Math.max(0, c.due), 0);
+    $('#custSummary').innerHTML = `<div class="ctile"><span>${t('tile_customers')}</span><b>${fmtNum(list.length)}</b></div><div class="ctile"><span>${t('tile_owe')}</span><b>${fmtNum(list.filter((c) => c.due > 0).length)}</b></div><div class="ctile due"><span>${t('tile_total')}</span><b>${amountsHidden() ? '•••' : amt(total)}</b></div>`;
+    $('#sortNow').innerHTML = `↓ <b>${t('sort_' + (S.sort || 'due'))}</b>`;
+    const filtered = !!q || f !== 'all' || S.sort === 'avoid';
     const shown = list.slice(0, 300);
-    el.innerHTML = shown.length ? shown.map((c) => `<div class="row ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}">${avatar(c)}
-      <div class="n"><div><b>${esc(c.name)}</b> ${tagChips(c.tags)}</div><div class="muted"><small>${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' ? `<span class="avoidtx">${c.due > 0 && c.promise_at && c.promise_at < Date.now() ? t('promise_missed') + ' · ' : ''}${seenLine(c.seen_since, c.last_paid, c.passed_since)}${c.reminded_at ? ' · ' + remindedLine(c.reminded_at) : ''}</span>` : esc(c.phone || '')}${c.faces ? '' : `${isAvoiding(c.due, c.passed_since) || S.sort === 'avoid' || c.phone ? ' · ' : ''}<span class="noface">${t('no_face').split('—')[0].trim()}</span>`}</small></div></div>
-      ${S.sort === 'avoid' && can('sms.send') && c.phone ? `<button class="remind1" data-remind1="${esc(c.id)}" title="${t('due_reminder')}">💬</button>` : ''}<span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues')}</span></div>`).join('') + (list.length > 300 ? `<div class="empty">+${list.length - 300}</div>` : '')
-      : `<div class="empty"><span class="ico">${all.length ? ICON_SEARCH : ICON_USER}</span>${S.sort === 'avoid' && all.length ? t('avoid_none') : all.length ? t('no_matches') : t('no_customers')}</div>`;
+    const avoidMode = S.sort === 'avoid';
+    el.innerHTML = shown.length ? shown.map((c) => {
+      const avoiding = isAvoiding(c.due, c.passed_since) || avoidMode;
+      const seen = avoiding ? seenLine(c.seen_since, c.last_paid, c.passed_since) : '';
+      const line3 = seen ? `<div class="cl3">${seen}${c.reminded_at ? ' · ' + remindedLine(c.reminded_at) : ''}</div>` : '';
+      const promise = c.due > 0 && c.promise_at ? (c.promise_at < now ? `<span class="dtag missed">${t('promise_missed')}</span>` : `<span class="dtag promise">${li(P_CAL, 14)}${t('promised_by', { date: fmtDay(c.promise_at) })}</span>`) : '';
+      return `<div class="row crow ${c.id === S.current ? 'sel' : ''}" data-open="${esc(c.id)}"><span class="avwrap">${avatar(c)}${c.faces ? '' : `<span class="nofacebadge" role="img" title="${t('no_face_short')}" aria-label="${t('no_face_short')}">${ICON_SCANOFF}</span>`}</span>
+      <div class="n"><div class="cn"><b>${esc(c.name)}</b>${tagsOf(c).map((x) => `<span class="ctag ${x === 'bad-debt' ? 'bad' : x === 'vip' ? 'vip' : ''}">${esc(tagName(x))}</span>`).join('')}</div>
+        <div class="cl2">${came(c) ? t('last_visit', { when: visitWhen(came(c)) }) : t('no_visits')}</div>${line3}${promise ? `<div class="dtags">${promise}</div>` : ''}</div>
+      <span class="chip ${c.due > 0 ? 'owes' : 'clear'}">${c.due > 0 ? fmtDue(c.due) : t('no_dues_list')}</span>
+      ${avoidMode && can('sms.send') ? `<button type="button" class="ccall" data-remind1="${esc(c.id)}" title="${t('due_reminder')}" aria-label="${t('due_reminder')}">${li(P_MSG, 19)}</button>` : `<button type="button" class="ccall" data-ccall="${esc(c.id)}" title="${t('call_word')}" aria-label="${t('call_word')}">${li(P_PHONE, 19)}</button>`}</div>`;
+    }).join('') + (list.length > 300 ? `<div class="empty">+${digits(list.length - 300)}</div>` : '')
+      : !all.length ? `<div class="empty cempty"><span class="ico">${ICON_USER}</span><b>${t('no_customers_yet')}</b>${can('customer.create') ? `<button type="button" class="primary" data-addcust>${t('add_customer_fab')}</button>` : ''}</div>`
+        : `<div class="empty cempty"><span class="ico">${ICON_SEARCH}</span><b>${avoidMode && !q && f === 'all' ? t('avoid_none') : t('no_customers_match')}</b>${filtered ? `<button type="button" class="linkish" data-clear>${t('clear_filter')}</button>` : ''}</div>`;
   }
 
   function updateHeldBadge() {
@@ -2462,6 +2513,14 @@
     if (c) afterCallSheet(c);
   }
   document.addEventListener('visibilitychange', () => (document.hidden ? callLeft() : setTimeout(callReturned, 350)));
+  // how tall the bottom tab bar is, so floating buttons sit just above it
+  function navHeight() { const n = $('#nav'); if (n && PHONE) document.documentElement.style.setProperty('--navh', Math.max(0, Math.round(window.innerHeight - n.getBoundingClientRect().top)) + 'px'); }
+  window.addEventListener('resize', navHeight);
+  // the on-screen keyboard: floating buttons step aside while it is up
+  if (window.visualViewport) {
+    let tallest = window.visualViewport.height;
+    window.visualViewport.addEventListener('resize', () => { const h = window.visualViewport.height; if (h > tallest) tallest = h; document.documentElement.classList.toggle('kb', h < tallest - 140); });
+  }
   window.addEventListener('blur', callLeft);
   window.addEventListener('focus', () => setTimeout(callReturned, 350));
 
@@ -3863,5 +3922,5 @@
   // ---------- start ----------
   window.addEventListener('error', (e) => console.error('[ui]', e.error || e.message));
   refreshState().catch((e) => { document.body.innerHTML = '<pre>' + esc(e.stack || e.message) + '</pre>'; });
-  window.__fl = { S, get vision() { return vision; }, showCustomer: (id) => showCustomer(id, false, false), recognized: (id, cam) => onRecognized(id, cam, true), maybeSendStats, statsNotice, maybeCheckUpdate }; // for diagnostics/tests
+  window.__fl = { S, visitWhen, get vision() { return vision; }, showCustomer: (id) => showCustomer(id, false, false), recognized: (id, cam) => onRecognized(id, cam, true), maybeSendStats, statsNotice, maybeCheckUpdate }; // for diagnostics/tests
 })();

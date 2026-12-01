@@ -225,14 +225,14 @@ const dueText = async (p, scope) => (await p.textContent(`${scope} .due-box stro
 
   // --- Batch 5: tag filter, monthly statement, enroll-from-photo button, greeting, export ---
   await p.click('#nav [data-tab=customers]');
-  await p.waitForSelector('#tagFilter');
-  await p.selectOption('#tagFilter', 'vip');
+  await p.waitForSelector('#custChips [data-f="tag:vip"]');
+  await p.click('#custChips [data-f="tag:vip"]');
   await p.waitForFunction(() => { const rows = [...document.querySelectorAll('#custList .row')]; return rows.length === 1 && /Karim/.test(rows[0].textContent); }, null, { timeout: 6000 });
   await p.waitForFunction(() => /VIP/.test(document.querySelector('#custList .row')?.textContent || ''), null, { timeout: 4000 });
   ok('tag filter + VIP chip in the customer list');
-  await p.selectOption('#tagFilter', 'bad-debt');
+  await p.click('#custChips [data-f="tag:bad-debt"]');
   await p.waitForFunction(() => document.querySelectorAll('#custList .row').length === 0, null, { timeout: 6000 });
-  await p.selectOption('#tagFilter', '');
+  await p.click('#custChips [data-f="all"]');
 
   // monthly statement dialog
   await p.click('#custList .row:has-text("Karim")');

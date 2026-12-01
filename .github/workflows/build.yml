@@ -74,6 +74,9 @@ jobs:
       - name: Phone app - product photos on the customer page after a cold start (locked, then PIN)
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/product-photos.js
+      - name: Customers list (filters, tiles, rows, Call, floating button)
+        working-directory: offline
+        run: xvfb-run -a -s "-screen 0 1366x900x24" node test/customers-list.js
       - name: Phone app - DVR channels, motion check, watch zone, camera found again after IP change
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/camera-smart.js ../web/test/videos/face_a.mp4

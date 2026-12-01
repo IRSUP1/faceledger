@@ -78,5 +78,7 @@
   "103": "Version 1.4.0: call a customer about their due straight from the list (the phone's dialer opens with the number), then note what they said. The reminder screen now has Call, SMS and WhatsApp, and lets you add a missing mobile number.",
   "104": "The WhatsApp button on the reminder screen now shows the WhatsApp logo next to the word.",
   "105": "Product photos now show on the customer page after the app is reopened. Items without a photo show a small square with their first letter.",
-  "106": "Product photos now show on the customer page after the app is reopened. Items without a photo show a small square with their first letter."
+  "106": "New Customers page: quick filter buttons (With dues, Came today, Promised, VIP), last visit under each name, a Call button on every row, and Add customer as a floating button.",
+  "107": "New Customers page: quick filter buttons (With dues, Came today, Promised, VIP), last visit under each name, a Call button on every row, and Add customer as a floating button.",
+  "108": "New Customers page: quick filter buttons (With dues, Came today, Promised, VIP), last visit under each name, a Call button on every row, and Add customer as a floating button."
 }
