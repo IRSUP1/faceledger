@@ -197,7 +197,7 @@ function createBackend({ db, config, appVersion, platform, emit, log, fetchImpl,
     } catch (e) { log.warn('[privacy] purge failed: ' + e.message); }
   }
   const svcCalls = ['listStaff', 'saveStaff', 'listCustomers', 'photos', 'productPhotos', 'getCustomer', 'faces', 'createCustomer', 'updateCustomer', 'addFace', 'removeFace',
-    'deleteCustomer', 'recordVisit', 'learnFace', 'moveFace', 'setPromise', 'clearPromise', 'giveChange', 'logReminder', 'daySummary', 'correctRecognition', 'logRecording', 'deleteVisits', 'visitCount', 'createSale', 'createReturn', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
+    'deleteCustomer', 'recordVisit', 'learnFace', 'moveFace', 'setPromise', 'clearPromise', 'giveChange', 'logReminder', 'logCall', 'daySummary', 'correctRecognition', 'logRecording', 'deleteVisits', 'visitCount', 'createSale', 'createReturn', 'createPayment', 'adjustDue', 'voidEntry', 'getEntry', 'products', 'getSettings', 'saveSettings',
     'listProducts', 'findByBarcode', 'saveProduct', 'archiveProduct', 'deleteProduct',
     'stockLevels', 'adjustStock', 'stockReport', 'listSuppliers', 'getSupplier', 'saveSupplier', 'deleteSupplier', 'createPurchase', 'paySupplier', 'voidPurchase',
     'customerStatement', 'exportData', 'analytics',

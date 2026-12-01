@@ -75,6 +75,7 @@
   "100": "Version 1.2.3: numbers in Bangla digits in Bangla mode, 12-hour times in English, tidier report cards, full-width Paid now box, and Log out now asks first.",
   "101": "Small polish: outline icons instead of emoji on the empty screens, so they look the same on every phone.",
   "102": "Version 1.3.0: unlock with your fingerprint. Turn it on in Settings > Privacy & data > Fingerprint unlock. Your PIN still works, and is asked again after 3 failed tries or a phone restart.",
-  "103": "Version 1.3.0: unlock with your fingerprint. Turn it on in Settings > Privacy & data > Fingerprint unlock. Your PIN still works, and is asked again after 3 failed tries or a phone restart.",
-  "104": "Version 1.3.0: unlock with your fingerprint. Turn it on in Settings > Privacy & data > Fingerprint unlock. Your PIN still works, and is asked again after 3 failed tries or a phone restart."
+  "103": "Version 1.4.0: call a customer about their due straight from the list (the phone's dialer opens with the number), then note what they said. The reminder screen now has Call, SMS and WhatsApp, and lets you add a missing mobile number.",
+  "104": "Version 1.4.0: call a customer about their due straight from the list (the phone's dialer opens with the number), then note what they said. The reminder screen now has Call, SMS and WhatsApp, and lets you add a missing mobile number.",
+  "105": "Version 1.4.0: call a customer about their due straight from the list (the phone's dialer opens with the number), then note what they said. The reminder screen now has Call, SMS and WhatsApp, and lets you add a missing mobile number."
 }

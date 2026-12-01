@@ -483,7 +483,8 @@ public class FLDevicePlugin extends Plugin {
         String url = call.getString("url", "");
         if (!(url.startsWith("https://wa.me/") || url.startsWith("sms:") || url.startsWith("tel:"))) { call.reject("bad_url"); return; }
         try {
-            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // tel: opens the dialer with the number typed in; the app never places a call itself (it has no CALL_PHONE permission)
+            Intent i = new Intent(url.startsWith("tel:") ? Intent.ACTION_DIAL : Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(i);
             call.resolve();
         } catch (Exception e) { call.reject("no_app"); }

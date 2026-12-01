@@ -15,6 +15,7 @@ const uid = () => crypto.randomUUID();
 const productId = (name) => 'p_' + crypto.createHash('sha1').update(name.trim().toLowerCase()).digest('hex').slice(0, 24);
 const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
 
+const OLD_TEMPLATE_BN = 'প্রিয় {name}, {shop} এ আপনার বকেয়া {due}। অনুগ্রহ করে পরিশোধ করুন। ধন্যবাদ।'.normalize('NFC');
 const DEFAULT_SETTINGS = {
   shop: { name: '', address: '', phone: '', receiptFooter: 'ধন্যবাদ / Thank you!' },
   sms: {
@@ -154,7 +155,7 @@ class Service {
         CASE WHEN c.photo IS NULL OR c.photo = '' THEN 0 ELSE 1 END AS has_photo,
         COALESCE(d.due, 0) AS due, d.last_tx, COALESCE(v.n, 0) AS visits, v.last AS last_visit,
         pd.last_paid, COALESCE(sn.n, 0) AS seen_since, COALESCE(sn.passed, 0) AS passed_since,
-        c.promise_at, c.promise_amount, c.promise_set_at, c.reminded_at
+        c.promise_at, c.promise_amount, c.promise_set_at, c.reminded_at, c.no_answer_at
       FROM customers c LEFT JOIN dues d ON d.customer_id = c.id LEFT JOIN vis v ON v.customer_id = c.id
         LEFT JOIN paid pd ON pd.customer_id = c.id LEFT JOIN seen sn ON sn.customer_id = c.id
       WHERE c.deleted = 0`);
@@ -542,6 +543,20 @@ class Service {
 
   // ---------- reminders ----------
   /** A due reminder was sent (SMS or WhatsApp, from the phone). */
+  /**
+   * A phone call about the due. The app only opens the dialer, so it cannot know whether the call
+   * connected: what is written down is what the shopkeeper tapped afterwards.
+   */
+  logCall({ id, result }) {
+    this.session.require('customer.view');
+    const c = this.customerOrThrow(id);
+    const r = ['dialer', 'no_answer', 'promised', 'paying'].includes(result) ? result : null;
+    if (!r) throw err('Unknown call result', 'invalid');
+    if (r === 'no_answer') this.save('customers', { ...c, no_answer_at: Date.now() });
+    this.audit('call.' + r, id);
+    if (r === 'no_answer') this.changed('customers');
+    return true;
+  }
   logReminder({ id, via }) {
     this.session.require('customer.view');
     const c = this.customerOrThrow(id);
@@ -978,6 +993,8 @@ class Service {
       out[k] = { ...DEFAULT_SETTINGS[k], ...((r && r.value) || {}) };
     }
     if (!out.shop.name) { const shop = this.db.kvGet('shop'); if (shop && shop.name) out.shop.name = shop.name; } // name given at activation
+    // a shop that still has the old built-in Bangla reminder text (never edited) gets the new wording
+    if (typeof out.sms.template_bn === 'string' && out.sms.template_bn.normalize('NFC') === OLD_TEMPLATE_BN) out.sms.template_bn = DEFAULT_SETTINGS.sms.template_bn;
     return out;
   }
   saveSettings({ key, value }) {

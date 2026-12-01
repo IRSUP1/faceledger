@@ -36,6 +36,16 @@ function scramble(code) {
 }
 async function minify(code) { return (await esbuild.transform(code, { minify: true, target: 'chrome100', legalComments: 'none' })).code; }
 const b64 = (p) => fs.readFileSync(p).toString('base64');
+// The official WhatsApp logo for the "WhatsApp" button. The file must be the unmodified one from WhatsApp's
+// brand resources (meta.com/brand/resources/whatsapp), saved as offline/assets/whatsapp-logo.svg or .png.
+// When it is not there the button shows the word only: the app never draws its own version of the logo.
+function waLogoData() {
+  for (const [f, mime] of [['whatsapp-logo.svg', 'image/svg+xml'], ['whatsapp-logo.png', 'image/png']]) {
+    const p = path.join(__dirname, 'assets', f);
+    if (fs.existsSync(p)) return `data:${mime};base64,${b64(p)}`;
+  }
+  return '';
+}
 // Inline <script> blocks must never contain "</script" or "<!--"
 const safeJs = (js) => js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 const script = (js) => `<script>\n${safeJs(js)}\n</script>`;
@@ -100,7 +110,7 @@ async function main() {
     script(read(path.join(NM, '@zxing', 'library', 'umd', 'index.min.js'))),
     ...(await Promise.all(['money.js', 'matcher.js', 'phone.js'].map(async (f) => script(await minify(read(path.join(DESK, 'shared', f))))))),
     script(engine),
-    ...(await Promise.all(['i18n.js', 'vision.js', 'receipt.js', 'app.js'].map(async (f) => script(await minify(read(path.join(DESK, 'renderer', f))))))),
+    ...(await Promise.all(['i18n.js', 'vision.js', 'receipt.js', 'app.js'].map(async (f) => script(await minify(read(path.join(DESK, 'renderer', f)).replace('__WA_LOGO_DATA__', waLogoData())))))),
     '</body>',
     '</html>',
   ].join('\n');

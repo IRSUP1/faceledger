@@ -68,6 +68,9 @@ jobs:
       - name: Phone app - fingerprint unlock (lock screen, PIN fall-backs, staff permission)
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/fingerprint.js
+      - name: Phone app - due reminders (call, message, after-call sheet, missing number)
+        working-directory: offline
+        run: xvfb-run -a -s "-screen 0 1366x900x24" node test/reminders.js
       - name: Phone app - DVR channels, motion check, watch zone, camera found again after IP change
         working-directory: offline
         run: xvfb-run -a -s "-screen 0 1366x900x24" node test/camera-smart.js ../web/test/videos/face_a.mp4

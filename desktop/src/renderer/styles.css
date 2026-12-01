@@ -1282,3 +1282,60 @@ html[lang=en] .debt-tools #smsAll{flex:1 1 auto}
 .sw input:checked+i::after{transform:translateX(20px)}
 .sw input:disabled+i{opacity:.5}
 .sw input:focus-visible+i{outline:2px solid var(--accent);outline-offset:2px}
+
+/* ---------- reminders: call or message ---------- */
+/* Customers who owe: Receive payment · Call · Message on one row */
+.debt-row .da{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:8px}
+.debt-row .da button,html.phone .debt-row .da button{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:48px;padding:4px 6px;border-radius:12px;font-size:14.5px;font-weight:600;white-space:nowrap;line-height:1.2}
+.debt-row .da button svg{flex:none}
+.debt-row .da .dcall,[data-theme="dark"] .debt-row .da .dcall{background:#E6EDF5;color:#1E3A5F;border:none}
+[data-theme="dark"] .debt-row .da .dcall,html.phone[data-theme="dark"] .debt-row .da .dcall{background:#2A2210;color:#F5A524}
+.debt-row .da .dpay{background:none}
+html[lang=bn] .debt-row .da button{font-size:14px}
+.debt-row .dn{gap:2px}
+/* tags under the name */
+.dtags{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.dtag{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;border-radius:10px;padding:3px 9px;line-height:1.3;white-space:nowrap}
+.dtag svg{flex:none}
+.dtag.promise{background:#FFF1D6;color:#8A5A00}
+[data-theme="dark"] .dtag.promise{background:#2A2210;color:#F5A524}
+.dtag.noans{background:var(--line2);color:var(--muted)}
+[data-theme="dark"] .dtag.noans{background:var(--soft);color:var(--muted)}
+.dtag.missed{background:var(--due-bg);color:var(--due)}
+.cust>.dtags,.cust-head+.dtags{margin:0 0 10px}
+/* the reminder screen */
+.rm-due{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:12px;background:#FDEAEA;color:#C62828;margin-bottom:12px}
+.rm-due span{font-weight:500}
+.rm-due b{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+[data-theme="dark"] .rm-due{background:#3A1C1E;color:#FF6B6B}
+.rm-num{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.rm-num b{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+.rm-call,html.phone .rm-call,[data-theme="dark"] .rm-call{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:58px;min-height:58px;font-size:18px;font-weight:600}
+.rm-save,html.phone .rm-save{width:100%;min-height:50px;margin:4px 0 14px}
+.rm-help{display:block;text-align:center;margin:6px 0 2px}
+.rm-two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+.rm-two a.btnlink,[data-theme="dark"] .rm-two a.btnlink{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border-radius:12px;font-weight:600;font-size:15.5px;text-decoration:none;padding:6px 8px}
+.rm-two .wa-logo{width:20px;height:20px;flex:none;display:block}
+.rm-close,html.phone .rm-close{width:100%;min-height:48px;margin-top:14px}
+.off,button.off:disabled,a.btnlink.off{opacity:.35;pointer-events:none}
+/* after a call: one sheet at the bottom */
+.sheet-back{position:fixed;inset:0;z-index:1200;background:rgba(13,21,32,.5);display:flex;align-items:flex-end;justify-content:center}
+.sheet{width:100%;max-width:520px;max-height:92vh;overflow:auto;background:var(--panel);color:var(--ink);border-radius:20px 20px 0 0;padding:18px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -6px 24px rgba(0,0,0,.25)}
+.sheet h2{margin:0 0 2px;font-size:19px;font-weight:600}
+.sheet>p{margin:0 0 12px}
+.call-opt,html.phone .call-opt,[data-theme="dark"] .call-opt{display:flex;align-items:center;gap:12px;width:100%;min-height:66px;padding:10px 12px;margin-bottom:8px;border:none;border-radius:14px;background:var(--soft);color:var(--ink);text-align:left;font-weight:400;box-shadow:none}
+.co-ic{flex:none;width:42px;height:42px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center}
+.co-ic.amber{background:#FFF1D6;color:#8A5A00}
+.co-ic.red{background:var(--due-bg);color:var(--due)}
+.co-ic.green{background:var(--ok-bg);color:var(--ok)}
+[data-theme="dark"] .co-ic.amber{background:#2A2210;color:#F5A524}
+.co-tx{display:flex;flex-direction:column;min-width:0;line-height:1.3}
+.co-tx b{font-weight:600;font-size:16px}
+.co-tx small{color:var(--muted);font-size:13.5px}
+.sheet-skip,html.phone .sheet-skip,[data-theme="dark"] .sheet-skip{display:block;width:100%;min-height:44px;border:none;background:none;color:var(--muted);font-weight:500;box-shadow:none}
+.call-chips{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.call-chips button,html.phone .call-chips button{min-height:48px;border-radius:12px;font-weight:600}
+.call-chips button.on,[data-theme="dark"] .call-chips button.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.call-date{font-weight:600;margin:10px 0 12px}
+.sheet input[type=date]{width:100%}
+.sheet label{display:block}

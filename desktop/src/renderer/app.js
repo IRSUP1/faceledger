@@ -644,6 +644,7 @@
     if (!S.app.locked) {
       if (layer.innerHTML) {
         layer.innerHTML = ''; if (vision && vision.ready) vision.start();
+        setTimeout(callReturned, 400); // a "you called…" question that waited behind the lock
         if (S.pendingOpen) { const id = S.pendingOpen; S.pendingOpen = null; setTab('counter'); showCustomer(id, false, false); }
       }
       return;
@@ -1297,6 +1298,7 @@
       </div>
       ${highDueThreshold() > 0 && due >= highDueThreshold() ? `<div class="high-due-alert">${t('high_due_alert')}</div>` : ''}
       ${due > 0 && (d.seenSince || c.reminded_at) ? `<div class="seen-line ${isAvoiding(due, d.passedSince) ? 'avoid' : ''}">${isAvoiding(due, d.passedSince) ? `<b>${t('avoiding')}</b> · ` : ''}${seenLine(d.seenSince, d.lastPaid, d.passedSince)}${c.reminded_at ? `${d.seenSince ? ' · ' : ''}${remindedLine(c.reminded_at)}` : ''}</div>` : ''}
+      ${c.no_answer_at && due > 0 && sameDay(c.no_answer_at, Date.now()) ? `<div class="dtags"><span class="dtag noans">${li(P_MISSED, 14)}${t('called_no_answer')}</span></div>` : ''}
       ${d.promise ? `<div class="promise-line ${d.promise.status}">${d.promise.status === 'missed' ? `<b>${t('promise_missed')}</b> · ` : ''}${t('promise_text', { amount: d.promise.amount ? amt(d.promise.amount) : t('promise_some'), date: fmtDay(d.promise.at) })}${d.promise.paid > 0 ? ' · ' + t('promise_paid_so_far', { amount: amt(d.promise.paid) }) : ''}${d.promise.note ? ` · <i>${esc(d.promise.note)}</i>` : ''}${can('payment.create') ? ` <button class="x" data-act="unpromise" title="${t('promise_clear')}">✕</button>` : ''}</div>` : ''}
       <div class="due-box ${due > 0 ? 'owes' : 'clear'} ${S.flash ? 'flash' : ''}" ${amountsHidden() ? `data-act="revealDue" title="${t('tap_to_show')}" style="cursor:pointer"` : ''}><span>${due > 0 ? t('amount_due') : due < 0 ? t('advance') : t('no_dues')}</span><strong>${fmtDue(Math.abs(due), S.revealDetail)}</strong></div>
       <div class="actions">
@@ -2407,20 +2409,163 @@
     }
     fl.call('svc.logReminder', { id: a.dataset.remind, via: a.dataset.via }).then(() => { const c = S.byId.get(a.dataset.remind); if (c) c.reminded_at = Date.now(); a.classList.add('done'); }).catch(() => {});
   });
+  // ---------- due reminders: call or message ----------
+  const li = (d, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const P_PHONE = '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>';
+  const P_MSG = '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>';
+  const P_CAL = '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>';
+  const P_MISSED = '<path d="m22 2-6 6"/><path d="m16 2 6 6"/>' + P_PHONE;
+  const P_CASH = '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01"/><path d="M18 12h.01"/>';
+  // The official WhatsApp logo is put here by the build when its file is present (offline/assets/whatsapp-logo.svg
+  // or .png, taken unchanged from WhatsApp's brand resources). Without the file the button shows the word only.
+  const WA_LOGO = '__WA_LOGO_DATA__';
+  const waLogo = () => (WA_LOGO && WA_LOGO.indexOf('data:') === 0 ? `<img class="wa-logo" src="${WA_LOGO}" alt="">` : '');
+  const telLink = (phone) => { const n = FLPhone.normalizeBD(phone); return n ? `tel:+${n}` : ''; };
+  const localNumber = (phone) => { const n = FLPhone.normalizeBD(phone); return n ? '0' + n.slice(3) : ''; };
+  const validMobile = (v) => { const n = FLPhone.normalizeBD(v); return n && /^8801[3-9]\d{8}$/.test(n) ? n : ''; };
+  const sameDay = (a, b) => { const x = new Date(a), y = new Date(b); return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate(); };
+  /** The small tags under a customer's name: an open promise, or "called today, no answer". */
+  function dueTags(c) {
+    if (!c || !(c.due > 0)) return '';
+    const out = [];
+    if (c.promise_at) out.push(c.promise_at < Date.now() ? `<span class="dtag missed">${t('promise_missed')}</span>` : `<span class="dtag promise">${li(P_CAL, 14)}${t('promised_by', { date: fmtDay(c.promise_at) })}</span>`);
+    if (c.no_answer_at && sameDay(c.no_answer_at, Date.now())) out.push(`<span class="dtag noans">${li(P_MISSED, 14)}${t('called_no_answer')}</span>`);
+    return out.length ? `<div class="dtags">${out.join('')}</div>` : '';
+  }
+
+  const CALL_KEY = 'fl.lastCall', CALL_WINDOW = 30 * 60000;
+  const lastCall = () => { try { return JSON.parse(localStorage.getItem(CALL_KEY) || 'null'); } catch (e) { return null; } };
+  const setLastCall = (v) => { try { if (v) localStorage.setItem(CALL_KEY, JSON.stringify(v)); else localStorage.removeItem(CALL_KEY); } catch (e) { /* private mode */ } };
+  /** Open the phone's dialer with the customer's number typed in. The app never places the call itself. */
+  async function callCustomer(c) {
+    const url = telLink(c.phone);
+    if (!url) return reminderDialogOffline(c);
+    setLastCall({ id: c.id, at: Date.now(), left: false });
+    try { if (NATIVE || OFFLINE) await fl.call('open.url', { url }); else window.location.href = url; }
+    catch (er) { setLastCall(null); toast(String(er.message || er).includes('no_app') ? t('no_app_for_link') : (er.message || String(er)), 'bad'); return; }
+    fl.call('svc.logCall', { id: c.id, result: 'dialer' }).catch(() => {});
+  }
+  // back from the dialer: ask once what happened (the app cannot know whether the call connected)
+  function callLeft() { const lc = lastCall(); if (lc && !lc.left) setLastCall({ ...lc, left: true }); }
+  function callReturned() {
+    const lc = lastCall();
+    if (!lc || !lc.left) return;
+    if (Date.now() - lc.at > CALL_WINDOW) return setLastCall(null);
+    if (document.hidden || !S.app || !S.app.me || S.app.locked || S.screen !== 'main') return; // asked once the app is in front and unlocked
+    const c = S.byId.get(lc.id);
+    setLastCall(null); // once
+    if (c) afterCallSheet(c);
+  }
+  document.addEventListener('visibilitychange', () => (document.hidden ? callLeft() : setTimeout(callReturned, 350)));
+  window.addEventListener('blur', callLeft);
+  window.addEventListener('focus', () => setTimeout(callReturned, 350));
+
+  function afterCallSheet(c) {
+    closeDialog();
+    const old = $('#callSheet'); if (old) old.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'callSheet'; wrap.className = 'sheet-back';
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); }); // a tap outside: nothing is saved
+    const opt = (key, cls, icon, title, sub) => `<button type="button" class="call-opt" data-o="${key}"><span class="co-ic ${cls}">${li(icon, 20)}</span><span class="co-tx"><b>${title}</b><small>${sub}</small></span></button>`;
+    let amtText = M.toInputString(c.due);
+    const step1 = () => {
+      wrap.innerHTML = `<div class="sheet"><h2>${t('called_title', { name: esc(c.name) })}</h2><p class="muted">${t('called_sub')}</p>
+        ${opt('promised', 'amber', P_CAL, t('call_promised'), t('call_promised_sub'))}
+        ${opt('no_answer', 'red', P_MISSED, t('call_no_answer'), t('call_no_answer_sub'))}
+        ${opt('paying', 'green', P_CASH, t('call_paying'), t('call_paying_sub'))}
+        <button type="button" class="sheet-skip" data-o="skip">${t('skip')}</button></div>`;
+      $$('[data-o]', wrap).forEach((b) => (b.onclick = async () => {
+        const o = b.dataset.o;
+        if (o === 'skip') return close();
+        if (o === 'promised') return step2();
+        if (o === 'no_answer') {
+          try { await fl.call('svc.logCall', { id: c.id, result: 'no_answer' }); c.no_answer_at = Date.now(); toast(t('call_noted')); } catch (e) { toast(e.message, 'bad'); }
+          close(); afterCallRefresh(c); return;
+        }
+        fl.call('svc.logCall', { id: c.id, result: 'paying' }).catch(() => {});
+        close(); paymentDialog(c, c.due);
+      }));
+    };
+    const step2 = () => {
+      const day = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); return d.getTime() + n * DAY; };
+      let at = day(3), sel = '3';
+      const draw = () => {
+        const chip = (k, label) => `<button type="button" data-d="${k}" class="${sel === k ? 'on' : ''}">${label}</button>`;
+        wrap.innerHTML = `<div class="sheet"><h2>${t('call_when')}</h2>
+          <div class="call-chips">${chip('1', t('promise_tomorrow'))}${chip('3', t('promise_3d'))}${chip('7', t('promise_week'))}${chip('pick', t('promise_pick_date'))}</div>
+          ${sel === 'pick' ? `<input type="date" id="callDate" value="${toDateInput(at)}" min="${toDateInput(Date.now())}">` : ''}
+          <div class="call-date">${fmtDate(at, { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+          <label>${t('call_amount')}<input id="callAmt" inputmode="decimal" value="${esc(amtText)}"></label>
+          <div class="err" id="callErr"></div>
+          <div class="dlg-foot"><button type="button" id="callBack">${t('back_btn')}</button><button type="button" class="primary" id="callSave">${t('call_save')}</button></div></div>`;
+        const keep = () => { amtText = $('#callAmt').value; };
+        $$('[data-d]', wrap).forEach((b) => (b.onclick = () => { keep(); sel = b.dataset.d; if (sel !== 'pick') at = day(+sel); draw(); }));
+        const di = $('#callDate'); if (di) di.onchange = () => { const v = new Date(di.value + 'T12:00:00').getTime(); if (Number.isFinite(v)) { keep(); at = v; draw(); } };
+        $('#callBack').onclick = () => { keep(); step1(); };
+        $('#callSave').onclick = async () => {
+          try {
+            // the same promise feature as "Promise" on the customer page
+            await fl.call('svc.setPromise', { id: c.id, at, amount: M.toPaisa($('#callAmt').value || '0') || 0, note: '' });
+            await fl.call('svc.logCall', { id: c.id, result: 'promised' }).catch(() => {});
+            toast(t('saved')); close(); afterCallRefresh(c);
+          } catch (e) { $('#callErr').textContent = e.message || String(e); }
+        };
+      };
+      draw();
+    };
+    step1();
+  }
+  async function afterCallRefresh(c) {
+    await reloadCustomers();
+    if (S.tab === 'reports') renderReports();
+    if (S.current === c.id) showCustomer(c.id, false, false);
+  }
+
+  /** "Remind": call the customer, or send the reminder by SMS / WhatsApp. Fixes a missing number on the spot. */
   async function reminderDialogOffline(c) {
     const lang0 = (S.settings && S.settings.sms.lang) || 'bn';
-    const p = await call('svc.smsPreview', { customerId: c.id, lang: lang0 });
+    let p = null;
+    try { p = await fl.call('svc.smsPreview', { customerId: c.id, lang: lang0 }); } catch (e) { p = null; } // staff who may not send reminders can still call
+    const has = !!validMobile(c.phone), off = has ? '' : ' off';
     openDialog({
-      html: `<h2>${t('due_reminder')} — ${esc(c.name)}</h2>${!p.valid ? `<div class="banner bad">${t('sms_no_phone')}</div>` : ''}
-        <div class="grid2"><label>${t('phone')}<input value="${esc(p.phone || '')}" readonly></label>
-        <label>${t('lang')}<select name="lang"><option value="bn">বাংলা</option><option value="en">English</option></select></label></div>
-        <label><textarea name="message" rows="4" maxlength="700">${esc(p.text)}</textarea></label><small class="muted">${t('reminder_offline')}</small>
-        <div class="dlg-foot"><button type="button" data-close>${t('close')}</button><a class="btnlink primary" id="waGo" target="_blank" rel="noopener" data-remind="${esc(c.id)}" data-via="wa">${t('wa_send')}</a><a class="btnlink" id="smsGo" data-remind="${esc(c.id)}" data-via="sms">${t('sms_app')}</a></div>`,
+      html: `<h2>${t('remind_title', { name: esc(c.name) })}</h2>
+        <div class="rm-due"><span>${t('amount_due')}</span><b>${amt(c.due)}</b></div>
+        ${has ? `<div class="rm-num"><span class="muted">${t('phone')}</span><b>${esc(localNumber(c.phone))}</b></div>`
+    : `<div class="bio-msg">${t('rm_no_number')}</div>
+           <label>${t('rm_add_number')}<input id="rmPhone" inputmode="tel" autocomplete="off" placeholder="01XXXXXXXXX" maxlength="20" value="${esc(c.phone || '')}"></label>
+           <div class="err" id="rmErr"></div><button type="button" class="primary rm-save" id="rmSave">${t('rm_save_number')}</button>`}
+        <button type="button" class="primary rm-call${off}" id="rmCall" ${has ? '' : 'disabled'}>${li(P_PHONE, 20)}<span>${t('call_big')}</span></button>
+        <small class="muted rm-help">${t('call_help')}</small>
+        ${p ? `<div class="bio-or"><span>${t('rm_or_message')}</span></div>
+        <label>${t('lang')}<select name="lang"><option value="bn">বাংলা</option><option value="en">English</option></select></label>
+        <label><textarea name="message" rows="4" maxlength="700">${esc(p.text)}</textarea></label>
+        <div class="rm-two"><a class="btnlink${off}" id="smsGo" data-remind="${esc(c.id)}" data-via="sms">${li(P_MSG)}<span>${t('sms_word')}</span></a><a class="btnlink${off}" id="waGo" target="_blank" rel="noopener" data-remind="${esc(c.id)}" data-via="wa">${waLogo()}<span>WhatsApp</span></a></div>
+        <small class="muted rm-help">${t('wa_needs_net')}</small>` : ''}
+        <button type="button" class="rm-close" data-close>${t('close')}</button>`,
       onOpen(f) {
-        f.lang.value = lang0;
-        const upd = () => { const w = waLink(p.phone, f.message.value), m = smsLink(p.phone, f.message.value); $('#waGo').href = w || '#'; $('#smsGo').href = m || '#'; $('#waGo').classList.toggle('hidden', !w); $('#smsGo').classList.toggle('hidden', !m); };
-        f.message.oninput = upd; upd();
-        f.lang.onchange = async () => { const q = await call('svc.smsPreview', { customerId: c.id, lang: f.lang.value }); f.message.value = q.text; upd(); };
+        if (p) {
+          f.lang.value = lang0;
+          const upd = () => { const w = has ? waLink(c.phone, f.message.value) : '', m = has ? smsLink(c.phone, f.message.value) : ''; $('#waGo').href = w || '#'; $('#smsGo').href = m || '#'; };
+          f.message.oninput = upd; upd();
+          f.lang.onchange = async () => { const q = await call('svc.smsPreview', { customerId: c.id, lang: f.lang.value }); f.message.value = q.text; upd(); };
+        }
+        $('#rmCall').onclick = () => { if (has) callCustomer(c); };
+        const sv = $('#rmSave');
+        if (sv) {
+          const save = async () => {
+            const n = validMobile($('#rmPhone').value.trim());
+            if (!n) { $('#rmErr').textContent = t('rm_bad_number'); return; }
+            try { await fl.call('svc.updateCustomer', { id: c.id, phone: '0' + n.slice(3) }); }
+            catch (e) { $('#rmErr').textContent = e.message || String(e); return; }
+            c.phone = '0' + n.slice(3);
+            reloadCustomers();
+            reminderDialogOffline(c); // the same screen, now with the number
+          };
+          sv.onclick = save;
+          $('#rmPhone').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
+        }
       },
     });
   }
@@ -2514,9 +2659,9 @@
       <div class="rep-grid">
         <section class="panel debtors"><div class="panel-h"><h3>${t('rep_debtors')}</h3><div class="debt-tools">${can('sms.send') ? `<input id="minDue" inputmode="decimal" placeholder="${t('min_due')}"><button id="smsAll">${t('rep_sms_all')}</button>` : ''}<button id="dCsv">CSV</button></div></div>
           <div class="scroll">${!rep.debtors.length ? `<div class="rep-none">${t('rep_no_debtors')}</div>` : ''}${rep.debtors.map((d) => `<div class="debt-row" data-open="${esc(d.id)}">${avatar(S.byId.get(d.id) || d, 'av sm')}
-            <div class="dn"><b>${esc(d.name)}</b><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small></div>
+            <div class="dn"><b>${esc(d.name)}</b><small class="muted">${d.lastPayment ? t('last_paid', { ago: ago(d.lastPayment) }) : t('never_paid')}</small>${dueTags(S.byId.get(d.id))}</div>
             <strong class="plus">${fmt(d.due)}</strong>
-            <div class="da">${can('payment.create') ? `<button type="button" class="dpay" data-rpay="${esc(d.id)}">${t('receive_payment')}</button>` : ''}${can('sms.send') ? `<button type="button" data-rsms="${esc(d.id)}">💬 ${t('act_remind')}</button>` : ''}</div></div>`).join('')}</div></section>
+            <div class="da">${can('payment.create') ? `<button type="button" class="dpay" data-rpay="${esc(d.id)}">${t('receive_payment')}</button>` : ''}<button type="button" class="dcall" data-rcall="${esc(d.id)}">${li(P_PHONE)}<span>${t('call_word')}</span></button><button type="button" class="dmsg" data-rsms="${esc(d.id)}">${li(P_MSG)}<span>${t('message_word')}</span></button></div></div>`).join('')}</div></section>
         ${rep.days.length > 1 ? `<section class="panel"><div class="panel-h"><h3>${t('rep_daily')}</h3></div><div class="scroll"><table><thead><tr><th>${t('day')}</th><th class="num">${t('rep_billed')}</th><th class="num">${t('rep_collected')}</th><th class="num">${t('rep_credit')}</th></tr></thead>
           <tbody>${rep.days.map((d) => `<tr><td>${fmtDate(new Date(d.day + 'T00:00:00').getTime(), { day: 'numeric', month: 'short', weekday: 'short' })}</td><td class="num">${fmt(d.billed, false)}</td><td class="num">${fmt(d.collected, false)}</td><td class="num">${fmt(d.credit, false)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
         <section class="panel"><div class="panel-h"><h3>${t('rep_items')}</h3></div><div class="scroll">${!rep.items.length ? none : ''}<table><tbody>${rep.items.map((i) => `<tr><td>${prodImg(prodOf(i), 'sm')}${esc(i.name)}<div class="bar"><i style="width:${(i.amount / maxItem) * 100}%"></i></div></td><td class="num">${fmtNum(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}</td><td class="num">${fmt(i.amount, false)}</td></tr>`).join('')}</tbody></table></div></section>
@@ -2562,6 +2707,7 @@
     // one tap on a debtor's row: receive money, or send a reminder (without opening the customer first)
     $$('[data-rpay]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const c = S.byId.get(b.dataset.rpay); if (c) paymentDialog(c, c.due); }));
     $$('[data-rsms]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const c = S.byId.get(b.dataset.rsms); if (c) smsDialog(c); }));
+    $$('[data-rcall]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const c = S.byId.get(b.dataset.rcall); if (c) callCustomer(c); }));
     $$('[data-delexp]', el).forEach((b) => (b.onclick = async () => { if (confirm(t('exp_delete_confirm'))) { await call('svc.deleteExpense', { id: b.dataset.delexp }); renderReports(); } }));
     $$('[data-p]', el).forEach((b) => (b.onclick = () => { S.rep.preset = b.dataset.p; renderReports(); }));
     const rf = $('#rFrom'), rt = $('#rTo');
